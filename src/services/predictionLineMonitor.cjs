@@ -1,5 +1,6 @@
 const UNIVERSE = require('../constants/predictionMarketUniverse.json');
 const { fee, kalshiAccountValue, kalshiLine, fitLadder, SIZING } = require('./predictionSizing.cjs');
+const { bankroll } = require('./predictionBankroll.cjs');
 
 // Kalshi line monitor: every rule is an ordered list of conditions, first match wins.
 //   Shade    (per market)     Long (green) / Short (red) / none: Trade and Trend agree and price is in the matching
@@ -7,7 +8,8 @@ const { fee, kalshiAccountValue, kalshiLine, fitLadder, SIZING } = require('./pr
 //   Lines    (per line)       Both sides at the price our bet size actually fills at (walking the order book), the lines
 //                              on the sizing ticket marked; Illiquid when the book cannot take the bet.
 //   Held     (per owned line) Closed / Contradicts / Through line / Unshaded / Closing / Hold.
-//   Book     (whole account)  At risk, max payout, exposure by section and the book's flags.
+//   Book     (whole account)  At risk, max payout, exposure by section, the roll against its bankroll limits
+//                              (predictionBankroll.cjs) and the book's flags.
 // Read-only: nothing here sizes or places an order.
 
 const MONITOR = UNIVERSE.lineMonitor;
@@ -287,9 +289,10 @@ function marketMonitor(row, { lines = null, ladder = null, held = [], quotedAt =
 }
 
 /**
- * The whole Kalshi account: what is at risk, where, and the book-level flags. `held` are the held lines with their states. Caps stay unflagged until the catalog sets them.
+ * The whole Kalshi account: what is at risk, where, the roll against its bankroll limits, and the book-level flags.
+ * `held` are the held lines with their states.
  */
-function kalshiBook({ balance, positions, held, config = MONITOR, now = new Date() }) {
+function kalshiBook({ balance, positions, held, now = new Date(), rollHigh = null }) {
   const account = kalshiAccountValue(balance);
   const cash = finite(balance?.balance_dollars) ?? (finite(balance?.balance) === null ? null : finite(balance.balance) / 100);
   const atRisk = held.reduce((sum, line) => sum + line.cost, 0);
@@ -311,25 +314,21 @@ function kalshiBook({ balance, positions, held, config = MONITOR, now = new Date
   for (const [market, lines] of groupBy(held.filter((line) => line.state === 'CONTRADICTS'), (line) => line.market)) {
     flags.push({ tone: 'red', text: `${market}: ${lines[0].why}; ${lines.length} line${lines.length === 1 ? '' : 's'} ($${Math.round(sum(lines, 'cost')).toLocaleString('en-US')}).` });
   }
-  if (config.bookCapPct !== null && account && share(atRisk) > config.bookCapPct) {
-    flags.push({ tone: 'yellow', text: `At risk ${share(atRisk).toFixed(1)}% of the account, over the ${config.bookCapPct}% book cap.` });
+  // Bankroll limits: a bet, a settlement date or the whole book over its share of the roll.
+  const roll = bankroll({ account, held, rollHigh });
+  const pctText = (value) => `${value.toFixed(1)}%`;
+  for (const bet of roll.groups.flatMap((group) => group.bets).filter((item) => item.over)) {
+    flags.push({ tone: 'yellow', text: `${bet.market} at ${pctText(bet.pct)} of the roll, over ${roll.limits.perBetPct}% a bet.` });
   }
-  if (config.sectionCapPct !== null) {
-    for (const section of bySection) {
-      if (section.pct !== null && section.pct > config.sectionCapPct) {
-        flags.push({ tone: 'yellow', text: `${section.label} at ${section.pct.toFixed(1)}% of the account, over the ${config.sectionCapPct}% section cap.` });
-      }
-    }
+  for (const date of roll.dates.filter((item) => item.pct !== null && item.pct > roll.limits.perDatePct + 0.05)) {
+    const label = new Date(`${date.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+    flags.push({ tone: 'yellow', text: `${label} settles ${pctText(date.pct)} of the roll, over ${roll.limits.perDatePct}% a date.` });
   }
-  if (atRisk > 0) {
-    const byDay = groupBy(held.filter((line) => line.closeTime), (line) => line.closeTime.slice(0, 10));
-    for (const [day, lines] of byDay) {
-      const dayRisk = sum(lines, 'cost');
-      if ((dayRisk / atRisk) * 100 > config.expirySharePct) {
-        const label = new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-        flags.push({ tone: 'yellow', text: `${label} closes hold ${Math.round((dayRisk / atRisk) * 100)}% of risk ($${Math.round(dayRisk).toLocaleString('en-US')}).` });
-      }
-    }
+  if (roll.inPlay.pct !== null && roll.inPlay.pct > roll.limits.inPlayPct + 0.05) {
+    flags.push({ tone: 'yellow', text: `In play ${pctText(roll.inPlay.pct)} of the roll, over ${roll.limits.inPlayPct}%.` });
+  }
+  if (roll.separate.pct !== null && roll.separate.pct > roll.limits.separatePct + 0.05) {
+    flags.push({ tone: 'yellow', text: `${roll.separate.label} at ${pctText(roll.separate.pct)} of the roll, over ${roll.limits.separatePct}%.` });
   }
   for (const section of bySection) {
     const markets = [...new Set(held.filter((line) => groupOf(line) === section.id && line.marketId).map((line) => line.market))];
@@ -339,8 +338,6 @@ function kalshiBook({ balance, positions, held, config = MONITOR, now = new Date
   }
   const ledger = bookLedger(held, { sections, groupOf, share });
   const valued = ledger.filter((position) => position.value !== null);
-  const closeDays = [...groupBy(held.filter((line) => line.closeTime), (line) => line.closeTime.slice(0, 10))]
-    .map(([day, lines]) => ({ day, cost: sum(lines, 'cost') })).sort((left, right) => right.cost - left.cost);
   return {
     asOf: now.toISOString(), account, cash, atRisk, atRiskPct: share(atRisk),
     maxPayout: held.reduce((total, line) => total + line.contracts, 0),
@@ -351,8 +348,7 @@ function kalshiBook({ balance, positions, held, config = MONITOR, now = new Date
     // Value now: each held line's contracts at its current bid. Lines with no bid (closed, awaiting settlement) are left out.
     value: valued.length ? sum(valued, 'value') : null, pnl: valued.length ? valued.reduce((total, position) => total + position.pnl, 0) : null,
     unvalued: ledger.length - valued.length,
-    topClose: atRisk > 0 && closeDays.length ? { day: closeDays[0].day, pct: (closeDays[0].cost / atRisk) * 100 } : null,
-    caps: { sectionPct: config.sectionCapPct, bookPct: config.bookCapPct },
+    bankroll: roll,
     unmapped: held.filter((line) => !line.marketId),
   };
 }
@@ -393,7 +389,7 @@ function groupBy(items, keyOf) {
  * Attach the monitor to a finished board. `marketsByEvent` holds the live Kalshi markets of every event read
  * (setups' selected events and held events). Rows gain `kalshiLines`; the board gains `kalshiBook`.
  */
-function applyLineMonitor(board, { balance, positions, marketsByEvent, now = new Date(), orderbooks = null }) {
+function applyLineMonitor(board, { balance, positions, marketsByEvent, now = new Date(), orderbooks = null, rollHigh = null }) {
   const account = kalshiAccountValue(balance);
   const rows = board.rows || [];
   // Every row is read through its shading, which is the board's setup rule with the reason a row is unshaded.
@@ -425,7 +421,7 @@ function applyLineMonitor(board, { balance, positions, marketsByEvent, now = new
     row.kalshiLines = marketMonitor(shaded, { lines, ladder, held: own, quotedAt: now.toISOString(), weeklyEvent });
   }
   // Without a positions read the lines still show; the book needs the account's positions.
-  if (positions) board.kalshiBook = kalshiBook({ balance, positions, held, now });
+  if (positions) board.kalshiBook = kalshiBook({ balance, positions, held, now, rollHigh });
   return board;
 }
 

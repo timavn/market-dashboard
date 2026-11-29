@@ -613,24 +613,43 @@ line.analyst-curve__tie { stroke: var(--level); stroke-width: 1; stroke-dasharra
 .analyst-panel-v2 .analyst-prediction-report table.analyst-lines__grid tr.analyst-lines__grid-total td { font-weight: 600; border-top: 2px solid var(--analyst-ink, #172033); }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-lines__grid tr.analyst-lines__grid-total td:first-child { text-align: left; }
 
-/* Kalshi book: a row of account figures over a per-line ledger at the end of the report, ruled like a spreadsheet. */
+/* Bankroll: the room left, a calendar of uniform squares for what settles each day, and the bets by category, market and line. */
 .analyst-book { margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
-.analyst-book__foot { font-size: 12px; color: var(--dashboard-muted-text, #667085); margin: 0; }
+.analyst-book__figures { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0 0 10px;
+  border-top: 1px solid var(--analyst-border, #dbe1e8); border-left: 1px solid var(--analyst-border, #dbe1e8); }
+.analyst-book__figure { padding: 7px 8px 8px; text-align: center; white-space: nowrap; overflow: hidden;
+  border-right: 1px solid var(--analyst-border, #dbe1e8); border-bottom: 1px solid var(--analyst-border, #dbe1e8); }
+.analyst-book__figure dt { font-size: 11px; color: var(--dashboard-muted-text, #667085); }
+.analyst-book__figure dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; color: var(--analyst-ink, #172033); }
+.analyst-book__figure dd span { font-size: 11px; font-weight: 400; }
+.analyst-book__foot { font-size: 12px; color: var(--dashboard-muted-text, #667085); margin: 0 0 8px; }
 .analyst-book__empty { padding: 8px 0; }
 .analyst-book__scroll { overflow-x: auto; }
-.analyst-book__side { font-weight: 600; }
-.analyst-book__figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 0 0 8px;
-  border-top: 1px solid var(--analyst-border, #dbe1e8); border-left: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-book__figure { display: grid; grid-template-columns: auto 1fr; border-right: 1px solid var(--analyst-border, #dbe1e8);
-  border-bottom: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-book__figure dt { padding: 4px 8px; color: var(--dashboard-muted-text, #667085); background: #f8fafc; border-right: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-book__figure dd { margin: 0; padding: 4px 8px; text-align: right; font-weight: 500; white-space: nowrap; color: var(--analyst-ink, #172033); }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger { table-layout: auto; min-width: 720px; width: 100%; margin: 0; }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger :is(th, td) { white-space: nowrap; overflow: visible; text-align: right;
-  padding: 4px 7px; border: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger th { font-weight: 400; color: var(--dashboard-muted-text, #667085); background: #f8fafc; }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger :is(th, td):is(:first-child, :last-child) { text-align: left; }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__section td { text-align: left; font-weight: 600; background: #f8fafc;
-  color: var(--analyst-ink, #172033); }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__subtotal td { font-weight: 600; }
-.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__total td { font-weight: 600; border-top: 2px solid var(--analyst-ink, #172033); }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar { table-layout: fixed; width: 100%; margin: 0 0 10px; border-collapse: collapse; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar th { padding: 3px 8px; font-size: 11px; font-weight: 400; text-align: left; color: var(--dashboard-muted-text, #667085);
+  background: #f8fafc; border: 1px solid var(--analyst-border, #dbe1e8); }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar td.analyst-book__day { padding: 0; vertical-align: top; overflow: visible; border: 1px solid var(--analyst-border, #dbe1e8); }
+.analyst-book__square { position: relative; display: flex; flex-direction: column; box-sizing: border-box; height: 67px; padding: 2px 5px 4px;
+  overflow: hidden; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--analyst-ink, #172033); }
+.analyst-book__day.is-open .analyst-book__square { height: auto; min-height: 67px; padding-bottom: 18px; }
+.analyst-book__day.is-settling { background: #f3f7ff; }
+.analyst-book__day.is-past .analyst-book__date { color: #b6bdc8; }
+.analyst-book__date { margin-bottom: 4px; font-size: 9px; line-height: 11px; }
+.analyst-book__day.is-today .analyst-book__date { color: var(--dashboard-accent, #2563eb); font-weight: 600; }
+.analyst-book__settling strong { font-weight: 600; }
+.analyst-book__in { overflow: hidden; text-overflow: ellipsis; padding: 0 14px 0 9px; font-size: 10px; line-height: 13px; }
+.analyst-book__more { position: absolute; right: 3px; bottom: 3px; width: 16px; height: 16px; padding: 0; border: 1px solid var(--analyst-border, #dbe1e8);
+  border-radius: 3px; background: #fff; color: var(--dashboard-accent, #2563eb); font-size: 12px; line-height: 13px; cursor: pointer; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger { table-layout: auto; min-width: 640px; width: 100%; margin: 0; border-collapse: collapse; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger :is(th, td) { white-space: nowrap; overflow: visible; text-align: right; padding: 5px 7px; border: 0;
+  border-bottom: 1px solid #eef1f4; background: none; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger th { font-size: 12px; font-weight: 600; color: var(--analyst-ink, #172033); padding-bottom: 6px; border-bottom: 2px solid var(--analyst-ink, #172033); }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger :is(th, td):first-child { text-align: left; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger :is(th, td):nth-child(2) { text-align: center; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__category td { padding: 6px 7px; font-weight: 600; color: var(--analyst-ink, #172033);
+  background: #f1f4f8; border-top: 1px solid var(--analyst-border, #dbe1e8); border-bottom-color: var(--analyst-border, #dbe1e8); }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__bet td { font-weight: 500; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__bet td:first-child span, .analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__category td:first-child span { font-weight: 400; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__line td:first-child { padding-left: 21px; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__total td { padding: 6px 7px; font-weight: 600; color: var(--analyst-ink, #172033); background: #eef4ff;
+  border-bottom: 0; border-top: 1px solid var(--dashboard-accent, #2563eb); }

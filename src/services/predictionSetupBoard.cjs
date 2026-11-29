@@ -7,7 +7,8 @@ const { PRODUCTS: MORNING_PRODUCTS, PROXY_TICKERS, buildMorningResearch } = requ
 const { emailPublishedAt } = require('../utils/researchPublicationTime.cjs');
 const { brokenAlphaCodeLine } = require('./analyst/alphaCodeWatch.cjs');
 const { allocateLines, fitLadder, kalshiAccountValue, kalshiLine, scoreConviction, sizedMarket } = require('./predictionSizing.cjs');
-const { applyLineMonitor, bookCandidates, eventOf, ladderLines, offPrice } = require('./predictionLineMonitor.cjs');
+const { applyLineMonitor, bookCandidates, eventOf, heldPositions, ladderLines, marketIdForTicker, offPrice } = require('./predictionLineMonitor.cjs');
+const { bankroll, settleDay, ticketRoom, trackRollHigh } = require('./predictionBankroll.cjs');
 
 // One row per tracked Kalshi market: Hedgeye Tick/Trade/Trend, the verified
 // underlying price, its Risk Range position, and the rule-based setup. A setup
@@ -698,7 +699,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
   loadNowcast, loadQuotes, loadVolatility, loadUsdCorrelations, loadPeriodReturns, loadKalshiEvents, loadMorningProducts, loadLatestEditions,
   loadRiskRangeHistory, loadCryptoQuantHistory, loadAllTimeHighs, loadVolumeHistory, loadPriceHistory, loadCpiConsensus,
   loadGdpOutlook = readGdpOutlook, loadPublishedStatements, loadAlphaCodeWatch, loadKalshiMarkets, loadKalshiBalance, loadKalshiPositions, loadKalshiOrderbook,
-  marketDateFor, orderbookTtlMs = 30_000 }) {
+  marketDateFor, orderbookTtlMs = 30_000, rollHighFile = null }) {
   // Order books read in the last orderbookTtlMs, by line ticker, so back-to-back board reads do not re-read them.
   const bookCache = new Map();
   const readBooks = async (tickers, now) => {
@@ -813,18 +814,28 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
         // A mismatch already found against the quoted price stands when Kalshi's lines agree with the range.
         if (roll?.mismatch || !row.roll?.mismatch) applyContractRoll(row, roll);
       }
+      // The roll against its bankroll limits, from what is held now: a ticket is cut to the room left for its market
+      // and settlement date. The limits halve while the roll is below its high, which a local file keeps.
+      const rollHigh = trackRollHigh(rollHighFile, account);
+      const closeByTicker = new Map([...marketsByEvent.values()].flat().filter(Boolean).map((market) => [market.ticker, market.close_time || null]));
+      const roll = bankroll({ account, rollHigh, held: heldPositions(positions).map((line) => ({ ...line,
+        marketId: marketIdForTicker(line.ticker), closeTime: closeByTicker.get(line.ticker) || null })) });
       // Each sized setup gets a ticket for its daily event and, where one is listed, its weekly event.
       const ticketFor = (row, event) => {
         const markets = marketsByEvent.get(event);
         if (!markets) return { event, lines: [], reason: 'Kalshi lines unavailable' };
         const rangePrice = (row.rangePrice || row.price)?.value;
-        return { ...allocateLines({ side: row.sizing.side, pct: row.sizing.pct, wide: row.sizing.wide, lines: markets.map(kalshiLine),
-          bankroll: account, range: row.range ? { low: row.range.low, high: row.range.high, price: rangePrice } : null }),
-        event, closes: markets.find((market) => market.close_time)?.close_time || null, quotedAt: now.toISOString() };
+        const closes = markets.find((market) => market.close_time)?.close_time || null;
+        const room = ticketRoom(roll, { marketId: row.id, day: settleDay(closes) });
+        const cap = room.pct < row.sizing.pct ? { cap: { pct: room.pct, reason: room.reason } } : {};
+        const stamp = { event, closes, quotedAt: now.toISOString(), ...cap };
+        if (room.pct < 0.05) return { pct: 0, lines: [], reason: `No room: ${room.reason}`, ...stamp };
+        return { ...allocateLines({ side: row.sizing.side, pct: Math.min(row.sizing.pct, room.pct), wide: row.sizing.wide, lines: markets.map(kalshiLine),
+          bankroll: account, range: row.range ? { low: row.range.low, high: row.range.high, price: rangePrice } : null }), ...stamp };
       };
       for (const row of board.rows.filter((item) => item.sizing && item.events?.[0]?.eventTicker)) {
         const weekly = row.weeklyEvent?.eventTicker ? ticketFor(row, row.weeklyEvent.eventTicker) : null;
-        row.sizing = { ...row.sizing, ...ticketFor(row, row.events[0].eventTicker), account: account === null ? null : { value: account },
+        row.sizing = { ...row.sizing, scorePct: row.sizing.pct, ...ticketFor(row, row.events[0].eventTicker), account: account === null ? null : { value: account },
           ...(weekly ? { weekly } : {}) };
       }
       if (tickers.length) board.sourceStatus.kalshiLines = read.some((result) => result.error) ? 'failed' : 'ready';
@@ -838,7 +849,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
         orderbooks = books;
         if (candidates.length) board.sourceStatus.kalshiOrderbooks = failed === candidates.length ? 'failed' : 'ready';
       }
-      applyLineMonitor(board, { balance, positions, marketsByEvent, now, orderbooks });
+      applyLineMonitor(board, { balance, positions, marketsByEvent, now, orderbooks, rollHigh });
     }
     return board;
   };

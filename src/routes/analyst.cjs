@@ -795,6 +795,7 @@ function createAnalystRoutes({
           portfolioReview: reviewReady('portfolio-review'),
           predictionMarketsReview: reviewReady('prediction-markets-review'),
           dailyReview: reviewReady('daily-review'),
+          portfolioAudit: reviewReady('portfolio-audit'),
         },
       },
       readiness: {
@@ -819,6 +820,10 @@ function createAnalystRoutes({
         dailyReview: {
           ready: reviewReady('daily-review'),
           reason: reviewReason('daily-review', 'Daily Review unavailable'),
+        },
+        portfolioAudit: {
+          ready: reviewReady('portfolio-audit'),
+          reason: reviewReason('portfolio-audit', 'Portfolio Audit unavailable'),
         },
       },
       failedDependencies: [...chatFailedDependencies, ...reviewFailedDependencies],

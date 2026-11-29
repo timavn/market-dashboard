@@ -83,6 +83,20 @@ Daily Review (user-specified 2026-11-23) is the third review button (shortcut `D
 - **Gaps.** A source that fails leaves its cells as N/A and adds one line under the headline. The run fails only without a verified IB Gateway connection or verified holdings.
 - **Not covered yet.** The Roth IRA (Flex statement, a day behind), month- and year-to-date returns, the risk-limit and research-alignment cards, and a dedicated follow-up skill.
 
+## Portfolio Audit
+
+Portfolio Audit (user-specified 2026-11-28) is the fourth review button (shortcut `A`): a direct check that every held security still has a product behind it. It is review kind `portfolio-audit` on the same ReviewRunV2 pipeline, one immutable capture per post, complete in code with no model narrative. `scripts/analyst_sidecar/portfolio_audit.py` builds the sheet and `AnalystPortfolioAudit.jsx` draws it from the report's single `analyst-portfolio-audit` block.
+
+- **Book.** Verified live IBKR holdings and NLV for the Individual account; the run fails without a verified IB Gateway connection, and fails rather than calling every position unbacked when no product research could be read.
+- **Product evidence.** The same per-holding source evidence Portfolio Review captures (`build_portfolio_refresh`: ETF Pro and Investing Ideas listings and removals, Portfolio Solutions ranks, dated Trade and Trend readings), plus the stance book's standing Real-Time Alert and Signal Strength calls from the central security record.
+- **Status.** *Backed*: a product lists the held side today. A listing counts only while it is on that product's newest complete list, or was added after it. *No product backing*: no listing (a Trade or Trend alone never backs a position, and there is no Signal only status); the row shows the last call any product made on the name. Cash-like holdings are always supported, shown in the Supported table as backed by Cash. Event contracts are left off the sheet; any other instrument research does not cover (options) is listed as having no research coverage.
+- **Against.** Computed and kept in the sheet's data, but not shown as a column (user-specified 2026-11-28). A product listing the other side, a Portfolio Solutions rank on a name held short, a Sell-SOME or Cover-SOME, or an opposing Trade or Trend. A full Real-Time Alert Sell or Cover ends that product's view and is shown beside whatever still backs the position.
+- **Factors.** Asset class, group and region from the reviewed labels, and a rollup of long and short exposure by asset class. A security with no labels reads Unlabelled.
+- **Sizes.** Share of NLV at the live mark. With the market shut there is no live mark, so a stock or fund is sized at its last daily close (the security record's reference price) and the NLV figure's hover text says which close; options and event contracts stay blank.
+- **Exposure and sizing.** The sheet opens with gross, long, short and net as shares of NLV against the previous close capture (the Daily Review's `build_exposure`). Each row carries the security record's Position Sizing v2.0 MIN and MAX.
+- **Roth IRA.** The statement account's holdings (a business day or two behind) against the Go-Anywhere list it follows, with listed names it does not hold.
+- **Gaps.** A source that fails leaves its cells empty and adds one line under the headline.
+
 ## Predictive Markets Review
 
 Predictive Markets Review is a minimal setup board served by `GET /api/prediction-markets/setup-board` from `src/constants/predictionMarketUniverse.json`. The setup rule and section layout are specified in `AGENTS.md`. A setup in a ladder market is sized as a share of the Kalshi account (2.5–5.5%) and given a ticket of Kalshi lines for its daily and, where listed, weekly event in code (`src/services/predictionSizing.cjs`; rules in `AGENTS.md`), and each day's first ticket per event is kept as a paper ticket and scored at settlement. No analyst tool places orders. Stale, cached-disconnected, seeded, inferred, or fallback inputs cannot support a current setup.

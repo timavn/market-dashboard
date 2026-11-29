@@ -2,7 +2,6 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import AnalystPredictionLines, { parsePredictionLines, settlementGrid } from './AnalystPredictionLines';
-import AnalystKalshiBook, { parseKalshiBook } from './AnalystKalshiBook';
 
 const silver = {
   id: 'silver', market: 'Silver', event: 'KXSILVERD-26NOV1317', shade: 'SHORT', open: true,
@@ -128,68 +127,6 @@ test('a held line shows in the opened market with its state and reason', () => {
   const held = screen.getByRole('table', { name: 'Bitcoin held lines' });
   expect(within(held).getByText('Contradicts')).toHaveClass('is-red');
   expect(held).toHaveTextContent('Shaded long; line is held No');
-});
-
-const book = {
-  account: 5783.87, cash: 2922.45, atRisk: 668.2, atRiskPct: 11.6, maxPayout: 1720, openLines: 3, events: 2,
-  flagged: { red: 1, yellow: 1 }, value: 700.4, pnl: 52.2, unvalued: 1, topClose: { day: '2026-11-13', pct: 60.2 },
-  positions: [
-    { market: 'UST 10Y', sectionLabel: 'Rates', side: 'NO', cost: 481, pct: 8.3, value: 552.2, pnl: 71.2, maxPayout: 1375,
-      closeTime: '2026-11-13T17:30:00Z', state: 'HOLD', tone: 'none', why: null,
-      lines: [{ ticker: 'T1', subtitle: '4.92% or above', strikeType: 'greater', contracts: 700, cost: 250, bid: 0.4, value: 280 },
-        { ticker: 'T2', subtitle: '4.94% or above', strikeType: 'greater', contracts: 675, cost: 231, value: 272.2 }] },
-    { market: 'Bitcoin', sectionLabel: 'Crypto', side: 'NO', cost: 167.2, pct: 2.9, value: 148.2, pnl: -19, maxPayout: 300,
-      closeTime: '2026-11-13T22:00:00Z', state: 'CONTRADICTS', tone: 'red', why: 'Shaded long; line is held No',
-      lines: [{ ticker: 'B1', subtitle: 'Above $73000', strikeType: 'greater', contracts: 300, cost: 167.2, bid: 0.494, state: 'CONTRADICTS' }] },
-    { market: 'KXOTHER', sectionLabel: 'Other', side: 'YES', cost: 20, pct: 0.3, value: null, pnl: null, maxPayout: 45,
-      closeTime: null, state: 'CLOSED', tone: 'blue', why: 'Closed; awaiting settlement',
-      lines: [{ strike: 1, contracts: 45, cost: 20 }] },
-  ],
-};
-
-test('parses only a book with an at-risk figure', () => {
-  expect(parseKalshiBook('{}')).toBeNull();
-  expect(parseKalshiBook(JSON.stringify({ atRisk: 0 }))).toMatchObject({ positions: [], flagged: {} });
-});
-
-test('the book is a row of account figures over a per-line ledger: market groups with subtotals and a book total', () => {
-  jest.useFakeTimers().setSystemTime(new Date('2026-11-13T12:00:00Z'));
-  render(<AnalystKalshiBook book={parseKalshiBook(JSON.stringify(book))} />);
-  jest.useRealTimers();
-  const figures = screen.getByRole('region', { name: 'Kalshi book' }).querySelector('.analyst-book__figures');
-  expect([...figures.children].map(item => item.textContent)).toEqual(['Account$5,784', 'Cash$2,922', 'At risk$668 · 11.6%', 'Flags1 · 1']);
-  const ledger = screen.getByRole('table', { name: 'Kalshi positions' });
-  expect(within(ledger).getAllByRole('columnheader').map(cell => cell.textContent))
-    .toEqual(['Line', 'Side', 'Qty', 'Avg ¢', 'Mark ¢', 'Cost', 'Value', 'P&L', 'P&L %', 'Max pay', '% acct', 'State']);
-  const rows = within(ledger).getAllByRole('row').slice(1).map(row => row.textContent);
-  expect(rows).toEqual([
-    'Rates · UST 10Y · closes Fri 9:30 AM',
-    // Avg and Mark in cents per contract; a line with no bid is marked from its value.
-    'Above 4.92%No70035.740.0$250$280+$30+12%$7004.32%Hold',
-    'Above 4.94%No67534.240.3$231$272+$41+18%$6753.99%Hold',
-    'UST 10Y1,37535.040.2$481$552+$71+15%$1,3758.32%',
-    'Crypto · Bitcoin · closes Fri 2 PM',
-    'Above $73000No30055.749.4$167$148−$19−11%$3002.89%Contradicts',
-    'Bitcoin30055.749.4$167$148−$19−11%$3002.89%',
-    'Other · KXOTHER',
-    '1Yes4544.4N/A$20N/AN/AN/A$450.35%Closed',
-    'KXOTHER4544.4N/A$20N/AN/AN/A$450.35%',
-    // The total's P&L is the book's own, against the cost of the valued lines; the value is starred for the unvalued one.
-    'Book3 mkt1,72038.840.7$668$700*+$52+8.1%$1,72011.55%60% closes Fri',
-  ]);
-  const bitcoin = within(ledger).getByText('Above $73000').closest('tr');
-  expect(bitcoin).toHaveClass('analyst-lines__tone-red');
-  expect(within(bitcoin).getByText('Contradicts')).toHaveClass('is-red', 'is-flash');
-  expect(within(bitcoin).getByText('Contradicts')).toHaveAttribute('title', 'Shaded long; line is held No');
-  expect(within(ledger).getByText('Book')).toHaveAttribute('title', '1 position with no bid left out');
-});
-
-test('a book with no positions says so under its totals', () => {
-  render(<AnalystKalshiBook book={parseKalshiBook(JSON.stringify({ account: 6196, cash: 6196, atRisk: 0, atRiskPct: 0, maxPayout: 0,
-    value: null, pnl: null, positions: [], flagged: { red: 0, yellow: 0 } }))} />);
-  expect(screen.getByRole('region', { name: 'Kalshi book' })).toHaveTextContent('Account$6,196Cash$6,196At risk$0 · 0.0%Flags0 · 0');
-  expect(screen.queryByRole('table', { name: 'Kalshi positions' })).toBeNull();
-  expect(screen.getByText('No open lines.')).toBeInTheDocument();
 });
 
 test('an unshaded market opens to its fillable lines with spot between them; illiquid ones fold behind a button', () => {

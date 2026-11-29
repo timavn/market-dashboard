@@ -196,7 +196,11 @@ test('book: at risk, sections, flags, and the board blocks', () => {
   assert.equal(book.sections.find((section) => section.id === 'metals').direction, 'SHORT');
   assert.match(book.flags[0].text, /^Bitcoin: Shaded long; line is held No; 1 line \(\$100\)\.$/);
   assert.equal(book.flags[0].tone, 'red');
-  assert.ok(book.flags.some((flag) => /^Fri, Nov 13 closes hold 97% of risk \(\$190\)\.$/.test(flag.text)));
+  // Bankroll limits: each bet over 1% of the roll, and the day's settlements over 8%.
+  const texts = book.flags.map((flag) => flag.text);
+  assert.ok(texts.includes('Silver at 6.0% of the roll, over 1% a bet.'));
+  assert.ok(texts.includes('Bitcoin at 6.7% of the roll, over 1% a bet.'));
+  assert.ok(texts.includes('Fri, Nov 13 settles 12.7% of the roll, over 8% a date.'), texts.join(' | '));
   // Ledger: one row per market and side in section order, valued at the held side's bid.
   assert.deepEqual(book.positions.map((position) => [position.sectionLabel, position.market, position.side, position.state]),
     [['Metals', 'Silver', 'NO', 'HOLD'], ['Crypto', 'Bitcoin', 'NO', 'CONTRADICTS'], ['Other', 'KXOTHER', 'YES', 'HOLD']]);
@@ -213,18 +217,17 @@ test('book: at risk, sections, flags, and the board blocks', () => {
   assert.equal(book.unvalued, 1);
   assert.ok(Math.abs(book.value - (silverPosition.value + book.positions[1].value)) < 1e-9);
   assert.ok(Math.abs(book.pnl - (book.value - 190)) < 1e-9);
-  assert.deepEqual(book.topClose, { day: '2026-11-13', pct: (190 / 195) * 100 });
+  assert.equal(book.bankroll.roll, book.account);
+  assert.equal(book.bankroll.total.cost, book.atRisk);
 });
 
-test('caps flag only once set', () => {
+test('the book flags a bet and the whole book over their share of the roll', () => {
   const held = [{ ticker: 'KXSILVERW-1-T1', event: 'KXSILVERW-1', marketId: 'silver', market: 'Silver', side: 'NO', contracts: 10,
     cost: 400, direction: 'SHORT', state: 'HOLD', tone: 'none', closeTime: null }];
-  const balance = { balance_dollars: '500', portfolio_value: 50000 };
-  assert.equal(kalshiBook({ balance, positions: {}, held, monitors: [] }).flags.length, 0);
-  const capped = kalshiBook({ balance, positions: {}, held, monitors: [],
-    config: { edgeTiers: { strong: 5, good: 3, watch: 1 }, expirySharePct: 50, sectionCapPct: 25, bookCapPct: 30 } });
-  assert.deepEqual(capped.flags.map((flag) => flag.text),
-    ['At risk 40.0% of the account, over the 30% book cap.', 'Metals at 40.0% of the account, over the 25% section cap.']);
+  const book = kalshiBook({ balance: { balance_dollars: '500', portfolio_value: 50000 }, positions: {}, held });
+  assert.deepEqual(book.flags.map((flag) => flag.text), ['Silver at 40.0% of the roll, over 1% a bet.', 'In play 40.0% of the roll, over 25%.']);
+  assert.equal(book.bankroll.inPlay.room, 0);
+  assert.equal(kalshiBook({ balance: { balance_dollars: '500', portfolio_value: 50000 }, positions: {}, held: [{ ...held[0], cost: 8 }] }).flags.length, 0);
 });
 
 test('a market without a setup still lists its ladder, nothing marked', () => {

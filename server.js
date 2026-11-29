@@ -1324,6 +1324,8 @@ const loadPredictionSetupBoard = createSetupBoardLoader({
   loadKalshiPositions: () => require('./src/services/kalshiClient')
     .kalshiFetch('/portfolio/positions', { count_filter: 'position', limit: 1000 }),
   // One line's full order book, so the line monitor can price a bet at what it would actually fill at. Read-only.
+  // The Kalshi roll's high, for the bankroll limits that halve in a drawdown. Local and untracked.
+  rollHighFile: path.join(__dirname, 'data', 'prediction-bankroll', 'roll-high.json'),
   loadKalshiOrderbook: (ticker) => require('./src/services/kalshiClient')
     .kalshiFetch(`/markets/${encodeURIComponent(ticker)}/orderbook`).then((body) => body?.orderbook_fp || body?.orderbook || null),
   // The market date's Hedgeye products, read for Alpha Codes, levels, signals and positions.

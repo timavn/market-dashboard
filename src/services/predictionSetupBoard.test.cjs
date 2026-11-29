@@ -747,17 +747,21 @@ test('the loader splits a sized setup across its Kalshi lines and the account', 
   assert.deepEqual(asked.sort(), ['KXGOLDD-26NOV1117', 'KXGOLDW-26NOV1317']);
   assert.equal(sizing.event, 'KXGOLDD-26NOV1117');
   assert.equal(sizing.account.value, 6000);
-  // Short from 4,000 with the range low at 3,900 (3,905 on the ladder): NO on the 17¢ line one move below the price takes
-  // the 500 contracts at its ask, and the nearer 32¢ line takes what it can of the rest.
+  // The position scores above the bankroll's 1% a bet, so the ticket is cut to 1% of the roll and says which limit cut it.
+  assert.ok(sizing.scorePct > 1);
+  assert.equal(sizing.pct, 1);
+  assert.deepEqual(sizing.cap, { pct: 1, reason: '1% a bet' });
+  // Short from 4,000 with the range low at 3,900 (3,905 on the ladder): NO on the line one move below the price takes
+  // the whole 1%, inside the contracts offered at its ask.
   assert.deepEqual(sizing.lines.map((line) => [line.strike, line.buy, line.zone, line.contracts]),
-    [[3960, 'NO', 'target', 500], [3980, 'NO', 'near', 500]]);
-  assert.ok(sizing.lines.every((line) => line.capped && line.ask <= 0.5));
+    [[3960, 'NO', 'target', 333]]);
+  assert.ok(!sizing.lines[0].capped && sizing.lines.every((line) => line.ask <= 0.5));
   assert.ok(sizing.spentPct < sizing.pct && Math.abs(sizing.spentPct + sizing.unspentPct - sizing.pct) < 1e-9);
   assert.ok(Math.abs(sizing.ladder.centre - 4000) < 2);
   assert.ok(Math.abs(sizing.rangeLimit - 3905) < 3);
   // The weekly event gets its own ticket for the same position.
   assert.equal(sizing.weekly.event, 'KXGOLDW-26NOV1317');
-  assert.equal(sizing.weekly.lines.length, 2);
+  assert.equal(sizing.weekly.lines.length, 1);
   assert.equal(board.sourceStatus.kalshiLines, 'ready');
   // A failed line read keeps the size and says so; no balance leaves shares of the account only.
   const failed = await createSetupBoardLoader({ ...options, loadKalshiMarkets: () => Promise.reject(new Error('down')) })({ now: new Date('2026-11-11T16:00:00Z') });

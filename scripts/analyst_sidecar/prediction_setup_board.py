@@ -180,11 +180,13 @@ def _sizing_block(members: list[dict[str, Any]]) -> dict[str, Any] | None:
                               "stake": (f"{line['pct']:.1f}%" if isnum(line.get("pct")) else NA) + (f" · ${line['dollars']:,.0f}" if funded else ""),
                               **({"contracts": f"{line['contracts']:,}", "wins": f"${line.get('win') or 0:,.0f}"} if funded else {}),
                               **({"capped": True} if line.get("capped") else {})})
+            # A ticket cut to the room left under the bankroll limits shows the cut size and the limit that set it.
+            size = ticket["pct"] if isnum(ticket.get("pct")) else sizing["pct"]
             market = {
                 "market": row.get("label"), "side": "Long" if sizing.get("side") == "LONG" else "Short",
                 "duration": duration + (f" · closes {_pacific(ticket['closes'])}" if ticket.get("closes") else ""),
-                "pct": f"{sizing['pct']:.1f}%", "maxPct": f"{sizing.get('maxPct', 5.5):g}%",
-                "dollars": f"${account * sizing['pct'] / 100:,.0f} of ${account:,.0f}" if isnum(account) else None,
+                "pct": f"{size:.1f}%", "maxPct": f"{sizing.get('maxPct', 5.5):g}%",
+                "dollars": f"${account * size / 100:,.0f} of ${account:,.0f}" if isnum(account) else None,
                 "inputs": inputs, "event": ticket.get("event"), "lines": lines,
             }
             if not lines:
@@ -205,6 +207,10 @@ def _sizing_block(members: list[dict[str, Any]]) -> dict[str, Any] | None:
                     market["vol"] = "Vol expanding"
             if ticket.get("quotedAt"):
                 market["quoted"] = _pacific(ticket["quotedAt"])
+            cap = ticket.get("cap")
+            if isinstance(cap, dict) and cap.get("reason") and lines:
+                scored = sizing.get("scorePct") if isnum(sizing.get("scorePct")) else sizing["pct"]
+                market["note"] = f"Cut from {scored:.1f}%: {cap['reason']}."
             if lines and not sizing.get("account"):
                 market["note"] = "Kalshi balance unavailable; shares of the account only."
             markets.append({key: value for key, value in market.items() if value not in (None, "")})
@@ -834,7 +840,7 @@ def render_setup_board(board: dict[str, Any]) -> str:
 
     # Boards captured with the Kalshi positions end with the whole book.
     if isinstance(board.get("kalshiBook"), dict):
-        lines += ["## Kalshi book", "", *_fenced("analyst-kalshi-book", board["kalshiBook"])]
+        lines += ["## Bankroll", "", *_fenced("analyst-kalshi-book", board["kalshiBook"])]
     # Boards captured with the paper ledger say how the sized tickets have done so far.
     paper = board.get("paper")
     if isinstance(paper, dict) and paper.get("tickets"):

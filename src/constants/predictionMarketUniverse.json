@@ -111,7 +111,8 @@
         "underlying": "Silver spot USD/t.oz (Pyth 1-minute close at 5:00 PM ET)",
         "comparator": ">",
         "heldSeries": [
-          "KXSILVERW"
+          "KXSILVERW",
+          "KXSILVERMON"
         ],
         "weekly": {
           "series": "KXSILVERW"
@@ -180,7 +181,8 @@
         "underlying": "Copper spot USD/lb (Pyth 1-minute close at 5:00 PM ET)",
         "comparator": ">",
         "heldSeries": [
-          "KXCOPPERW"
+          "KXCOPPERW",
+          "KXCOPPERMON"
         ],
         "weekly": {
           "series": "KXCOPPERW"
@@ -707,7 +709,10 @@
         "strikeType": "greater_or_equal",
         "eventSelection": "4 PM ET (H1600) event only — the daily close line",
         "underlying": "S&P 500 index value at 4 PM ET",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXINXDIRY"
+        ]
       },
       "hedgeye": {
         "riskRange": {
@@ -788,7 +793,9 @@
         },
         "trade": {
           "source": "published-trade",
-          "ticker": "NDX", "proxy": "QQQ" },
+          "ticker": "NDX",
+          "proxy": "QQQ"
+        },
         "tick": {
           "product": "hedgai-signals",
           "ticker": "QQQ",
@@ -1114,7 +1121,8 @@
         "underlying": "Treasury daily par yield curve, 30Y tenor (end-of-day, intraday ignored)",
         "comparator": "one-touch: > on any business day (high) / < on any business day (low)",
         "heldSeries": [
-          "KXUST30A"
+          "KXUST30A",
+          "KXUST30AM"
         ]
       },
       "hedgeye": {
@@ -1214,10 +1222,27 @@
     "closingHours": 2,
     "minDepthDollars": 50,
     "bookLines": 15,
-    "expirySharePct": 50,
-    "sectionCapPct": null,
-    "bookCapPct": null,
     "note": "Rows shade short (red) when Trade and Trend are both Bearish and price is in the top third of the Risk Range, long (green) when both are Bullish in the bottom third; this is the board's setup rule, and it decides which side of a market's lines is the one to buy. Each market's bet is its sized % of the Kalshi account (the sizing's basePct when not sized); the order books of its bookLines lines nearest even odds are read and the bet is walked through each side's asks, so the price shown is the average the whole bet fills at, and a side that cannot take the whole bet is illiquid. Without books (or an account read) a side is illiquid with less than minDepthDollars resting at its top ask. sectionCapPct and bookCapPct are % of the Kalshi account and stay null until sizing sets them; null raises no flag. heldSeries on a market maps positions in other Kalshi series (weeklies) to that market."
+  },
+  "bankroll": {
+    "perBetPct": 1,
+    "perDatePct": 8,
+    "inPlayPct": 25,
+    "separate": {
+      "section": "inflation",
+      "label": "CPI",
+      "pct": 20
+    },
+    "stepDown": {
+      "drawdownPct": 20,
+      "scale": 0.5
+    },
+    "seriesTags": {
+      "KXCOPPERMON": "month",
+      "KXSILVERMON": "month",
+      "KXINXDIRY": "year"
+    },
+    "note": "User-specified 2026-11-27. Shares of the Kalshi account at cost. A bet is one market on one settlement date, all its lines. CPI is separate: its own limit, counted in none of the others. The three limits halve while the account is drawdownPct below its high."
   },
   "sections": [
     {

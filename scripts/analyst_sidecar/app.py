@@ -41,11 +41,12 @@ from attention_context import capture_attention_context
 from portfolio_brief import attach_portfolio_briefs, captured_review_citation, rule_holdings, latest_verified_portfolio, quad_outlook, opportunity_signals, captured_security_name, with_position_alignment, with_portfolio_refresh
 from balance_brief import attach_balance_primary
 from portfolio_refresh import build_portfolio_refresh
+from portfolio_audit import build_portfolio_audit
 from portfolio_capture import PORTFOLIO_POSITION_COLUMNS, VALUED_PORTFOLIO_MARK_STATES, portfolio_mark_state, project_portfolio_context
 from inbox_holdings import current_holding_weights
 from position_session import PositionSessionReader, _prior_closes as prior_session_closes
 from daily_review import (
-    BENCHMARK as DAILY_REVIEW_BENCHMARK, SECTOR_SYMBOLS as DAILY_REVIEW_SECTORS, build_daily_review, comparison_cutoff,
+    BENCHMARK as DAILY_REVIEW_BENCHMARK, SECTOR_SYMBOLS as DAILY_REVIEW_SECTORS, build_daily_review, build_exposure as build_review_exposure, comparison_cutoff,
     exit_closes as daily_review_exit_closes, normalize_executions, review_session,
 )
 from security_sectors import SecuritySectorReader
@@ -3436,6 +3437,179 @@ async def _capture_daily_review_v2(context, sources, tasks) -> dict[str, Any]:
             "sections": [{"id": "daily-review", "title": "Daily Review", "status": outcome, "sheet": sheet}]}
 
 
+@dataclass
+class PortfolioAuditSources:
+    """Injectable acquisition boundary for the Portfolio Audit, shared by production and tests."""
+
+    portfolio_context: Callable[[], Awaitable[Any]]
+    project_portfolio_context: Callable[[Any], Any]
+    market_date: Callable[[], Any]
+    security_intelligence_symbols: Callable[[list[str], str], Awaitable[Any]]
+    refresh_research: Callable[[list[str], str, str], Awaitable[Any]]
+    broker_readiness: Optional[Callable[[], Awaitable[Any]]] = None
+    balance_context: Optional[Callable[[], Awaitable[Any]]] = None
+    research_coverage: Optional[Callable[[], Any]] = None
+    security_records: Optional[Callable[[list[str]], Awaitable[Any]]] = None
+    roth_book: Optional[Callable[[], Awaitable[Any]]] = None
+
+
+async def _read_security_records(symbols: list[str]) -> dict[str, Any]:
+    """Labels, measured risk and standing product calls from the central security record."""
+    batches = [symbols[offset:offset + 50] for offset in range(0, len(symbols), 50)]
+    payloads = await asyncio.gather(*(_read_api_json(
+        "/api/security-universe", {"symbols": ",".join(batch), "fields": "identity,classification,stance,risk,activity"},
+        timeout=45) for batch in batches))
+    rows: dict[str, Any] = {}
+    for payload in payloads:
+        rows.update(payload.get("rows") or {})
+    return {"asOf": utc_now_iso(), "rows": rows}
+
+
+async def _read_roth_book() -> dict[str, Any]:
+    """The Roth IRA's statement holdings and the Go-Anywhere list it follows."""
+    book = ((await _read_api_json("/api/analyst/account-books")).get("books") or {}).get("go-anywhere")
+    if not isinstance(book, dict) or not book.get("asOf"):
+        raise ValueError("Roth IRA statement unavailable")
+    try:
+        snapshot = await _read_api_json("/api/hedgeye/snapshot/go-anywhere")
+    except Exception:
+        snapshot = None
+    listed = ((snapshot or {}).get("data") or {}).get("rows")
+    published = {"date": snapshot.get("date"), "rows": [
+        {"ticker": str(row["ticker"]).upper(), "side": row.get("side"), "dateAdded": row.get("dateAdded")}
+        for row in listed if isinstance(row, dict) and row.get("ticker") and row.get("side") in {"Long", "Short"}]} if isinstance(listed, list) else None
+    return {"asOf": book["asOf"], "book": book, "published": published}
+
+
+def _default_portfolio_audit_sources() -> PortfolioAuditSources:
+    return PortfolioAuditSources(
+        broker_readiness=ibkr.readiness,
+        portfolio_context=ibkr.portfolio_context,
+        project_portfolio_context=project_portfolio_context,
+        balance_context=balance_context.context,
+        market_date=lambda: _review_market_date(timeout_seconds=10),
+        security_intelligence_symbols=_security_intelligence_symbols,
+        refresh_research=_portfolio_refresh_research,
+        research_coverage=research_coverage,
+        security_records=_read_security_records,
+        roth_book=_read_roth_book,
+    )
+
+
+async def _portfolio_audit_v2_handler(
+    context: ReviewExecutionContext,
+    sources: Optional[PortfolioAuditSources] = None,
+) -> dict[str, Any]:
+    """Every held security against the products that back it: what lists it, what stands against it, what has lapsed."""
+    async with AcquisitionTasks() as tasks:
+        return await _capture_portfolio_audit_v2(context, sources or _default_portfolio_audit_sources(), tasks)
+
+
+async def _capture_portfolio_audit_v2(context, sources, tasks) -> dict[str, Any]:
+    requested_at = utc_now_iso()
+    if sources.broker_readiness:
+        # The audit is of the book actually held. Without the broker there is no audit.
+        started = time.monotonic()
+        readiness = await _capture_ib_gateway_readiness(context, sources.broker_readiness)
+        if not isinstance(readiness, dict) or readiness.get("liveVerified") is not True:
+            code = (readiness.get("errorCode") if isinstance(readiness, dict) else None) or "GATEWAY_UNAVAILABLE"
+            elapsed_ms = round((time.monotonic() - started) * 1000)
+            for name in ("portfolio", "portfolioBalance"):
+                await context.checkpoint(name, status="failed", error_code=_ib_gateway_dependent_code(code),
+                    detail={"liveVerified": False, "elapsedMs": elapsed_ms, "attemptCount": 1})
+            raise ReviewRunError(code, _ib_gateway_review_error(code, "Portfolio Audit"), status_code=503, retryable=True)
+
+    async def supporting(name, read, *, timeout, error_code, observed=lambda value: value.get("asOf"), summary=lambda value: value):
+        """One independent read: checkpointed with a compact summary when it settles, never fatal on its own."""
+        started = time.monotonic()
+        try:
+            value = await asyncio.wait_for(read(), timeout)
+        except Exception as exc:
+            LOGGER.info("Portfolio Audit source failed run=%s source=%s error=%s", context.run_id, name, type(exc).__name__)
+            value = None
+        ok = isinstance(value, dict)
+        await _active_daily_review_remaining(context)
+        await context.checkpoint(name, status="ready" if ok else "failed", evidence=summary(value) if ok else None,
+                                 as_of=(observed(value) or utc_now_iso()) if ok else None,
+                                 error_code=None if ok else error_code,
+                                 detail={"elapsedMs": round((time.monotonic() - started) * 1000)})
+        return value if ok else None
+
+    portfolio_task = tasks.start(_read_retrying_broker_review_source(
+        context, "portfolio", sources.portfolio_context, timeout_seconds=PORTFOLIO_BROKER_CAPTURE_TIMEOUT_SECONDS))
+    balance_task = tasks.start(_read_retrying_balance_review_source(context, sources.balance_context)) if sources.balance_context else None
+    roth_task = tasks.start(supporting(
+        "rothBook", sources.roth_book, timeout=25, error_code="ROTH_STATEMENT_UNAVAILABLE",
+        # Sources shows when the statement was read, like every other row; the statement's own date is on the Roth card.
+        observed=lambda value: utc_now_iso(),
+        summary=lambda value: {"asOf": value.get("asOf"), "publishedDate": (value.get("published") or {}).get("date"),
+                               "positionCount": len((value.get("book") or {}).get("positions") or [])})) if sources.roth_book else None
+    try:
+        market_date_result = sources.market_date()
+        market_date = await market_date_result if asyncio.iscoroutine(market_date_result) else market_date_result
+        datetime.strptime(market_date, "%Y-%m-%d")
+    except Exception as exc:
+        await context.checkpoint("marketSession", status="failed", error_code="PORTFOLIO_MARKET_SESSION_UNAVAILABLE",
+                                 detail={"liveVerified": False})
+        raise ReviewRunError("PORTFOLIO_MARKET_SESSION_UNAVAILABLE",
+                             "The exchange session could not be verified. Refresh Portfolio Audit to retry.",
+                             status_code=503, retryable=True) from exc
+
+    raw, _portfolio_error = _review_source_result(await portfolio_task)
+    balance, _balance_error = _review_source_result(await balance_task) if balance_task else (None, None)
+    if not raw or raw.get("liveVerified") is not True or str(raw.get("freshness") or "").lower() != "live":
+        raise ReviewRunError("LIVE_PORTFOLIO_UNAVAILABLE",
+                             "Verified IBKR holdings were unavailable. Refresh Portfolio Audit to retry.",
+                             status_code=503, retryable=True)
+    metrics = portfolio_metrics(sources.project_portfolio_context(raw), balance)
+    if not metrics.get("available"):
+        raise ReviewRunError("LIVE_PORTFOLIO_UNAVAILABLE",
+                             "Verified IBKR holdings could not be read. Refresh Portfolio Audit to retry.",
+                             status_code=503, retryable=True)
+    as_of = raw.get("asOf") or requested_at
+    symbols = sorted({str(row.get("symbol") or "").strip().upper() for row in metrics["positions"]
+                      if row.get("category") != "event_contract"
+                      and re.fullmatch(r"[A-Z0-9.\-]{1,16}", str(row.get("symbol") or "").strip().upper())})
+    held_task = tasks.start(supporting(
+        "heldResearchEvents", lambda: sources.security_intelligence_symbols(symbols, market_date), timeout=40,
+        error_code="SECURITY_RESEARCH_UNAVAILABLE", observed=lambda value: value.get("generatedAt"),
+        summary=lambda value: {"asOf": value.get("generatedAt"), "marketDate": value.get("marketDate"),
+                               "symbolCount": len(value.get("bySymbol") or {})}))
+    archive_task = tasks.start(supporting(
+        "portfolioRefreshResearch", lambda: sources.refresh_research(symbols, market_date, as_of), timeout=40,
+        error_code="RESEARCH_ARCHIVE_UNAVAILABLE", observed=lambda value: value.get("asOf") or value.get("generatedAt"),
+        summary=lambda value: {key: value.get(key) for key in ("schemaVersion", "scope", "scanComplete", "manifest", "coverage")}))
+    records_task = tasks.start(supporting(
+        "securityRecords", lambda: sources.security_records(symbols), timeout=50, error_code="SECURITY_RECORDS_UNAVAILABLE",
+        summary=lambda value: {"asOf": value.get("asOf"), "symbolCount": len(value.get("rows") or {})})) if sources.security_records and symbols else None
+    held, archive = await held_task, await archive_task
+    if held is None and archive is None:
+        # With no product evidence every position would read as unbacked.
+        raise ReviewRunError("PORTFOLIO_RESEARCH_UNAVAILABLE",
+                             "Product research could not be read. Refresh Portfolio Audit to retry.",
+                             status_code=503, retryable=True)
+    try:
+        coverage = await asyncio.to_thread(sources.research_coverage) if sources.research_coverage else {}
+    except Exception:
+        coverage = {}
+    refresh = await asyncio.to_thread(build_portfolio_refresh, metrics, held or {}, archive or {}, coverage or {}, as_of=as_of)
+    records = await records_task if records_task else None
+    try:
+        comparison = await asyncio.to_thread(context.store.portfolio_close_comparison, metrics, comparison_cutoff(as_of, market_date))
+    except Exception as exc:
+        LOGGER.info("Portfolio Audit close comparison failed run=%s error=%s", context.run_id, type(exc).__name__)
+        comparison = None
+    sheet = build_portfolio_audit(as_of=as_of, metrics=metrics, refresh=refresh, archive=archive,
+                                  exposure=build_review_exposure(metrics, comparison, None),
+                                  records=(records or {}).get("rows") if records else None,
+                                  roth=await roth_task if roth_task else None)
+    if held is None or archive is None:
+        sheet["notes"].insert(0, "Part of the product research could not be read: a listing may be missing.")
+    outcome = "ready" if not sheet["notes"] else "partial"
+    return {"outcome": outcome, "citations": [],
+            "sections": [{"id": "portfolio-audit", "title": "Portfolio Audit", "status": outcome, "sheet": sheet}]}
+
+
 def _balance_dependency_exceptions(
     balance: Optional[dict[str, Any]], *, current_live: bool
 ) -> list[str]:
@@ -3735,6 +3909,7 @@ def _build_review_coordinator_v2() -> ReviewCoordinatorV2:
             "portfolio-review": _portfolio_review_v2_handler,
             "prediction-markets-review": _prediction_review_v2_handler,
             "daily-review": _daily_review_v2_handler,
+            "portfolio-audit": _portfolio_audit_v2_handler,
             "balance-review": _balance_review_v2_handler,
         },
         # Narrative synthesis is optional.  Keep it disabled until a provider
@@ -4186,6 +4361,7 @@ async def healthz(_request: Request) -> JSONResponse:
         ).lower()
         == "true",
         "daily-review": os.environ.get("ANALYST_DAILY_REVIEW_ENABLED", "true").lower() == "true",
+        "portfolio-audit": os.environ.get("ANALYST_PORTFOLIO_AUDIT_ENABLED", "true").lower() == "true",
     }
     return JSONResponse(
         {
@@ -4247,6 +4423,7 @@ def _review_v2_feature_enabled(review_kind: str) -> bool:
         "prediction-markets-review": "ANALYST_PREDICTION_MARKETS_REVIEW_ENABLED",
         "portfolio-review": "ANALYST_PORTFOLIO_REVIEW_V2_ENABLED",
         "daily-review": "ANALYST_DAILY_REVIEW_ENABLED",
+        "portfolio-audit": "ANALYST_PORTFOLIO_AUDIT_ENABLED",
     }
     variable = variables.get(review_kind)
     return bool(variable and os.environ.get(variable, "true").lower() == "true")

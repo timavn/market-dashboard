@@ -9,6 +9,10 @@ const dailyReviewSources = [['portfolio', 'IBKR holdings'], ['portfolioBalance',
   ['portfolioOpenOrders', 'IBKR open orders'], ['portfolioSizing', 'Security betas'], ['marketPrices', 'Market prices'],
   ['volatilityIndices', 'Volatility indices'], ['predictionBoard', 'Kalshi account'],
   ['kalshiActivity', 'Kalshi fills and settlements']];
+// Portfolio Audit inputs, in display order (analyst_review_sources.PORTFOLIO_AUDIT_SOURCES after the broker reads).
+const portfolioAuditSources = [['portfolio', 'IBKR holdings'], ['portfolioBalance', 'IBKR account exposure'],
+  ['portfolioRefreshResearch', 'Portfolio research archive'], ['heldResearchEvents', 'Security research'],
+  ['securityRecords', 'Labels, risk and product calls'], ['rothBook', 'Roth IRA statement']];
 // Predictive Markets Review setup board inputs, in display order. The sidecar
 // projection uses the same ids (analyst_review_sources.PREDICTION_BOARD_SOURCES).
 // Hedgeye inputs reuse their research product ids so pre-run readiness applies.
@@ -29,6 +33,7 @@ const source = (id, label, status) => ({ id, label, status, observedAt: null,
 function pendingReviewSourceItems(kind, status = 'checking') {
   if (kind === 'prediction-markets-review') return predictionBoardSources.map(([id, label]) => source(id, label, status));
   if (kind === 'daily-review') return dailyReviewSources.map(([id, label]) => source(id, label, status));
+  if (kind === 'portfolio-audit') return portfolioAuditSources.map(([id, label]) => source(id, label, status));
   if (!['portfolio-review', 'balance-review'].includes(kind)) return [];
   const items = [source('portfolio', 'IBKR holdings', status)];
   if (kind === 'portfolio-review') items.push(source('portfolioBalance', 'IBKR account exposure', status),

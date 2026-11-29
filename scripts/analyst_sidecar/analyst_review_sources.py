@@ -58,6 +58,9 @@ GATEWAY_DEPENDENCIES = {"portfolio", "portfolioOpenOrders", "balance", "portfoli
 DAILY_REVIEW_SOURCES = (("portfolioSizing", "Security betas"), ("marketPrices", "Market prices"),
                         ("volatilityIndices", "Volatility indices"), ("predictionBoard", "Kalshi account"),
                         ("kalshiActivity", "Kalshi fills and settlements"))
+# Portfolio Audit inputs after the broker reads, in display order (mirrors analystReviewSourceCatalog.cjs).
+PORTFOLIO_AUDIT_SOURCES = (("portfolioRefreshResearch", "Portfolio research archive"), ("heldResearchEvents", "Security research"),
+                           ("securityRecords", "Labels, risk and product calls"), ("rothBook", "Roth IRA statement"))
 _LEGACY_PREDICTION_ASSETS = {
     "silver": "Silver", "gold": "Gold", "wti": "WTI", "brent": "Brent",
     "bitcoin": "Bitcoin", "sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "cpi": "CPI",
@@ -600,6 +603,10 @@ def _review_sources(run, store, research_products, prediction_universe):
             dependency("portfolioSessionCloses", "IBKR prior closes", live=True),
             dependency("portfolioOpenOrders", "IBKR open orders", live=True),
             *(dependency(name, label) for name, label in DAILY_REVIEW_SOURCES)]
+    elif kind == "portfolio-audit":
+        items = connection_items + [
+            dependency("portfolio", "IBKR holdings", live=True), dependency("portfolioBalance", "IBKR account exposure", live=True),
+            *(dependency(name, label) for name, label in PORTFOLIO_AUDIT_SOURCES)]
     elif kind == "prediction-markets-review" and not _LEGACY_PREDICTION_DEPENDENCIES & set(dependencies):
         # Setup board review: one row per independently loaded input.
         board = read("predictionBoard")

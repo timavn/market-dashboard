@@ -399,8 +399,11 @@ const MarkdownPre = ({ node, children }) => {
     const loose = lines.markets.filter(market => !board?.markets.has(market.market));
     return loose.length ? <AnalystPredictionLines lines={{ ...lines, markets: loose }} /> : null;
   }
-  const book = classes.includes('language-analyst-kalshi-book') ? parseKalshiBook(nodeText(code)) : null;
-  if (book) return <AnalystKalshiBook book={book} />;
+  // A report saved before the bankroll card carries the old ledger's data, which is not drawn.
+  if (classes.includes('language-analyst-kalshi-book')) {
+    const book = parseKalshiBook(nodeText(code));
+    return book ? <AnalystKalshiBook book={book} /> : null;
+  }
   const research = classes.includes('language-analyst-research') ? parsePredictionResearch(nodeText(code)) : null;
   return research ? <AnalystPredictionResearch research={research} /> : <pre>{children}</pre>;
 };
