@@ -145,6 +145,52 @@ test('account deficits require fresh independent balance; healthy spare capacity
   ctx.account.asOf = '2026-09-22T15:58:00Z';
   result = evaluateResearchAttention(ctx, NOW); assert.equal(result.findings.length, 0); assert.equal(result.completeKinds.includes('account'), false);
 });
+// Funding trims: a supported long (a Bullish Trade and Trend) with a verified weight, optionally placed in its Risk Range.
+function addFundingLong(ctx, symbol, weightPct, zone) {
+  addHolding(ctx, symbol);
+  ctx.holdings.currentHoldings.at(-1).currentHolding.weightPct = weightPct;
+  Object.assign(ctx.holdings.ruleHoldings.at(-1), { trade: 'BULLISH', weightPct });
+  if (zone) (ctx.riskRangeWatch ||= { marketDate: ctx.marketDate, lines: {} }).lines[symbol] = { symbol, low: 90, high: 110, price: 90 + zone.pct / 5, pct: zone.pct, zone: zone.zone, entries: [], adds: [], asOf: ctx.marketDate };
+}
+const shortfall = (ctx, issue = 'Cash-floor shortfall: $1,500.00 under the no-borrow policy.') => {
+  ctx.account = { verified: true, historyVerified: true, asOf: NOW.toISOString(), netLiquidation: 100000, issues: [issue] };
+  return evaluateResearchAttention(ctx, NOW).findings.find(item => item.kind === 'account');
+};
+const actionOf = item => item.presentation.rows.find(row => row.label === 'Action').text;
+test('a funding shortfall first sells the long at the top of its Risk Range, sized in % of NLV', () => {
+  const ctx = context();
+  addFundingLong(ctx, 'AAPL', 4, { zone: 'top', pct: 88 }); addFundingLong(ctx, 'XLE', 6, { zone: 'middle', pct: 50 }); addFundingLong(ctx, 'ZZZ', 5);
+  ctx.holdings.ruleHoldings.pop(); // no product reading behind ZZZ
+  const finding = shortfall(ctx);
+  assert.equal(actionOf(finding), 'AAPL Top 1/3 RR (88%) → sell 1.50% NLV');
+  assert.doesNotMatch(actionOf(finding), /share/);
+  assert.equal(finding.presentation.rows.find(row => row.label === 'Context').text, ctx.account.issues[0]);
+  // A gap larger than the range sale moves on to the worst holding, then says what is still short.
+  const large = actionOf(shortfall(ctx, 'Policy buffer shortfall: $12,000.00; no buffered capacity for additional longs.')).split('\n');
+  assert.deepEqual(large, ['AAPL Top 1/3 RR (88%) → sell all (4.00% NLV)', 'ZZZ no product behind it → sell all (5.00% NLV)', 'XLE mid-range (50%) → sell 3.00% NLV']);
+  // A cash fund is sold before anything else, and a different named sale reads as a new recommendation.
+  addFundingLong(ctx, 'TBIL', 2);
+  const withCash = shortfall(ctx);
+  assert.equal(actionOf(withCash), 'TBIL cash fund → sell 1.50% NLV'); assert.notEqual(withCash.fingerprint, finding.fingerprint);
+});
+test('with no range sale a funding shortfall falls back to the worst long: against, unsupported, above MAX', () => {
+  const ctx = context();
+  addHolding(ctx, 'BRK', 'LONG'); // Bearish Trade against the Long
+  addFundingLong(ctx, 'ZZZ', 9); ctx.holdings.ruleHoldings.pop();
+  addFundingLong(ctx, 'LOW', 7, { zone: 'bottom', pct: 10 });
+  addHolding(ctx, 'SHRT', 'SHORT'); ctx.riskRangeWatch.lines.SHRT = { symbol: 'SHRT', low: 90, high: 110, price: 91, pct: 5, zone: 'bottom', entries: [], adds: [] };
+  const lines = actionOf(shortfall(ctx, 'Cash-floor shortfall: $50,000.00 under the no-borrow policy.')).split('\n');
+  // The supported Long low in its range and the Short at the bottom of its range are never named.
+  assert.deepEqual(lines, ['BRK Trade broke → sell all (4.00% NLV)', 'ZZZ no product behind it → sell all (9.00% NLV)', 'Still short → choose a long to sell 37.00% NLV']);
+  // A margin deficit names the sale without a size: the margin a sale frees is not read.
+  assert.equal(actionOf(shortfall(ctx, 'Maintenance margin deficit: $123.00.')), 'BRK Trade broke → sell first');
+});
+test('a funding shortfall with no trim that fits the process says so, and an unverified book names nothing', () => {
+  const ctx = context(); addFundingLong(ctx, 'LOW', 7, { zone: 'bottom', pct: 10 }); addFundingLong(ctx, 'HELD', 3);
+  assert.equal(actionOf(shortfall(ctx)), 'No trim fits the process → choose a long to sell 1.50% NLV');
+  ctx.holdings.asOf = '2026-09-22T15:00:00Z';
+  assert.equal(actionOf(shortfall(ctx)), 'Fix funding/margin shortfall');
+});
 test('unavailable history never establishes resolution of a historic accounting discrepancy', () => {
   const ctx = context(); ctx.account = { verified: true, historyVerified: false, asOf: NOW.toISOString(), issues: [] };
   assert.equal(evaluateResearchAttention(ctx, NOW).completeKinds.includes('account'), false);

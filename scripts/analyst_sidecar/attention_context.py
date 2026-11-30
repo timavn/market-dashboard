@@ -164,6 +164,11 @@ async def capture_attention_context(*, market_date_reader, holdings_reader, port
         safe_balance_data.pop("interestStatus", None)
     exceptions = balance_exceptions(safe_balance_data, current_live=balance_fresh) if balance_exceptions else []
     exceptions = [item for item in exceptions if "shortfall" in item.lower() or "deficit" in item.lower() or "discrepancy" in item.lower()]
+    # A funding shortfall names its trim in % of NLV, so the Inbox needs the same verified NLV the shortfall was measured on.
+    exposure = safe_current.get("exposure") or {}
+    net_liquidation = exposure.get("netLiquidation") if not _unverified_evidence(exposure) else None
+    if isinstance(net_liquidation, bool) or not isinstance(net_liquidation, (int, float)) or not net_liquidation > 0:
+        net_liquidation = None
     return {
         "asOf": current_time.isoformat().replace("+00:00", "Z"), "marketDate": market_date,
         "holdings": {"liveVerified": book_ok, "complete": book_ok, "asOf": book.get("asOf") if book_ok else None,
@@ -172,6 +177,7 @@ async def capture_attention_context(*, market_date_reader, holdings_reader, port
         "research": intelligence, "documents": documents or {},
         "events": [row["event"] for row in enriched.get("findings", [])],
         "account": {"verified": balance_fresh, "asOf": balance.get("asOf"), "issues": exceptions,
+                    "netLiquidation": net_liquidation,
                     "historyVerified": (safe_balance_data.get("interestStatus") or {}).get("available") is True},
         "diagnostics": diagnostics,
         "complete": bool(book_ok and universe.get("scanComplete") is True and (held_research is not None or not held) and sizing_complete),

@@ -80,12 +80,15 @@ describe('Portfolio Audit', () => {
       { key: 'grossExposure', label: 'Gross', value: 316000, pct: 165.2, previousPct: 160.1 },
       { key: 'shortMarketValue', label: 'Short', value: -210000, pct: -109.4, previousPct: -105.2 },
       { key: 'netExposure', label: 'Net', value: -104000, pct: -53.6, previousPct: null }] };
-    render(<AnalystPortfolioAudit sheet={sheet({ exposure })} messageId="m1" />);
+    render(<AnalystPortfolioAudit sheet={sheet({ exposure, weightsAtClose: '2026-11-27' })} messageId="m1" />);
     const table = screen.getByRole('table', { name: 'Portfolio exposure' });
     expect([...table.tBodies[0].rows].map(line => [...line.cells].map(cell => cell.textContent))).toEqual(
       [['Gross', '160%', '+510 bp', '165%'], ['Short', '105%', '+420 bp', '109%'], ['Net', '—', '—', '54%']]);
     expect(within(table).getByText('109%')).toHaveClass('is-negative');
-    expect(screen.getByText('Previous: Nov 25 close')).toBeInTheDocument();
+    // Each side is headed by its date; no note, and no count beside the two position cards.
+    expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Exposure', '11/25', 'Δ', '11/27']);
+    expect(screen.queryByText(/Previous/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/of gross exposure/)).not.toBeInTheDocument();
   });
 
   test('shows the Roth against the list it follows', () => {

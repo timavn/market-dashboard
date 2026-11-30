@@ -1,5 +1,6 @@
 const { createHash } = require('node:crypto');
 const { evaluatePortfolioRule } = require('../../utils/portfolioReviewRules.js');
+const { isCashLikeSymbol } = require('../../utils/signalWeightedPositionSizing.js');
 const { sourceActionEvidence, describeAnalystFinding } = require('../../utils/analystFindingPresentation.cjs');
 const { STANCE_PRODUCTS, retiredStanceEvent, foldStanceEvents, scanHoldings, stanceCall } = require('./stanceBook.cjs');
 const { MESSAGE_ID, TERM } = require('../../utils/sourceEmailClip.cjs');
@@ -766,10 +767,62 @@ function opportunityFindings(context, now, verified, conflicts, sentenceMemo) {
   }
   return output;
 }
-function accountFindings(context, now) {
+// Funding trims (user-specified 2026-11-29): a cash or margin shortfall names the long to sell and how much, in % of
+// NLV, never shares. The order never breaks the process: cash funds first, then longs in the top third of their Risk
+// Range (the sale the process already calls for), then the worst holding: a product against it, no product behind it,
+// above MAX, and last a mid-range long. A supported long low in its range, or with no range, is never named.
+// A cover is never suggested: buying back a short spends the cash its collateral releases, and the dashboard reads
+// no per-position margin requirement to show that a cover frees margin.
+const TRIM_LINES = 3;
+function fundingTrimCandidates(context, now, portfolio, stances) {
+  const book = context.holdings;
+  const rules = new Map(portfolio.map(item => [item.symbol, item.rule?.rule]));
+  const opposed = new Set(stances.filter(item => item.presentation.stance).map(item => item.symbol));
+  const candidates = [];
+  for (const scanned of scanHoldings(context.stanceBook, book.positions)) {
+    if (scanned.side !== 'LONG') continue;
+    const { symbol } = scanned;
+    const weight = holdingState(book, symbol, true, now).currentHolding?.weightPct ?? null;
+    const line = Object.values(context.riskRangeWatch?.lines || {}).find(item => symbolOf(item.symbol) === symbol && item.price !== null && number(item.pct) !== null);
+    const held = (book.ruleHoldings || []).find(candidate => symbolOf(candidate.holding) === symbol && candidate.heldSide === 'LONG');
+    const bullish = Boolean(held) && !invalid(held) && ['trade', 'trend'].some(field => held[field] === 'BULLISH' && signalEvidence(held, field, now));
+    const rule = rules.get(symbol);
+    let tier; let reason;
+    if (isCashLikeSymbol(symbol)) [tier, reason] = [0, 'cash fund'];
+    else if (line && ['top', 'above'].includes(line.zone)) [tier, reason] = [1, rangeWhere(line.zone, line.pct)];
+    else if (opposed.has(symbol) && scanned.opposing.length) {
+      const call = stanceCall(scanned.opposing[0]);
+      [tier, reason] = [2, `${call.product} ${titled(call.action)} ${monthDay(call.date)}`];
+    } else if (['TRADE_BREAK', 'TREND_BREAK'].includes(rule)) [tier, reason] = [2, rule === 'TRADE_BREAK' ? 'Trade broke' : 'Trend broke'];
+    else if (!scanned.supporting.length && !bullish) [tier, reason] = [3, 'no product behind it'];
+    else if (['ABOVE_MAX', 'RISK_CAP'].includes(rule)) [tier, reason] = [4, rule === 'ABOVE_MAX' ? 'above MAX' : 'too volatile to size'];
+    else if (line?.zone === 'middle') [tier, reason] = [5, `mid-range (${Math.round(line.pct)}%)`];
+    else continue;
+    // Range tiers sell the highest in range first; the others the largest, so fewer sales close the gap.
+    candidates.push({ symbol, weight, tier, reason, rank: [1, 5].includes(tier) ? line.pct : weight ?? 0 });
+  }
+  return candidates.sort((a, b) => a.tier - b.tier || b.rank - a.rank || a.symbol.localeCompare(b.symbol));
+}
+// One "SYMBOL reason → sell X% NLV" line per sale until the gap is closed. `needPct` is null when the gap cannot be
+// stated in % of NLV (a margin deficit, or no verified NLV): the first candidate is named without a size.
+function fundingTrimLines(candidates, needPct) {
+  if (needPct === null) return candidates.slice(0, 1).map(item => ({ symbol: item.symbol, text: `${item.symbol} ${item.reason} → sell first` }));
+  const lines = [];
+  let remaining = needPct;
+  for (const item of candidates.filter(candidate => candidate.weight > 0)) {
+    if (remaining <= 0 || lines.length === TRIM_LINES) break;
+    const all = item.weight <= remaining;
+    lines.push({ symbol: item.symbol, text: `${item.symbol} ${item.reason} → sell ${all ? `all (${pct(item.weight)} NLV)` : `${pct(remaining)} NLV`}` });
+    remaining = Math.round((remaining - Math.min(item.weight, remaining)) * 100) / 100;
+  }
+  if (remaining > 0) lines.push({ symbol: null, text: `${lines.length ? 'Still short' : 'No trim fits the process'} → choose a long to sell ${pct(remaining)} NLV` });
+  return lines;
+}
+function accountFindings(context, now, verified = false, portfolio = [], stances = []) {
   const account = context.account || {};
   const fresh = account.verified === true && !invalid(account) && dated(account.asOf, new Date(now.getTime() + 30000)) && now.getTime() - time(account.asOf) <= 60000;
   const output = [];
+  const candidates = verified ? fundingTrimCandidates(context, now, portfolio, stances) : null;
   for (const issue of account.issues || []) {
     if (typeof issue !== 'string') continue;
     const history = issue.match(/^Interest discrepancy \((\d{4}-\d{2}-\d{2})\):/);
@@ -780,8 +833,18 @@ function accountFindings(context, now) {
     if (!type) continue;
     const publishedAt = history ? history[1] : account.asOf;
     const citation = { id: `cite_${hash(['account', type, history?.[1] || 'current']).slice(0, 28)}`, title: 'Verified Balance Review evidence', product: 'portfolio-balance', publicationDate: String(publishedAt).slice(0, 10), sourceUri: '/api/portfolio/balance', excerpt: issue };
-    output.push(finding({ key: ['account', type, history?.[1]], material: [type, history ? issue : type], symbol: type, kind: 'account', priority: 0, action: 'review account issue', publishedAt,
-      rows: [row('Action', history ? 'Reconcile interest' : 'Fix funding/margin shortfall'), row('Context', issue)],
+    // Selling a long raises its value in cash, so a cash or buffer shortfall is closed by a sale of that size. What a
+    // sale frees against a margin deficit depends on the position's own requirement, which is not read: no size.
+    const gap = ['Cash funding', 'Policy buffer'].includes(type) ? number(Number((issue.match(/shortfall: \$([\d,]+(?:\.\d+)?)/) || [])[1]?.replace(/,/g, ''))) : null;
+    const nlv = number(account.netLiquidation);
+    const needPct = gap > 0 && nlv > 0 ? Math.ceil(gap / nlv * 10000) / 100 : null;
+    // An unverified book names nothing; a verified one with no candidate says so.
+    const trims = history || !candidates ? [] : candidates.length || needPct !== null ? fundingTrimLines(candidates, needPct)
+      : [{ symbol: null, text: 'No trim fits the process → choose a long to sell' }];
+    const action = history ? 'Reconcile interest' : trims.length ? trims.map(line => line.text).join('\n') : 'Fix funding/margin shortfall';
+    // A different named sale is a new recommendation; a changed amount for the same names is not.
+    output.push(finding({ key: ['account', type, history?.[1]], material: [type, history ? issue : type, ...(trims.length ? [trims.map(line => line.symbol)] : [])], symbol: type, kind: 'account', priority: 0, action: 'review account issue', publishedAt,
+      rows: [row('Action', action), row('Context', issue)],
       sourceLinks: [{ label: 'Balance evidence', citation }], state: history ? { researchOnly: true } : { requiresFreshBalance: true, balanceVerified: true, balanceVerifiedAt: account.asOf } }));
   }
   return { findings: output, complete: fresh && account.historyVerified === true };
@@ -956,7 +1019,7 @@ function evaluateResearchAttention(context = {}, now = new Date()) {
   const stances = stanceFindings(context, now, verified);
   const actions = [...stances, ...sourceActionFindings(context, now, verified, portfolio, sentenceMemo), ...pendingCheckFindings(context, now, verified)];
   const opportunities = opportunityFindings(context, now, verified, [...portfolio, ...stances], sentenceMemo);
-  const accounts = accountFindings(context, now);
+  const accounts = accountFindings(context, now, verified, portfolio, stances);
   const alphaCodes = [...alphaCodeFindings(context, now, verified), ...alphaCodePrintFindings(context, now, verified),
     ...spxLevelFindings(context), ...vixFindings(context), ...regimeFindings(context), ...riskRangeFindings(context, now, verified)];
   const completeKinds = [];

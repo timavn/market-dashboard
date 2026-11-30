@@ -34,6 +34,8 @@
 .analyst-inbox-copy dt, .analyst-inbox-copy dd { display: inline; margin: 0; }
 .analyst-inbox-copy dt { color: var(--analyst-muted, #6b7280); font-weight: 500; }
 .analyst-inbox-copy .analyst-inbox-lead dt, .analyst-inbox-copy .analyst-inbox-lead dd { color: var(--analyst-text, #151e2b); font-weight: 700; }
+/* A funding shortfall lists one sale per line. */
+.analyst-inbox-copy .analyst-inbox-lead dd { white-space: pre-line; }
 .analyst-inbox-copy .analyst-inbox-stack { display: flex; gap: 4px; align-items: baseline; }
 .analyst-inbox-copy .analyst-inbox-stack dt { flex: none; }
 .analyst-inbox-copy .analyst-inbox-stack dd { display: grid; gap: 2px; font-variant-numeric: tabular-nums; }

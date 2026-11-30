@@ -168,7 +168,35 @@ describe('IBKR portfolio balance', () => {
     expect(result.cash.shortCollateral).toBe(1030);
   });
 
-  test('uses commodity excess only to cure a securities deficit', () => {
+  test('counts commodity excess in full against short collateral', () => {
+    const result = calculatePortfolioBalance(evidence({
+      totalCashValueSecurities: 900,
+      settledCashByDateSecurities: '20260723:900;20260724:900',
+      totalCashValueCommodities: 500,
+      settledCashByDateCommodities: '20260723:500;20260724:500',
+      commodityMaintenanceMargin: 0,
+      shortPositions: [{
+        conId: 1,
+        symbol: 'AAA',
+        currency: 'USD',
+        quantity: -10,
+        priorClose: 100,
+        priorCloseSource: 'ibkr_historical_daily_close',
+        priorCloseSessionDate: '2026-07-22',
+        priorCloseObservedAt: '2026-07-23T15:00:00Z',
+      }],
+      shortPositionCount: 1,
+    }));
+
+    expect(result.available).toBe(true);
+    expect(result.cash.shortCollateral).toBe(1020);
+    expect(result.cash.securitiesDeficit).toBe(0);
+    expect(result.cash.commodityAdjustment).toBe(500);
+    expect(result.cash.adjustedCash).toBe(380);
+    expect(result.cash.trimRequired).toBe(0);
+  });
+
+  test('counts commodity excess beyond a securities deficit', () => {
     const result = calculatePortfolioBalance(evidence({
       totalCashValueSecurities: -5000,
       settledCashByDateSecurities: '20260723:-5000;20260724:-5000',
@@ -184,9 +212,9 @@ describe('IBKR portfolio balance', () => {
 
     expect(result.available).toBe(true);
     expect(result.cash.commodityResidual).toBe(7000);
-    expect(result.cash.commodityAdjustment).toBe(5000);
-    expect(result.cash.noBorrowBalance).toBe(0);
-    expect(result.cash.commodityResidualAfterAdjustment).toBe(2000);
+    expect(result.cash.commodityAdjustment).toBe(7000);
+    expect(result.cash.noBorrowBalance).toBe(2000);
+    expect(result.cash.commodityResidualAfterAdjustment).toBe(0);
   });
 
   test('credits Kalshi mark value against its matching margin without granting stock collateral', () => {

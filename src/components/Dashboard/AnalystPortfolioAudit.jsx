@@ -92,8 +92,9 @@ const Card = ({ title, note, below, children }) => <section className="analyst-d
 
 // Count, then the share of the audited book's gross exposure (the headline's four shares add to 100%).
 const total = entry => `${entry.count} (${pct(entry.sharePct ?? entry.pct)})`;
-const cardNote = entry => `${entry.count} (${pct(entry.sharePct ?? entry.pct)} of gross exposure)`;
-const SHARE = 'count and share of gross exposure (longs plus shorts, cash apart)';
+// The audit's own market day (New York), for a reading taken while the market is open.
+const marketDay = value => { const at = new Date(value); return Number.isNaN(at.getTime()) ? null : at.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); };
+const SHARE = 'count and share of gross exposure (longs plus shorts, cash included)';
 // One status across the book's two sides: count and share of gross exposure, long then short.
 const Split = ({ name, entry, flagged, title }) => <tr title={title}>
   <th scope="row">{name}</th>
@@ -110,7 +111,7 @@ const LastUpdate = ({ row, year }) => {
 };
 
 // Gross, long, short and net as shares of NLV against the previous close, as Portfolio Review lays them out.
-function Exposure({ exposure, year }) {
+function Exposure({ exposure, current }) {
   const whole = value => (isNum(value) ? `${Math.abs(value).toFixed(0)}%` : '—');
   const tone = (row, value) => (!isNum(value) || row.key === 'grossExposure' || Math.round(value) === 0 ? undefined : value < 0 ? 'is-negative' : 'is-positive');
   const change = row => {
@@ -120,11 +121,14 @@ function Exposure({ exposure, year }) {
     return bps === null ? <td>—</td>
       : <td className={bps > 0 ? 'is-positive' : bps < 0 ? 'is-negative' : undefined}>{bps > 0 ? '+' : bps < 0 ? '-' : ''}{Math.abs(bps).toLocaleString('en-US')} bp</td>;
   };
-  const previous = exposure.comparison?.status === 'available' && day(exposure.comparison.baselineSessionDate, year);
-  return <Card title="Exposure" note={previous ? `Previous: ${previous} close${exposure.comparison.rebuilt ? ' (rebuilt)' : ''}` : 'Previous close unavailable'}>
-    <Table narrow ariaLabel="Portfolio exposure" columns={['Exposure', 'Previous', 'Δ', 'Current']}>
+  // Each side of the comparison is headed by its own date, "11/25" and "11/27".
+  const short = value => { const iso = /^\d{4}-(\d{2})-(\d{2})/.exec(String(value || '')); return iso ? `${Number(iso[1])}/${Number(iso[2])}` : null; };
+  const previous = (exposure.comparison?.status === 'available' && short(exposure.comparison.baselineSessionDate)) || 'Previous';
+  const rebuilt = exposure.comparison?.rebuilt ? 'Rebuilt from the saved close' : undefined;
+  return <Card title="Exposure">
+    <Table narrow ariaLabel="Portfolio exposure" columns={['Exposure', previous, 'Δ', short(current) || 'Current']}>
       {exposure.rows.map(row => <tr key={row.key}>
-        <td>{row.label}</td><td className={tone(row, row.previousPct)}>{whole(row.previousPct)}</td>
+        <td>{row.label}</td><td className={tone(row, row.previousPct)} title={rebuilt}>{whole(row.previousPct)}</td>
         {change(row)}<td className={tone(row, row.pct)} title={isNum(row.value) ? money(row.value) : undefined}>{whole(row.pct)}</td>
       </tr>)}
     </Table>
@@ -166,8 +170,8 @@ export default function AnalystPortfolioAudit({ sheet, messageId }) {
     </table>
     {sheet.notes.length > 0 && <ul className="analyst-daily__notes" aria-label="Data gaps">{sheet.notes.map(note => <li key={note}>{note}</li>)}</ul>}
     <div className="analyst-daily__grid">
-      {sheet.exposure?.rows?.length > 0 && <Exposure exposure={sheet.exposure} year={year} />}
-      <Card title="Unsupported" note={unbacked.length ? cardNote(headline.none) : null}>
+      {sheet.exposure?.rows?.length > 0 && <Exposure exposure={sheet.exposure} current={sheet.weightsAtClose || marketDay(sheet.asOf)} />}
+      <Card title="Unsupported">
         {unbacked.length ? <Table ariaLabel="Unsupported positions" widths={WIDTHS.unbacked} columns={[...LEAD, 'Product', 'Last update']}>
           {unbacked.map(row => <tr key={row.ticker} className="is-flagged">
             <Lead row={row} />
@@ -175,7 +179,7 @@ export default function AnalystPortfolioAudit({ sheet, messageId }) {
           </tr>)}
         </Table> : <p className="analyst-daily__empty">Every position is supported by a product.</p>}
       </Card>
-      <Card title="Supported" note={backed.length ? cardNote(headline.backed) : null}>
+      <Card title="Supported">
         {backed.length ? <Table ariaLabel="Supported positions" widths={WIDTHS.backed} columns={[...LEAD, 'Supported by', 'Last update']}>
           {backed.map(row => <tr key={row.ticker}>
             <Lead row={row} />
