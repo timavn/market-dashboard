@@ -423,9 +423,11 @@ table[aria-label="Correlation with the US Dollar"] .analyst-drivers__name-col { 
 /* CPI nowcast values (not headings): Low red, Base as is, High green. */
 .analyst-panel-v2 .analyst-prediction-report .is-nowcast td:nth-child(4):not(.is-na) { color: var(--dashboard-negative, #dc2626); }
 .analyst-panel-v2 .analyst-prediction-report .is-nowcast td:nth-child(6):not(.is-na) { color: var(--dashboard-positive, #059669); }
-/* CPI and GDP rows: the market's name sits over its Book | Curve switch. */
-.analyst-prediction-report .is-nowcast .analyst-board-market__body { flex-direction: column; justify-content: center; gap: 4px; }
-.analyst-prediction-report .is-nowcast .analyst-board-market__name { order: -1; text-align: center; }
+/* CPI and GDP rows are one line tall: every cell centred both ways, the market's name beside its Book | Curve switch. */
+.analyst-panel-v2 .analyst-prediction-report .is-nowcast :is(th, td) { text-align: center; vertical-align: middle; }
+.analyst-prediction-report .is-nowcast col:nth-child(1) { width: 22%; }
+.analyst-prediction-report .is-nowcast .analyst-board-market__body { flex-direction: row; justify-content: center; gap: 8px; }
+.analyst-prediction-report .is-nowcast .analyst-board-market__name { order: -1; white-space: nowrap; }
 
 /* Kalshi line monitor: one foldable row per market under its section's table. */
 .analyst-lines { margin: 4px 0 8px; overflow-x: auto; }
