@@ -72,7 +72,7 @@ class PdfProcessorTests(unittest.TestCase):
         registered_pdf_products = {
             product["id"]
             for product in registry["products"]
-            if "pdf" in product.get("parserModes", [])
+            if {"pdf", "text"} & set(product.get("parserModes", []))
         }
 
         self.assertEqual(registered_pdf_products, set(processor.PARSERS))
@@ -83,13 +83,72 @@ class PdfProcessorTests(unittest.TestCase):
                 if product["id"] == product_id
             )
             self.assertEqual(
-                definition["parsers"]["pdf"],
+                definition["parsers"]["text" if product_id in processor.TEXT_PRODUCTS else "pdf"],
                 extractor.__name__,
             )
+        self.assertEqual(processor.TEXT_PRODUCTS, {"manual-text-entry"})
         self.assertEqual(
             processor.detect_pdf_type("Hedgeye Risk Ranges - Processing Signals.pdf"),
             "risk-ranges",
         )
+
+    MOVERS_TEXT = "\n".join([
+        "TOP DAILY MOVERS", "NBIS", "Nebius Group", "Signal Strength", "$101.20 -6.1%",
+        "MARA", "MARA Holdings", "Investing Ideas", "Signal Strength", "Short $11.02 -4.0%",
+        "KO", "Coca-Cola (KO) Co", "Signal Strength", "Long $70.00 +2.0%"])
+    POSITIONS_TEXT = "\n".join([
+        "Ticker,Name,Position,Product,Entry Date,Trend Range Low,Trend Range High,Trend Downside %,Trend Upside %",
+        'TLT,"iShares 20+ Year Treasury, ETF",Long,"ETF Pro, Portfolio Solutions",2026-09-01,88,95.50,-2,3',
+        "PBD,Invesco Global Clean Energy,Short,ETF Pro,2026-06-15,,,,",
+        "NOPE,No Product,Long,Something Else,2026-06-15,1,2,,"])
+
+    def _run_text_job(self, text, sha, tables=None):
+        processor.s3 = mock.Mock()
+        processor.s3.download_file.side_effect = lambda _bucket, _key, path: Path(path).write_text(text, encoding="utf-8")
+        processor.s3.head_object.return_value = {"Metadata": {"report-type": "manual-text-entry", "publication-date": "2026-12-01",
+                                                              "published-at": "2026-12-01T15:00:00+00:00", "content-sha256": sha}}
+        processor.dynamodb = tables or RecordingDynamoDb()
+        with mock.patch.dict(os.environ, {"ANALYST_CHANGE_JOURNAL_ENABLED": "1"}), \
+                mock.patch.object(processor, "extract_date_from_pdf", side_effect=AssertionError("text has no PDF date")):
+            result = processor._process_job({"bucket": "raw", "key": f"hedgeye-uploads/manual/manual-text-entry/2026-12-01/{sha}.txt"})
+        return result, processor.dynamodb
+
+    def test_manual_text_entry_runs_the_whole_product_workflow_from_stored_text(self):
+        result, tables = self._run_text_job(self.MOVERS_TEXT, "a" * 64)
+        self.assertEqual((result["product"], result["marketDate"], result["entityEventCount"]), ("manual-text-entry", "2026-12-01", 3))
+        events = tables.tables[processor.ENTITY_EVENTS_TABLE].items
+        self.assertEqual([(event["entityId"], event["eventType"], event["productKey"], event.get("direction")) for event in events],
+                         [("NBIS", "manual_listing", "manual-text-entry", None), ("MARA", "manual_listing", "manual-text-entry", "negative"),
+                          ("KO", "manual_listing", "manual-text-entry", "positive")])
+        # The row is stored as printed: a side only where the page prints one, and no ticker read out of a company name.
+        self.assertEqual(json.loads(events[0]["excerpt"]), {"kind": "movers", "name": "Nebius Group", "products": ["signal-strength"],
+                                                            "side": None, "ticker": "NBIS"})
+        self.assertEqual(json.loads(events[1]["excerpt"])["products"], ["investing-ideas", "signal-strength"])
+        self.assertTrue(all(event["qualityStatus"] == "validated" and event["marketDate"] == "2026-12-01" for event in events))
+        manifest = tables.tables[processor.PRODUCT_MANIFEST_TABLE].items[-1]
+        self.assertEqual((manifest["productKey"], manifest["artifacts"][0]["stage"], manifest["artifacts"][0]["eventCount"]),
+                         ("manual-text-entry", "indexed", 3))
+        snapshot = tables.tables[processor.DAILY_SNAPSHOT_TABLE].items[-1]
+        self.assertEqual((snapshot["date"], snapshot["snapshotType"], snapshot["entryCount"]), ("2026-12-01", "manual-text-entry", 1))
+
+    def test_manual_text_entry_reads_the_positions_export_and_keeps_printed_ranges(self):
+        data = processor.manual_text_entry.parse_manual_text(self.POSITIONS_TEXT)
+        self.assertEqual([(row["ticker"], row["side"], row["products"], row["entryDate"], row["trendLow"], row["trendHigh"]) for row in data["rows"]],
+                         [("TLT", "LONG", ["etf-pro", "portfolio-solutions"], "2026-09-01", "88", "95.50"),
+                          ("PBD", "SHORT", ["etf-pro"], "2026-06-15", None, None)])
+        events = processor.build_entity_events(product_id="manual-text-entry", market_date="2026-12-01", data=data,
+                                               content_sha256="b" * 64, message_id=None, s3_key="hedgeye-uploads/manual/x.txt")
+        self.assertEqual([event["entityId"] for event in events], ["TLT", "PBD"])
+
+    def test_manual_text_entry_rejects_other_text_and_a_job_without_its_date(self):
+        with self.assertRaisesRegex(ValueError, "neither a positions export nor a Top Daily Movers list"):
+            self._run_text_job("Some thoughts about AAPL and the market.", "c" * 64)
+        processor.s3 = mock.Mock()
+        processor.s3.download_file.side_effect = lambda _bucket, _key, path: Path(path).write_text(self.MOVERS_TEXT, encoding="utf-8")
+        processor.s3.head_object.return_value = {"Metadata": {"report-type": "manual-text-entry"}}
+        processor.dynamodb = RecordingDynamoDb()
+        with self.assertRaisesRegex(ValueError, "no valid publication date"):
+            processor._process_job({"bucket": "raw", "key": "hedgeye-uploads/manual/manual-text-entry/x.txt", "contentSha256": "d" * 64})
 
     def test_nested_tracker_events_exclude_structural_container_names(self):
         events = processor.build_entity_events(
