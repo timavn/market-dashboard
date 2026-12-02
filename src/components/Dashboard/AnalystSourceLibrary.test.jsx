@@ -7,7 +7,7 @@ import { useSurfaceActivity } from '../common/PersistentSurface';
 
 jest.mock('../common/PersistentSurface', () => ({ useSurfaceActivity: jest.fn() }));
 jest.mock('../../services/analyst/analystClient', () => ({
-  analystApi: { imports: jest.fn() }, analystWorkspaceApi: { request: jest.fn() },
+  analystApi: { imports: jest.fn(), post: jest.fn() }, analystWorkspaceApi: { request: jest.fn() },
   stageAnalystPdf: jest.fn(), validateAnalystPdf: jest.fn(),
 }));
 
@@ -61,9 +61,9 @@ test('shows the upload day for a committed import in place of its status', async
 test('does not claim there are no manual imports before a successful load', async () => {
   analystApi.imports.mockRejectedValue(new Error('Source provider unavailable'));
   render(<AnalystSourceLibrary />);
-  expect(screen.queryByText('No manual PDFs yet.')).not.toBeInTheDocument();
+  expect(screen.queryByText('No manual sources yet.')).not.toBeInTheDocument();
   expect(await screen.findByRole('alert')).toHaveTextContent('Recent imports are unavailable.');
-  expect(screen.queryByText('No manual PDFs yet.')).not.toBeInTheDocument();
+  expect(screen.queryByText('No manual sources yet.')).not.toBeInTheDocument();
 });
 
 test('supports keyboard tab selection with a single tab stop and a focusable panel', async () => {
@@ -83,13 +83,13 @@ test('supports keyboard tab selection with a single tab stop and a focusable pan
   expect(automated).toHaveFocus();
   fireEvent.keyDown(automated, { key: 'ArrowLeft' });
   expect(manual).toHaveFocus();
-  await screen.findByText('No manual PDFs yet.');
+  await screen.findByText('No manual sources yet.');
 });
 
 test('uploads and indexes a manual PDF then refreshes recent imports', async () => {
   const pdf = new File(['%PDF-1.7 contents'], 'New.pdf', { type: 'application/pdf' });
   render(<AnalystSourceLibrary />);
-  await screen.findByText('No manual PDFs yet.');
+  await screen.findByText('No manual sources yet.');
   analystApi.imports.mockResolvedValue({ imports: [{ import_id: 'pdf-2', filename: 'New.pdf', status: 'indexed' }] });
   fireEvent.change(screen.getByTestId('analyst-pdf-input'), { target: { files: [pdf] } });
   expect(await screen.findByRole('status')).toHaveTextContent('Indexed for Sep 14, 2026.');
@@ -190,4 +190,39 @@ test('ignores an automated response after leaving the section and closes with th
   expect(screen.queryByText('Ready')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Close source library' }));
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('pasted text is indexed from the box under Upload and then listed with the imports', async () => {
+  analystApi.post.mockResolvedValue({ status: 'committed', publicationDate: '2026-09-14' });
+  render(<AnalystSourceLibrary />);
+  const box = screen.getByRole('textbox', { name: 'Paste text for The Analyst' });
+  const save = screen.getByRole('button', { name: 'Index' });
+  expect(save).toBeDisabled();
+  expect(screen.getByRole('button', { name: /Upload & index a PDF/ }).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.change(box, { target: { value: 'Signal Strength shorts: SFM, BROS' } });
+  analystApi.imports.mockResolvedValue({ imports: [{ import_id: 'note-1', filename: 'Manual Text Entry', status: 'committed', created_at: '2026-09-14T17:00:00Z' }] });
+  await act(async () => { fireEvent.click(save); });
+  expect(analystApi.post).toHaveBeenCalledWith('/sources/note', { text: 'Signal Strength shorts: SFM, BROS' });
+  expect(await screen.findByText('Manual Text Entry')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Indexed for Sep 14, 2026.');
+  expect(box).toHaveValue('');
+  // A failed save keeps the text in the box.
+  analystApi.post.mockRejectedValue(new Error('The Analyst is unavailable.'));
+  fireEvent.change(box, { target: { value: 'keep me' } });
+  await act(async () => { fireEvent.click(save); });
+  expect(screen.getByRole('alert')).toHaveTextContent('The Analyst is unavailable.');
+  expect(box).toHaveValue('keep me');
+});
+
+test('a CSV chosen in the upload is read and indexed as text under its file name', async () => {
+  analystApi.post.mockResolvedValue({ status: 'committed', publicationDate: '2026-09-14' });
+  render(<AnalystSourceLibrary />);
+  expect(screen.getByTestId('analyst-pdf-input')).toHaveAttribute('accept', 'application/pdf,.pdf,text/csv,.csv');
+  const file = new File(['ticker,side\nSFM,short\n'], 'movers.csv', { type: 'text/csv' });
+  file.text = async () => 'ticker,side\nSFM,short\n';
+  await act(async () => { fireEvent.change(screen.getByTestId('analyst-pdf-input'), { target: { files: [file] } }); });
+  expect(analystApi.post).toHaveBeenCalledWith('/sources/note', { text: 'ticker,side\nSFM,short\n', filename: 'movers.csv' });
+  expect(stageAnalystPdf).not.toHaveBeenCalled();
+  expect(validateAnalystPdf).not.toHaveBeenCalled();
+  expect(await screen.findByRole('status')).toHaveTextContent('Indexed for Sep 14, 2026.');
 });

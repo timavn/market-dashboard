@@ -1,7 +1,7 @@
 {
   "profile": "analyst",
   "displayName": "The Analyst",
-  "model": "gpt-6.1-sol",
+  "model": "claude-opus-5-5",
   "testedHermesVersion": "0.20.1 (2026.8.13)",
   "testedHermesCommit": "165c889e5b4277b56dadd42949a4112c1e6175a6",
   "testedAt": "2026-08-15",

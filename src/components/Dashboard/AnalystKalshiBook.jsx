@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 // The bankroll at the end of the Predictive Markets report, emitted as an ```analyst-kalshi-book JSON block: the room
 // left to bet, a calendar of what settles each day against the per-date limit, and every bet by category, market and
 // line. Limits are shares of the roll at cost (rules in src/services/predictionBankroll.cjs); nothing here places a bet.
+// With room on both sides of the Analyst window the bankroll docks left of it and the bets right of it, both in view
+// while the report scrolls, and the report ends with its last section; without the room it reads at the report's end.
 export function parseKalshiBook(text) {
   try {
     const value = JSON.parse(String(text || ''));
@@ -96,6 +99,58 @@ const Row = ({ className, label, title, buy, contracts, avg, mark, pnl, pays, ro
   <td className={sizeClass}>{share(size)}</td><td className={tone(pnl)}>{signed(pnl)}</td><td>{share(roll && isNum(pays) ? (pays / roll) * 100 : null)}</td>
 </tr>;
 
+// The panels sit in the empty space either side of the Analyst window, like the Source panel on its right.
+const RAIL_MIN_WIDTH = 360;
+const RAIL_MAX_WIDTH = 480;
+const GAP = 12;
+const MARGIN = 8;
+// One book docks at a time: the newest report's, when a chat holds more than one.
+const books = [];
+const watchers = new Set();
+const announce = () => watchers.forEach(watch => watch());
+
+/** Where the two panels go, or null when the book reads inside the report: no window, no room, or a newer report's book. */
+function useRails(anchor) {
+  const [rails, setRails] = useState(null);
+  const [newest, setNewest] = useState(false);
+  useLayoutEffect(() => {
+    const self = {};
+    const watch = () => setNewest(books[books.length - 1] === self);
+    books.push(self);
+    watchers.add(watch);
+    announce();
+    return () => {
+      books.splice(books.indexOf(self), 1);
+      watchers.delete(watch);
+      announce();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const host = anchor.current?.closest('.analyst-panel');
+    if (!host || !newest) {
+      setRails(null);
+      return undefined;
+    }
+    const place = () => {
+      const frame = host.getBoundingClientRect();
+      const room = Math.min(frame.left, window.innerWidth - frame.right) - GAP - MARGIN;
+      const next = room >= RAIL_MIN_WIDTH ? { host, width: Math.min(RAIL_MAX_WIDTH, Math.floor(room)), left: frame.left, right: frame.right,
+        top: frame.top, height: frame.height } : null;
+      setRails(current => (current && next && Object.keys(next).every(key => current[key] === next[key]) ? current : next));
+    };
+    place();
+    // The window resizes from its edge and recenters with the viewport.
+    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+    resized?.observe(host);
+    window.addEventListener('resize', place);
+    return () => {
+      resized?.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [anchor, newest]);
+  return rails;
+}
+
 export default function AnalystKalshiBook({ book }) {
   const { limits, groups, dates } = book;
   const calendar = settlementCalendar(dates);
@@ -123,17 +178,19 @@ export default function AnalystKalshiBook({ book }) {
       });
     }
   }
-  return <section className="analyst-book" aria-label="Bankroll">
-    <dl className="analyst-book__figures" aria-label="Bankroll limits">
-      {[['Available', money(book.inPlay.room)],
-        ['Account', money(book.roll), limits.halved ? <span className="is-negative">{money(book.roll - limits.high)} from high · limits halved</span> : null],
-        ['Current', share(book.inPlay.pct), `of ${limit(limits.inPlayPct)}`],
-        [book.separate.label, share(book.separate.pct), `of ${limit(limits.separatePct)}`],
-        ['Daily', limit(limits.perDatePct), isNum(book.roll) ? money((book.roll * limits.perDatePct) / 100) : null],
-        ['Bet', limit(limits.perBetPct), isNum(book.roll) ? money((book.roll * limits.perBetPct) / 100) : null],
-      ].map(([label, value, note]) => <div key={label} className="analyst-book__figure">
-        <dt>{label}</dt><dd>{value}{note && <span className="is-muted"> {note}</span>}</dd></div>)}
-    </dl>
+  const anchor = useRef(null);
+  const rails = useRails(anchor);
+  const figures = <dl className="analyst-book__figures" aria-label="Bankroll limits">
+    {[['Available', money(book.inPlay.room)],
+      ['Account', money(book.roll), limits.halved ? <span className="is-negative">{money(book.roll - limits.high)} from high · limits halved</span> : null],
+      ['Current', share(book.inPlay.pct), `of ${limit(limits.inPlayPct)}`],
+      [book.separate.label, share(book.separate.pct), `of ${limit(limits.separatePct)}`],
+      ['Daily', limit(limits.perDatePct), isNum(book.roll) ? money((book.roll * limits.perDatePct) / 100) : null],
+      ['Bet', limit(limits.perBetPct), isNum(book.roll) ? money((book.roll * limits.perBetPct) / 100) : null],
+    ].map(([label, value, note]) => <div key={label} className="analyst-book__figure">
+      <dt>{label}</dt><dd>{value}{note && <span className="is-muted"> {note}</span>}</dd></div>)}
+  </dl>;
+  const settling = <>
     <table className="analyst-book__calendar" aria-label="Settlement calendar">
       <thead><tr>{calendar.columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
       <tbody>{calendar.rows.map((week, index) => <tr key={week[0].day}>
@@ -141,11 +198,29 @@ export default function AnalystKalshiBook({ book }) {
     </table>
     {outside.length > 0 && <p className="analyst-book__foot">
       {outside.map(date => `${dayText(date.day, { month: 'short', day: 'numeric', year: 'numeric' })} ${share(date.pct)} of ${limit(limits.perDatePct)}`).join(' · ')}</p>}
-    {groups.length ? <div className="analyst-book__scroll"><table className="analyst-drivers__table analyst-book__ledger" aria-label="Bets">
-      <thead><tr><th>Bet</th><th>Buy</th><th>Contracts</th><th>Cost</th><th>Market</th><th>Size</th><th>P&amp;L</th><th>Pays</th></tr></thead>
-      <tbody>{rows}
-        <Row className="analyst-book__total" label="All bets" roll={book.roll} pnl={book.total.pnl} pays={book.total.pays} size={book.total.pct} />
-      </tbody>
-    </table></div> : <p className="analyst-book__foot analyst-book__empty">No open bets.</p>}
-  </section>;
+  </>;
+  // Beside the window the Contracts column reads Qty, so all eight columns fit the panel.
+  const ledger = groups.length ? <div className="analyst-book__scroll"><table className="analyst-drivers__table analyst-book__ledger" aria-label="Bets">
+    <thead><tr><th>Bet</th><th>Buy</th><th title="Contracts">{rails ? 'Qty' : 'Contracts'}</th><th>Cost</th><th>Market</th><th>Size</th><th>P&amp;L</th><th>Pays</th></tr></thead>
+    <tbody>{rows}
+      <Row className="analyst-book__total" label="All bets" roll={book.roll} pnl={book.total.pnl} pays={book.total.pays} size={book.total.pct} />
+    </tbody>
+  </table></div> : <p className="analyst-book__foot analyst-book__empty">No open bets.</p>;
+  if (!rails) return <section ref={anchor} className="analyst-book" aria-label="Bankroll">{figures}{settling}{ledger}</section>;
+  const rail = (side, left) => ({ className: `analyst-book-rail analyst-book-rail--${side}`,
+    style: { left, top: rails.top, width: rails.width, maxHeight: rails.height } });
+  // The anchor holds the book's place in the report and hides the Bankroll heading above it.
+  return <>
+    <span ref={anchor} className="analyst-book-anchor" hidden />
+    {createPortal(<>
+      <aside {...rail('bankroll', rails.left - GAP - rails.width)} aria-label="Bankroll">
+        <h2>Bankroll</h2>
+        <div className="analyst-prediction-report analyst-book">{figures}{settling}</div>
+      </aside>
+      <aside {...rail('bets', rails.right + GAP)} aria-label="Open bets">
+        <h2>Bets</h2>
+        <div className="analyst-prediction-report analyst-book">{ledger}</div>
+      </aside>
+    </>, rails.host)}
+  </>;
 }

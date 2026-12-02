@@ -243,6 +243,37 @@ function contextFor(statement, market) {
     .replace(SHOW_TIMES, '').replace(/\s+([.,;:])(?=\s|$)/g, '$1').replace(list ? /[\s,;:.–—-]+$/ : /[\s,;:–—-]+$/, '');
   return excerptOf(text.charAt(0).toUpperCase() + text.slice(1));
 }
+
+// CPI and GDP are read against a forecast, not a price, so no instrument names them. Their notes are the statements
+// about the subject itself (user-specified 2026-12-01): inflation for CPI; growth, productivity and the labour
+// market for GDP. Acronyms match as printed; a bare "growth" counts only in an economy-wide phrasing, never a
+// company's or a style's ("earnings growth", "Growth vs Value"), and a store's productivity or a fund's name is neither.
+const TOPICS = {
+  cpi: { caps: /(?<![\w$])(?:CPI|PCE|PPI)(?!\w)/,
+    words: /\b(?:inflation|disinflation|deflation|reflation|stagflation|consumer\s+prices?\b|price\s+pressures?\b)(?!\s+(?:ETF|Fund)\b)/i },
+  gdp: { caps: /(?<![\w$])(?:GDP|GDI|NFP|ISM|PMIs?|JOLTS)(?!\w)/,
+    words: new RegExp([
+      String.raw`\b(?:(?<!\b(?:unit|store|sales)\s+)productivity(?!\s+(?:programs?|initiatives?|savings|gains\s+at)\b)|slowdown\b|unemployment|jobless\s+claims|payrolls?|labou?r\s+market|jobs\s+report|employment\s+report|retail\s+sales|industrial\s+production|consumer\s+spending|recession)`,
+      String.raw`\b(?:economic|real|nominal|US|U\.S\.|global|domestic|world|GDP|China|Chinese|European|Eurozone|Japanese|jobs?|employment|payroll|wage|consumption|output)\s+growth\b`,
+      String.raw`(?<!\b(?:earnings|revenue|sales|EPS|profit|margin|dividend|user|subscriber|unit|organic|loan|top-line|cloud|AI|capex|order|bookings)\s+)\bgrowth\s*(?:is\s+|was\s+|has\s+)?(?:slow|accelerat|decelerat|re-?accelerat|scare|outlook|cycle|nowcast|forecast|expectations|data\b|(?:and|&|\/)\s*inflation)`,
+      String.raw`\binflation\s*(?:and|&|\/)\s*growth\b`,
+    ].join('|'), 'i') },
+};
+const onTopic = (topic, text) => TOPICS[topic].caps.test(text) || TOPICS[topic].words.test(text);
+/** The part of a statement about a topic: every clause from the first to the last that speaks of it. */
+function topicContext(statement, topic) {
+  const parts = statement.split(CLAUSE_BREAK);
+  let first = -1;
+  let last = -1;
+  for (let index = 0; index < parts.length; index += 2) {
+    if (!onTopic(topic, parts[index])) continue;
+    if (first < 0) first = index;
+    last = index;
+  }
+  const kept = first < 0 ? statement : parts.slice(first, last + 1).map((part, index) => (index % 2 ? part.replace(/^\s+\.\s+$/, '. ') : part)).join('');
+  const text = kept.replace(SHOW_TIMES, '').replace(/\s+([.,;:])(?=\s|$)/g, '$1').replace(/[\s,;:–—-]+$/, '');
+  return excerptOf(text.charAt(0).toUpperCase() + text.slice(1));
+}
 const titleCase = (word) => word ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word;
 
 /**
@@ -417,6 +448,12 @@ function extractFromText(text, { product, references = {} } = {}) {
         instrumentLabel: item.label || (item.fit === 'proxy' ? item.ticker : null), product, excerpt: excerptOf(statement), kind: 'mention' });
     }
     for (const finding of findings.slice(first)) finding.context = contextFor(statement, finding.market);
+    // A statement about inflation, or about growth and jobs, is a note for CPI or GDP.
+    for (const topic of LEVELS_ROW.test(statement) ? [] : Object.keys(TOPICS)) {
+      if (!onTopic(topic, statement)) continue;
+      findings.push({ market: topic, fit: 'exact', instrument: null, instrumentLabel: null, product, excerpt: excerptOf(statement), kind: 'mention',
+        context: topicContext(statement, topic) });
+    }
   });
   return findings;
 }
@@ -618,4 +655,4 @@ function buildMorningResearch({ snapshots = {}, marketDate = null, references = 
 // ETF tickers to quote; currency pairs have no price feed, so their levels are never kept.
 const PROXY_TICKERS = Object.keys(PROXIES).filter((ticker) => !DOLLAR_PAIRS.some(([pair]) => pair === ticker));
 
-module.exports = { PRODUCTS, PROXY_TICKERS, buildMorningResearch, contextFor, extractFromText, positionFindings, structuredFindings, statements };
+module.exports = { PRODUCTS, PROXY_TICKERS, buildMorningResearch, contextFor, extractFromText, positionFindings, structuredFindings, statements, topicContext };

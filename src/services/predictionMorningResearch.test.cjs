@@ -235,3 +235,24 @@ test('Crypto Quant ranges go to each coin’s own market, and “ripple” in pr
   assert.deepEqual(mentioned('Shorts in XRP and Solana (SOL) remain on.'), ['xrp', 'solana']);
   assert.deepEqual(mentioned('The ripple effect of higher rates is still working through housing.'), []);
 });
+
+test('statements about inflation are CPI notes; growth, productivity and jobs are GDP notes', () => {
+  const topics = (text) => extractFromText(text, { product: 'early-look', references })
+    .filter((item) => ['cpi', 'gdp'].includes(item.market)).map(({ market, kind, context }) => ({ market, kind, context }));
+  assert.deepEqual(topics('Gold loves it; headline inflation is accelerating again – that is the call'),
+    [{ market: 'cpi', kind: 'mention', context: 'Headline inflation is accelerating again' }]);
+  assert.deepEqual(topics('Jobless claims rose to 260K and US growth is slowing'),
+    [{ market: 'gdp', kind: 'mention', context: 'Jobless claims rose to 260K and US growth is slowing' }]);
+  assert.deepEqual(topics('#GrowthSlowing and #InflationAccelerating is #Quad3').map((item) => item.market), ['cpi', 'gdp']);
+  assert.deepEqual(topics('CPI tomorrow; Productivity and Unemployment on Thursday').map((item) => [item.market, item.context]),
+    [['cpi', 'CPI tomorrow'], ['gdp', 'Productivity and Unemployment on Thursday']]);
+  assert.deepEqual(topics('Tightening into a slowdown').map((item) => item.market), ['gdp']);
+  // A company's or a style's growth is not the economy's, and PMs are not PMIs.
+  for (const text of ['Earnings growth of 14% beat', 'Growth stocks over Value again', 'Revenue growth reaccelerated at NVDA', 'PMs keep asking about it',
+    'New unit productivity slipped to 91%', 'Productivity programs become a tailwind', 'BULLISH: Quadratic Deflation ETF (BNDD), Utilities (XLU)']) {
+    assert.deepEqual(topics(text), [], text);
+  }
+  const research = buildMorningResearch({ marketDate: '2026-12-01',
+    snapshots: { 'early-look': { date: '2026-12-01', article: { bodyText: 'Core PCE is sticky. Gold is fine.' } } } });
+  assert.deepEqual(research.markets.cpi.findings.map((item) => [item.productLabel, item.context]), [['Early Look', 'Core PCE is sticky.']]);
+});

@@ -4,7 +4,6 @@ import AnalystReportLink from './AnalystReportLink';
 import AnalystPredictionRangeBar, { parsePredictionRange, predictionRangeLabel } from './AnalystPredictionRangeBar';
 import AnalystPredictionDrivers, { parsePredictionDrivers } from './AnalystPredictionDrivers';
 import AnalystPredictionResearch, { parsePredictionResearch } from './AnalystPredictionResearch';
-import AnalystPredictionSizing, { parsePredictionSizing } from './AnalystPredictionSizing';
 import AnalystPredictionLines, { expandable, MarketBook, marketShade, MarketToggles, parsePredictionLines, useMarketPanels } from './AnalystPredictionLines';
 import AnalystPredictionCurves, { attachCurveLevels } from './AnalystPredictionCurve';
 import AnalystKalshiBook, { parseKalshiBook } from './AnalystKalshiBook';
@@ -392,8 +391,8 @@ const MarkdownPre = ({ node, children }) => {
   const classes = [].concat(code?.properties?.className || []);
   const drivers = classes.includes('language-analyst-drivers') ? parsePredictionDrivers(nodeText(code)) : null;
   if (drivers) return <AnalystPredictionDrivers drivers={drivers} />;
-  const sizing = classes.includes('language-analyst-sizing') ? parsePredictionSizing(nodeText(code)) : null;
-  if (sizing) return <AnalystPredictionSizing sizing={sizing} />;
+  // Each setup's sizing and line split is not drawn for any market (user-specified 2026-12-01); the report still carries the data.
+  if (classes.includes('language-analyst-sizing')) return null;
   const lines = classes.includes('language-analyst-lines') ? parsePredictionLines(nodeText(code)) : null;
   if (lines) {
     const loose = lines.markets.filter(market => !board?.markets.has(market.market));

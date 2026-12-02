@@ -553,6 +553,24 @@
         "riskRange": false,
         "supplementalRiskRange": false
       }
+    },
+    {
+      "id": "manual-text-entry",
+      "label": "Manual Text Entry",
+      "cadence": "event_driven",
+      "parserModes": [
+        "text"
+      ],
+      "parsers": {
+        "text": "extract_manual_text_entry"
+      },
+      "validationRule": "entity_rows",
+      "authorities": {
+        "trade": false,
+        "trend": false,
+        "riskRange": false,
+        "supplementalRiskRange": false
+      }
     }
   ]
 }

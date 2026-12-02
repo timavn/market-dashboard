@@ -3115,6 +3115,34 @@ class PdfTests(TempIndexTestCase):
                     render_selected_page("s3://market-dashboard-csv-data/analyst-research/test.pdf", 1)
                 self.assertEqual(oversized.exception.code, "page_image_oversize")
 
+    def test_pasted_text_is_indexed_as_generic_knowledge_and_listed_without_its_body(self):
+        text = "Daily movers\nSignal Strength shorts: SFM, BROS\nLongs: XLU"
+        saved = self.library.add_note(text)
+        self.assertEqual((saved["status"], saved["product"], saved["filename"]), ("committed", "generic", "Manual Text Entry"))
+        self.assertRegex(saved["publicationDate"], r"^20\d{2}-\d{2}-\d{2}$")
+        hit = self.index.search("Signal Strength shorts BROS")[0]
+        self.assertIn("Signal Strength shorts: SFM, BROS", hit["excerpt"])
+        self.assertEqual(hit["citation"]["title"], "Manual Text Entry")
+        job = self.library.list_jobs()[0]
+        self.assertEqual((job["status"], job["filename"]), ("committed", "Manual Text Entry"))
+        self.assertNotIn("pastedText", job["analysis"])
+        self.assertEqual(json.loads(self.library.get_job(saved["importId"])["analysis_json"])["pastedText"], text)
+        # The same text again is a duplicate; nothing pasted is an error.
+        self.assertEqual(self.library.add_note(text + "  ")["status"], "duplicate")
+        # The dashboard reads the day's notes back with their text; another day returns none.
+        today = self.library.notes_on()
+        self.assertEqual([(note["sha256"], note["sourceUri"], note["publicationDate"]) for note in today],
+                         [(saved["sha256"], f"note://manual/{saved['sha256']}", saved["publicationDate"])])
+        self.assertTrue(today[0]["text"])
+        self.assertEqual(self.library.notes_on("2000-01-03"), [])
+        with self.assertRaises(PdfValidationError):
+            self.library.add_note("   ")
+        # An uploaded CSV is the same text under its own file name; other file types are refused.
+        sheet = self.library.add_note("ticker,side\nSFM,short", "exports/movers.csv")
+        self.assertEqual((sheet["status"], sheet["filename"]), ("committed", "movers.csv"))
+        self.assertEqual(self.index.search("SFM short ticker side")[0]["citation"]["title"], "movers.csv")
+        with self.assertRaisesRegex(PdfValidationError, "csv"):
+            self.library.add_note("x", "notes.txt")
 
 if __name__ == "__main__":
     unittest.main()

@@ -309,6 +309,26 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertIn("Research read for Oct 16: Top 3 Things 05:31, The Macro Show 07:55, Risk Ranges 04:28, Market Structure 03:30, "
                       "Real-Time Alerts 08:39. Not published yet: ETF Pro.", report)
 
+    def test_cpi_and_gdp_list_what_the_products_say_about_inflation_and_growth(self):
+        data = board()
+        data["research"] = {"version": 1, "marketDate": "2026-10-16", "products": [
+            {"key": "early-look", "label": "Early Look", "status": "read", "publishedAt": "2026-10-16T12:31:00.000Z", "messageId": "1a18c949d0c80bdd"}]}
+        data["usd"] = {"value": 101.7, "research": {"findings": []}}
+        sentence = "Gold loves it; headline inflation is accelerating again"
+        data["rows"].append({"id": "cpi", "label": "CPI YoY", "group": "inflation", "forecast": {"available": True, "lower": 3.5, "base": 3.6, "upper": 3.7},
+                             "research": {"findings": [{"product": "early-look", "productLabel": "Early Look", "kind": "mention", "fit": "exact",
+                                                        "excerpt": sentence, "context": "Headline inflation is accelerating again"}]}})
+        block = research_by_section(data)["inflation"]
+        self.assertEqual(block, {"section": "inflation", "marketDate": "2026-10-16", "markets": [{"market": "CPI YoY", "entries": [
+            {"product": "Early Look", "time": "05:31", "context": "Headline inflation is accelerating again", "source": sentence, "date": "Oct 16",
+             "messageId": "1a18c949d0c80bdd"}]}]})
+        # The notes read under the forecast table, and the dollar row stays with the priced sections.
+        report = render_setup_board(data)
+        cpi = report[report.index("## CPI"):]
+        self.assertIn("| Market | Period |", cpi)
+        self.assertIn("```analyst-research\n" + json.dumps(block, ensure_ascii=False, separators=(",", ":")), cpi)
+        self.assertNotIn("US Dollar", json.dumps(block))
+
     def test_boards_without_morning_research_keep_their_layout(self):
         report = render_setup_board(board())
         self.assertNotIn("Alpha Code", report)

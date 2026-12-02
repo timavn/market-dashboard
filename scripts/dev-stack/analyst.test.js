@@ -56,23 +56,23 @@ test('starts the isolated Analyst profile with quiet tool progress and explicit 
   assert.match(setupScript, /config get display\.tool_progress/);
 });
 
-test('uses the requested Sol Codex route with the existing credential-free Luna fallback', () => {
+test('uses Claude Opus 5.5 at medium effort with the credential-free Sol Codex fallback', () => {
   const profile = YAML.parse(fs.readFileSync(path.join(root, 'config/analyst/config.yaml'), 'utf8'));
 
   assert.deepEqual(profile.model, {
-    default: 'gpt-6.1-sol',
-    provider: 'openai-codex',
-    base_url: 'https://chatgpt.com/backend-api/codex',
-    api_mode: 'codex_responses',
+    default: 'claude-opus-5-5',
+    provider: 'anthropic',
   });
   assert.deepEqual(profile.fallback_providers, [{
-    provider: 'openai-api',
-    model: 'gpt-5.6-luna',
+    provider: 'openai-codex',
+    model: 'gpt-6.1-sol',
+    base_url: 'https://chatgpt.com/backend-api/codex',
+    api_mode: 'codex_responses',
   }]);
   assert.equal(profile.fallback_providers[0].api_key, undefined);
   assert.equal(profile.fallback_providers[0].key_env, undefined);
-  assert.equal(profile.agent.reasoning_effort, 'high');
-  assert.equal(profile.agent.service_tier, 'fast');
+  assert.equal(profile.agent.reasoning_effort, 'medium');
+  assert.equal(profile.agent.service_tier, 'normal');
 });
 
 test('keeps general Analyst answers grounded while server-owned reviews remain deterministic', () => {

@@ -15,6 +15,8 @@ const IMMUTABLE_PREFIX = 'hedgeye-uploads/manual/';
 const STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_BUCKET = 'market-dashboard-csv-data';
 const MANUAL_IMPORT_PRODUCT = 'generic';
+const NOTE_MAX_CHARS = 200_000;
+const CSV_MAX_CHARS = 1_000_000;
 const RESEARCH_ENTITY_EVENTS_TABLE = process.env.RESEARCH_ENTITY_EVENTS_TABLE || 'ResearchEntityEventsV1';
 const FEED_TABLES = [
   { id: 'ledger', table: 'HermesEmailIngestLedger' },
@@ -569,6 +571,7 @@ function sidecarRequestFactory(httpClient) {
 function createAnalystRoutes({
   s3,
   dynamodb,
+  lambda,
   httpClient,
   gatewayStatus = () => null,
   getContractStatus = () => ({ verified: false }),
@@ -1222,6 +1225,27 @@ function createAnalystRoutes({
         stagedHead: head,
       });
       return res.json(committed);
+    } catch (error) {
+      return res.status(error.statusCode || 500).json(error.payload || { error: error.message, code: error.code });
+    }
+  });
+
+  // Text pasted into the source library is indexed locally as generic Analyst knowledge; it has no file to archive.
+  router.post('/sources/note', async (req, res) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text : '';
+      if (!text.trim()) return res.status(400).json({ error: 'Paste some text first.', code: 'empty_note' });
+      // An uploaded CSV arrives the same way, under its file name.
+      const filename = typeof req.body?.filename === 'string' ? req.body.filename.split(/[\\/]/).pop().trim().slice(0, 120) : '';
+      if (filename && !/\.csv$/i.test(filename)) return res.status(400).json({ error: 'Only .csv files are read as text.', code: 'invalid_text_file' });
+      const limit = filename ? CSV_MAX_CHARS : NOTE_MAX_CHARS;
+      if (text.length > limit) return res.status(413).json({ error: `The text exceeds the ${limit.toLocaleString('en-US')} character maximum.`, code: 'note_too_large' });
+      const indexed = await sidecarRequest('/internal/notes', { method: 'POST', body: { text, ...(filename ? { filename } : {}) }, timeoutMs: 180_000 });
+      // A Daily Movers list or positions export is also an edition of the Manual Text Entry product.
+      const central = s3 && lambda
+        ? await require('../services/analyst/manualTextEntryFiling.cjs').createManualTextEntryFiling({ s3, lambda, bucket: process.env.ANALYST_RESEARCH_BUCKET || DEFAULT_BUCKET })({ text, filename: filename || null })
+        : { status: 'not-enabled' };
+      return res.json({ ...indexed, central });
     } catch (error) {
       return res.status(error.statusCode || 500).json(error.payload || { error: error.message, code: error.code });
     }

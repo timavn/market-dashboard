@@ -5251,6 +5251,30 @@ async def commit_pdf_route(request: Request) -> JSONResponse:
         )
 
 
+@mcp.custom_route("/internal/notes", methods=["POST"])
+async def add_note_route(request: Request) -> JSONResponse:
+    """Text pasted into the source library, indexed as generic Analyst knowledge."""
+    try:
+        payload = await _json_body(request)
+        result = await asyncio.to_thread(pdf_library.add_note, str(payload.get("text") or ""),
+                                         str(payload.get("filename") or "") or None)
+        return JSONResponse({"ok": True, **result}, headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc), "code": getattr(exc, "code", "note_failed")},
+                            status_code=422, headers={"Cache-Control": "no-store"})
+
+
+@mcp.custom_route("/internal/notes/today", methods=["GET"])
+async def notes_today_route(_request: Request) -> JSONResponse:
+    """Today's pasted notes with their text: the dashboard reads product facts (movers, positions) out of them."""
+    try:
+        notes = await asyncio.to_thread(pdf_library.notes_on)
+        return JSONResponse({"ok": True, "notes": notes}, headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc), "code": "notes_unavailable"}, status_code=500,
+                            headers={"Cache-Control": "no-store"})
+
+
 @mcp.custom_route("/internal/pdf/imports", methods=["GET"])
 async def list_pdf_imports_route(_request: Request) -> JSONResponse:
     return JSONResponse(

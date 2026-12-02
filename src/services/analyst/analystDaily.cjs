@@ -31,7 +31,7 @@ const interruption = run => {
 const partialReportStatus = run => `Review interrupted: ${interruption(run)} Refresh to retry with fresh evidence.`;
 function attachDailyWorkflow({ workspace, request, now = () => new Date(), canGenerate = () => true, createRunId = randomUUID, logRun }) {
   const { router, call } = workspace;
-  const attention = createAttentionWorkflow({ call, request, now });
+  const attention = createAttentionWorkflow({ call, request, now, loadManualNotes: () => request('/internal/notes/today', { timeoutMs: 10_000 }) });
   const pending = new Map();
   const startingReviews = new Map();
   let lastPendingRestoreAt = -Infinity;

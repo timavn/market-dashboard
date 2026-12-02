@@ -34,7 +34,7 @@ function unavailableFinding(channel, now) {
     presentation: { subject, date: now.toISOString().slice(0, 10), rows: [{ label: 'Issue', text }], sourceLinks: [] } };
 }
 
-function createAttentionWorkflow({ call: workspaceCall, request, now = () => new Date(), fetchJson, collectOperations, evaluateResearch, loadStanceHistory, loadSecurities, loadAlphaCodeLines, loadRiskRangeLines, loadAccountBooks }) {
+function createAttentionWorkflow({ call: workspaceCall, request, now = () => new Date(), fetchJson, collectOperations, evaluateResearch, loadStanceHistory, loadSecurities, loadAlphaCodeLines, loadRiskRangeLines, loadAccountBooks, loadManualNotes }) {
   const get = fetchJson || (async (path, { timeoutMs = 45_000 } = {}) => {
     if (!path.startsWith('/api/')) throw new Error('Unexpected attention source');
     const response = await fetch(`http://127.0.0.1:${process.env.PORT || 3001}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -94,10 +94,15 @@ function createAttentionWorkflow({ call: workspaceCall, request, now = () => new
     return entry.promise;
   };
 
+  // Product facts in today's pasted notes (Daily Movers shorts, the positions export). Unreadable notes add nothing.
+  const manualEvents = async () => {
+    const { manualStanceEvents } = require('./manualResearchUpload.cjs');
+    return loadManualNotes ? manualStanceEvents((await loadManualNotes())?.notes) : [];
+  };
   async function stanceBook(events, at) {
     const { foldStanceEvents } = require('./stanceBook.cjs');
     const stored = (await call('setting', { key: STANCE_BOOK_KEY })).value;
-    let { book, changed } = foldStanceEvents(stored, events, at);
+    let { book, changed } = foldStanceEvents(stored, [...events, ...await manualEvents().catch(() => [])], at);
     if (!book.backfill && at.getTime() - stanceHistoryAttemptAt >= STANCE_HISTORY_RETRY_MS) {
       stanceHistoryAttemptAt = at.getTime();
       try {

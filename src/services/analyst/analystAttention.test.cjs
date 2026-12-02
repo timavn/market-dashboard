@@ -254,3 +254,15 @@ test('holdings freshness is judged when the context arrives, and an unreadable b
   await failing.subject.start();
   assert.deepEqual([failing.subject.scoredStanceBook().book, failing.subject.scoredStanceBook().reason], [null, 'stance-book-unreadable']);
 });
+
+test("today's pasted notes reach the stance book as manual entries; unreadable notes add nothing", async () => {
+  const text = ['TOP DAILY MOVERS', 'NBIS', 'Nebius Group', 'Signal Strength', '$101.20 -6.1%'].join('\n');
+  const run = async loadManualNotes => {
+    const f = fixture({ loadManualNotes });
+    await f.subject.start();
+    return f.subject.scoredStanceBook()?.book;
+  };
+  const book = await run(async () => ({ notes: [{ text, publicationDate: '2026-09-22', createdAt: '2026-09-22T14:00:00Z', sourceUri: 'note://manual/abc' }] }));
+  assert.equal(book?.tickers?.NBIS?.['signal-strength:movers']?.stance, 'SHORT');
+  assert.equal((await run(async () => { throw new Error('sidecar down'); }))?.tickers?.NBIS, undefined);
+});

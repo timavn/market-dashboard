@@ -111,3 +111,29 @@ test('a crowded day folds behind a plus that opens the square; halved limits and
   expect(screen.getByText('No open bets.')).toBeInTheDocument();
   expect(screen.queryByRole('table', { name: 'Bets' })).toBeNull();
 });
+
+test('with room either side of the Analyst window the bankroll docks left and the bets right; without it they read in the report', () => {
+  const frame = { left: 415, right: 1313, top: 9, height: 918, width: 898, bottom: 927 };
+  const rect = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function measured() {
+    return this.classList.contains('analyst-panel') ? frame : { left: 0, right: 0, top: 0, height: 0, width: 0, bottom: 0 };
+  });
+  const width = window.innerWidth;
+  window.innerWidth = 1728;
+  const { container } = render(<div className="analyst-panel"><article><h2>Bankroll</h2><AnalystKalshiBook book={parsed()} /></article></div>);
+  const [left, right] = container.querySelectorAll('.analyst-panel > aside.analyst-book-rail');
+  expect(left).toHaveStyle({ left: '8px', top: '9px', width: '395px', maxHeight: '918px' });
+  expect(right).toHaveStyle({ left: '1325px', width: '395px' });
+  expect(within(left).getByRole('table', { name: 'Settlement calendar' })).toBeInTheDocument();
+  expect(within(left).getByLabelText('Bankroll limits')).toHaveTextContent('Available$1,725');
+  expect(within(right).getByRole('table', { name: 'Bets' })).toHaveTextContent('BetBuyQtyCostMarketSizeP&LPays');
+  // Only the anchor stays in the report, so the report ends with its last section.
+  expect(container.querySelector('article .analyst-book')).toBeNull();
+  expect(container.querySelector('article h2 + .analyst-book-anchor')).not.toBeNull();
+  // A narrower viewport leaves no room beside the window.
+  window.innerWidth = 1400;
+  fireEvent(window, new Event('resize'));
+  expect(container.querySelector('aside.analyst-book-rail')).toBeNull();
+  expect(within(container.querySelector('article')).getByRole('table', { name: 'Bets' })).toHaveTextContent('BetBuyContractsCost');
+  window.innerWidth = width;
+  rect.mockRestore();
+});

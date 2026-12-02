@@ -575,13 +575,17 @@ def research_by_section(board: dict[str, Any]) -> dict[str, dict[str, Any]]:
     research = board.get("research")
     if not isinstance(research, dict):
         return {}
-    rows = [row for row in board.get("rows") or [] if isinstance(row, dict) and not _forecast_row(row)]
+    rows = [row for row in board.get("rows") or [] if isinstance(row, dict)]
     dollar = _dollar_row(board.get("usd"))
     blocks: dict[str, dict[str, Any]] = {}
+    shown_dollar = False
     for section_id, _label, members in _section_rows(board, rows):
-        if not members or section_id in FORECAST_SECTIONS:
+        if not members:
             continue
-        block = _research_block(board, ([dollar] if dollar and not blocks else []) + members)
+        # CPI and GDP carry the notes on inflation and on growth and jobs; the dollar row belongs to the priced sections.
+        lead = [dollar] if dollar and not shown_dollar and section_id not in FORECAST_SECTIONS else []
+        shown_dollar = shown_dollar or bool(lead)
+        block = _research_block(board, lead + members)
         if block:
             blocks[section_id] = {"section": section_id, "marketDate": research.get("marketDate"), **block}
     return blocks
@@ -784,6 +788,9 @@ def render_setup_board(board: dict[str, Any]) -> str:
                 lines += _table(["Market", "Period", "Consensus" if with_consensus else "Kalshi", "Low", "Base", "High", "Published"], rows)
             if held := _lines_block(members):
                 lines += _fenced("analyst-lines", held)
+            # What the morning's products say about inflation (CPI) or growth and jobs (GDP).
+            if block := research_blocks.get(section_id):
+                lines += _fenced("analyst-research", block)
             continue
         drivers = _driver_block(board, members, label)
         if drivers["volatility"] or drivers.get("correlations"):

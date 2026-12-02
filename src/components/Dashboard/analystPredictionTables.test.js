@@ -266,3 +266,12 @@ test('the Z-score leaves the Market cell for a Z column before Tick', () => {
   expect(splitPredictionZScore(unscored)).toBe(unscored);
   expect(splitPredictionZScore(splitPredictionZScore(board))).toBe(splitPredictionZScore(board));
 });
+
+test('CPI and GDP notes keep a sentence that already reads under a market it names', () => {
+  const fenced = value => ['```analyst-research', JSON.stringify(value), '```', ''];
+  const entry = { product: 'Early Look', time: '04:36', context: 'Gold loves it', source: 'Gold loves it; inflation is accelerating' };
+  const cpi = { section: 'inflation', markets: [{ market: 'CPI YoY', entries: [{ ...entry, context: 'Inflation is accelerating' }] }] };
+  const report = [...fenced({ section: 'metals', markets: [{ market: 'Gold', entries: [entry] }] }), ...fenced(cpi),
+    ...fenced({ section: 'growth', markets: [{ market: 'GDP QoQ', entries: [{ ...entry, context: 'Inflation is accelerating' }] }] })].join('\n');
+  expect(onceAcrossPredictionResearch(report)).toBe(report);
+});

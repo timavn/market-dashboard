@@ -11,8 +11,16 @@ const STANCE_PRODUCTS = new Set(['signal-strength', 'etf-pro', 'real-time-alert'
 // stance, an alert or coverage for a position (user-specified 2026-11-24).
 const RETIRED_STANCE_PRODUCTS = new Set(['signal-strength-shorts']);
 const retiredStanceEvent = event => RETIRED_STANCE_PRODUCTS.has(event?.productKey) || String(event?.eventType || '').startsWith('signal_strength_short_');
+// Signal Strength shorts read off a pasted Daily Movers list (user-specified 2026-12-01): the only place the short
+// side is visible without that product. A manual entry fills a list that holds nothing for the ticker, never
+// replaces an emailed call, and stands only for the New York day it was pasted.
+const MANUAL_SHORT_SLOT = 'signal-strength:movers';
+// Manual Text Entry is a product of its own in the research ledger: each row is one printed line of a pasted Daily
+// Movers list or an uploaded positions export, stored as printed. What a row means for a list is decided here.
+const MANUAL_PRODUCT = 'manual-text-entry';
+const newYorkDay = now => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(now);
 const SLOT_LABELS = {
-  'signal-strength:long': 'Signal Strength',
+  'signal-strength:long': 'Signal Strength', [MANUAL_SHORT_SLOT]: 'Signal Strength Shorts',
   'etf-pro:long': 'ETF Pro', 'etf-pro:short': 'ETF Pro Shorts', 'real-time-alert': 'Real-Time Alert',
 };
 // A removal stays a standing instruction for a quarter; an alert is a Trade-duration
@@ -105,18 +113,36 @@ function typedSide(event, source) {
 // Each accepted event becomes one or more { symbol, slot, entry }. Anything
 // that does not name its own ticker with an explicit action is not a stance.
 function stancesFromEvent(event, now) {
-  if (!event || !STANCE_PRODUCTS.has(event.productKey) || retiredStanceEvent(event) || untrusted(event)
+  if (!event || !(STANCE_PRODUCTS.has(event.productKey) || event.productKey === MANUAL_PRODUCT) || retiredStanceEvent(event) || untrusted(event)
     || !['validated', 'indexed'].includes(event.qualityStatus)
     || !['security', 'ticker', 'equity', 'etf'].includes(String(event.entityType).toLowerCase())) return [];
   const symbol = symbolOf(event.entityId);
   const date = String(event.marketDate || event.publishedAt || '').slice(0, 10);
   const at = Number.isFinite(Date.parse(event.publishedAt)) ? new Date(event.publishedAt).toISOString() : `${date}T00:00:00.000Z`;
   if (!TICKER.test(symbol) || !DATE.test(date) || Date.parse(at) > now.getTime()) return [];
-  const base = { date, at, since: date, product: event.productKey, sourceUri: event.sourceUrl || (event.sourceMessageId ? `gmail://message/${event.sourceMessageId}` : null), sourceMessageId: event.sourceMessageId || null };
+  const base = { date, at, since: date, product: event.productKey, sourceUri: event.sourceUrl || (event.sourceMessageId ? `gmail://message/${event.sourceMessageId}` : null)
+    || (event.productKey === MANUAL_PRODUCT && /^[a-f0-9]{64}$/.test(String(event.contentSha256)) ? `note://manual/${event.contentSha256}` : null), sourceMessageId: event.sourceMessageId || null };
   if (!base.sourceUri) return [];
   const source = parsedExcerpt(event, symbol);
   const bare = text(event.excerpt).toUpperCase() === symbol || !event.fieldPath;
   const out = (slot, stance, label, extra = {}) => ({ symbol, slot, entry: { ...base, stance, label, ...extra } });
+
+  if (event.productKey === MANUAL_PRODUCT) {
+    const products = Array.isArray(source?.products) ? source.products : [];
+    if (event.eventType !== 'manual_listing' || !source) return [];
+    const side = ['LONG', 'SHORT'].includes(source.side) ? source.side : null;
+    const name = typeof source.name === 'string' && source.name.trim() ? { name: source.name.trim().slice(0, 80) } : {};
+    const found = [];
+    // A mover tagged Signal Strength that the page does not print as Long: the short list, which no email delivers.
+    if (source.kind === 'movers' && products.includes('signal-strength') && side !== 'LONG') {
+      found.push(out(MANUAL_SHORT_SLOT, 'SHORT', 'Daily Movers', { manual: true, product: 'signal-strength', ...name }));
+    }
+    if (source.kind === 'positions' && products.includes('etf-pro') && side) {
+      const since = DATE.test(String(source.entryDate)) && source.entryDate <= date ? source.entryDate : date;
+      found.push(out(`etf-pro:${side.toLowerCase()}`, side, 'Listed', { manual: true, product: 'etf-pro', since, ...name }));
+    }
+    return found;
+  }
 
   if (event.productKey === 'signal-strength') {
     const type = event.eventType;
@@ -172,11 +198,15 @@ function newer(slot, entry, current) {
   if (slot === 'real-time-alert') return restated(entry, current);
   return RANK[entry.stance] > RANK[current.stance];
 }
-function prune(book, today) {
+function prune(book, today, localDay = today) {
+  for (const [symbol, calls] of Object.entries(book.history || {})) {
+    book.history[symbol] = calls.filter(call => !(call.manual && call.date < localDay));
+    if (!book.history[symbol].length) delete book.history[symbol];
+  }
   for (const [symbol, slots] of Object.entries(book.tickers)) {
     for (const [slot, entry] of Object.entries(slots)) {
       const age = days(entry.date, today);
-      const expired = slot === 'real-time-alert' ? age > (EFFECTS[entry.stance].partial ? PARTIAL_RETENTION_DAYS : ALERT_RETENTION_DAYS)
+      const expired = entry.manual ? entry.date < localDay : slot === 'real-time-alert' ? age > (EFFECTS[entry.stance].partial ? PARTIAL_RETENTION_DAYS : ALERT_RETENTION_DAYS)
         : entry.stance.startsWith('EXIT_') ? age > EXIT_RETENTION_DAYS
           : entry.roster && book.rosters[slot] && days(entry.seen || entry.date, book.rosters[slot]) > ALERT_RETENTION_DAYS;
       if (expired) delete slots[slot];
@@ -220,8 +250,17 @@ function foldStanceEvents(stored, events = [], now = new Date()) {
     const marks = book.partialAlerts[event.sourceMessageId] || (book.partialAlerts[event.sourceMessageId] = { date: String(event.marketDate || event.publishedAt || '').slice(0, 10), targets: [] });
     for (const target of targets) if (!marks.targets.includes(target)) marks.targets.push(target);
   }
-  for (const event of events) {
+  const localDay = newYorkDay(now);
+  // Manual entries fold last, against everything the emailed products said.
+  for (const event of [...events].sort((a, b) => Number(a?.productKey === MANUAL_PRODUCT) - Number(b?.productKey === MANUAL_PRODUCT))) {
     for (const { symbol, slot, entry } of stancesFromEvent(event, now)) {
+      if (entry.manual) {
+        const held = book.tickers[symbol] || {};
+        const standingLong = held['signal-strength:long']?.stance === 'LONG' && !droppedListing(book, 'signal-strength:long', held['signal-strength:long']);
+        // Not new, not today's, or against the emailed list: nothing is added.
+        if (entry.date !== localDay || (held[slot] && !held[slot].manual) || (slot === MANUAL_SHORT_SLOT && standingLong)
+          || (slot.startsWith('etf-pro:') && (held['etf-pro:long'] || held['etf-pro:short']) && !held[slot]?.manual)) continue;
+      }
       // Every call reaches the history, even one older than its slot's latest, so folding order never matters.
       record(book, symbol, slot, entry);
       const slots = book.tickers[symbol] || (book.tickers[symbol] = {});
@@ -255,7 +294,7 @@ function foldStanceEvents(stored, events = [], now = new Date()) {
   }
   const today = now.toISOString().slice(0, 10);
   for (const [message, marks] of Object.entries(book.partialAlerts)) if (days(marks.date, today) > ALERT_RETENTION_DAYS) delete book.partialAlerts[message];
-  prune(book, today);
+  prune(book, today, localDay);
   const changed = JSON.stringify([book.rosters, book.partialAlerts, book.tickers, book.history]) !== before;
   if (changed) book.updatedAt = now.toISOString();
   return { book, changed };
@@ -300,10 +339,10 @@ function scanHoldings(book, positions = []) {
 // History for a new book: the stance products' ledger rows for the last
 // `days` calendar dates (products also publish on weekends), a few dates at a time.
 const LEDGER_FIELDS = ['entityId', 'entityType', 'eventType', 'productKey', 'productLabel', 'fieldPath', 'excerpt', 'marketDate',
-  'publishedAt', 'sourceUrl', 'sourceMessageId', 'qualityStatus', 'matchType', 'direction', 'eventKey'];
+  'publishedAt', 'sourceUrl', 'sourceMessageId', 'qualityStatus', 'matchType', 'direction', 'eventKey', 'contentSha256'];
 async function loadStanceLedger(dynamodb, { days = EXIT_RETENTION_DAYS, now = new Date(), tableName = 'ResearchEntityEventsV1', indexName = 'marketDate-index', concurrency = 6 } = {}) {
   const dates = Array.from({ length: days }, (_, index) => new Date(now.getTime() - index * DAY_MS).toISOString().slice(0, 10));
-  const products = [...STANCE_PRODUCTS];
+  const products = [...STANCE_PRODUCTS, MANUAL_PRODUCT];
   const names = Object.fromEntries(LEDGER_FIELDS.map((field, index) => [`#f${index}`, field]));
   const name = field => `#f${LEDGER_FIELDS.indexOf(field)}`;
   const query = async marketDate => {
@@ -326,7 +365,7 @@ async function loadStanceLedger(dynamodb, { days = EXIT_RETENTION_DAYS, now = ne
   return { from: dates.at(-1), through: dates[0], events };
 }
 
-const CALL_PRODUCTS = { 'signal-strength:long': 'Signal Strength', 'etf-pro:long': 'ETF Pro', 'etf-pro:short': 'ETF Pro', 'real-time-alert': 'Real-Time Alert' };
+const CALL_PRODUCTS = { 'signal-strength:long': 'Signal Strength', [MANUAL_SHORT_SLOT]: 'Signal Strength', 'etf-pro:long': 'ETF Pro', 'etf-pro:short': 'ETF Pro', 'real-time-alert': 'Real-Time Alert' };
 // Each product call as an Action and Bias reading. Bias is the side the product
 // still holds after its call: SOME keeps it; a full sell, cover or removal
 // leaves no view. Nothing here infers a Trade or Trend.
@@ -356,4 +395,4 @@ function securityCalls(book, symbol) {
   return [...calls.values()].sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product));
 }
 
-module.exports = { STANCE_BOOK_VERSION, STANCE_PRODUCTS, retiredStanceEvent, SLOT_LABELS, symbolOf, emptyStanceBook, stancesFromEvent, foldStanceEvents, scanHoldings, stanceCall, securityCalls, loadStanceLedger };
+module.exports = { MANUAL_PRODUCT, MANUAL_SHORT_SLOT, STANCE_BOOK_VERSION, STANCE_PRODUCTS, retiredStanceEvent, SLOT_LABELS, symbolOf, emptyStanceBook, stancesFromEvent, foldStanceEvents, scanHoldings, stanceCall, securityCalls, loadStanceLedger };

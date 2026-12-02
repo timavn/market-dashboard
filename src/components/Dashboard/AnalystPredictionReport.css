@@ -655,3 +655,22 @@ line.analyst-curve__tie { stroke: var(--level); stroke-width: 1; stroke-dasharra
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__line td:first-child { padding-left: 21px; }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__ledger tr.analyst-book__total td { padding: 6px 7px; font-weight: 600; color: var(--analyst-ink, #172033); background: #eef4ff;
   border-bottom: 0; border-top: 1px solid var(--dashboard-accent, #2563eb); }
+/* Docked beside the Analyst window: the bankroll left of it and the bets right of it, under the Source panel when one is open. */
+.analyst-panel-v2 .analyst-prediction-report .analyst-markdown h2:has(+ .analyst-book-anchor) { display: none; }
+.analyst-book-rail { position: fixed; z-index: 29; display: flex; flex-direction: column; box-sizing: border-box; padding: 10px 10px 2px;
+  color: var(--analyst-ink, #172033); background: #fff; border: 1px solid #ced9e2; box-shadow: 0 18px 50px rgba(15, 23, 42, 0.16);
+  font-family: var(--font-ui, inherit); text-align: left; }
+.analyst-book-rail > h2 { flex: none; margin: 0 0 8px; font-size: 14px; font-weight: 400; text-align: center; color: var(--portfolio-review-blue, #2563eb); }
+.analyst-book-rail > .analyst-book { flex: 1; min-height: 0; margin: 0; overflow-y: auto; font-size: 10px; font-weight: 400; line-height: 1.4; }
+.analyst-book-rail .analyst-book__figures { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.analyst-book-rail .analyst-book__figure dd span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.analyst-book-rail .analyst-book__square { padding: 2px 3px 4px; font-size: 10px; }
+.analyst-book-rail .analyst-book__in { padding: 0 14px 0 4px; }
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__calendar th { padding: 3px 4px; }
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger { min-width: 0; }
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger :is(th, td) { padding: 4px 3px; }
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger th { position: sticky; top: 0; z-index: 1; font-size: 10px; background: #fff; }
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger tr:is(.analyst-book__category, .analyst-book__total) td { padding: 5px 3px; }
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger tr.analyst-book__line td:first-child { padding-left: 12px; }
+/* The numbers always fit the panel: the bet's name gives up width first and cuts short with an ellipsis. */
+.analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger :is(th, td):first-child { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }

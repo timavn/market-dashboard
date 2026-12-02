@@ -6,6 +6,7 @@ PDF_PROCESSOR_DIR := $(shell cd "$$(dirname "$(MAKEFILE_PATH)")" && pwd)/
 PDF_PROCESSOR_SOURCE_NAMES = \
 	hedgeye_pdf_processor_lambda.py \
 	date_utils.py \
+	manual_text_entry.py \
 	parse_bitcoin_tracker.py \
 	parse_cftc.py \
 	parse_early_look.py \
