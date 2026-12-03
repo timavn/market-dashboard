@@ -1,6 +1,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { analystHealthFailureRequiresInvalidation, createAnalystVerificationController } = require('./analystLifecycle.cjs');
+const {
+  modelProviderReachable,
+  analystContractFailuresRequireRestart,
+  analystHealthFailureRequiresInvalidation,
+  createAnalystVerificationController,
+} = require('./analystLifecycle.cjs');
 test('optional verification is asynchronous, single-flight and rejects old-generation success', async () => {
   const jobs = []; const updates = [];
   const controller = createAnalystVerificationController({ verify: signal => new Promise(resolve => jobs.push({ signal, resolve })), publish: result => updates.push(result) });
@@ -76,4 +81,36 @@ test('rejected contract evidence revokes an established contract without a liven
   accepted = false;
   assert.equal(await controller.check(), false);
   assert.equal(updates.at(-1).verified, false);
+});
+
+test('repeated failed contract checks ask for a Hermes restart, and the restart clears the count', async () => {
+  let now = 0; let verified = false;
+  const controller = createAnalystVerificationController({
+    now: () => now, retryMs: 100, verify: async () => ({ verified }), publish() {},
+  });
+  const needsRestart = () => analystContractFailuresRequireRestart({
+    consecutiveFailures: controller.consecutiveFailures(), failureThreshold: 3,
+  });
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    assert.equal(needsRestart(), false);
+    await controller.check();
+    // A check skipped by the cooldown is not another failure.
+    await controller.check();
+    assert.equal(controller.consecutiveFailures(), attempt);
+    now += 100;
+  }
+  assert.equal(needsRestart(), true);
+  controller.invalidate();
+  assert.equal(needsRestart(), false);
+  await controller.check(); await controller.check();
+  assert.equal(controller.consecutiveFailures(), 1);
+  now += 100; verified = true;
+  assert.equal(await controller.check(), true);
+  assert.equal(controller.consecutiveFailures(), 0);
+});
+
+test('an offline laptop is not a reason to restart Hermes', async () => {
+  assert.equal(await modelProviderReachable({ lookup: async () => ({ address: '203.0.113.1' }) }), true);
+  assert.equal(await modelProviderReachable({ lookup: async () => { throw new Error('ENOTFOUND'); } }), false);
+  assert.equal(await modelProviderReachable({ lookup: () => new Promise(() => {}), timeoutMs: 5 }), false);
 });

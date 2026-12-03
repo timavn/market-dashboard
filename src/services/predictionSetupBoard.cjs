@@ -7,7 +7,7 @@ const { PRODUCTS: MORNING_PRODUCTS, PROXY_TICKERS, buildMorningResearch } = requ
 const { emailPublishedAt } = require('../utils/researchPublicationTime.cjs');
 const { brokenAlphaCodeLine } = require('./analyst/alphaCodeWatch.cjs');
 const { allocateLines, fitLadder, kalshiAccountValue, kalshiLine, scoreConviction, sizedMarket } = require('./predictionSizing.cjs');
-const { applyLineMonitor, bookCandidates, eventOf, heldPositions, ladderLines, marketIdForTicker, offPrice } = require('./predictionLineMonitor.cjs');
+const { applyLineMonitor, bookCandidates, eventOf, heldDirection, heldPositions, ladderLines, marketIdForTicker, offPrice } = require('./predictionLineMonitor.cjs');
 const { bankroll, settleDay, ticketRoom, trackRollHigh } = require('./predictionBankroll.cjs');
 
 // One row per tracked Kalshi market: Hedgeye Tick/Trade/Trend, the verified
@@ -818,15 +818,17 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       // and settlement date. The limits halve while the roll is below its high, which a local file keeps.
       const rollHigh = trackRollHigh(rollHighFile, account);
       const closeByTicker = new Map([...marketsByEvent.values()].flat().filter(Boolean).map((market) => [market.ticker, market.close_time || null]));
+      const strikeByTicker = new Map([...marketsByEvent.values()].flat().filter(Boolean).map((market) => [market.ticker, market.strike_type || null]));
       const roll = bankroll({ account, rollHigh, held: heldPositions(positions).map((line) => ({ ...line,
-        marketId: marketIdForTicker(line.ticker), closeTime: closeByTicker.get(line.ticker) || null })) });
+        marketId: marketIdForTicker(line.ticker), closeTime: closeByTicker.get(line.ticker) || null,
+        direction: heldDirection(strikeByTicker.get(line.ticker), line.side) })) });
       // Each sized setup gets a ticket for its daily event and, where one is listed, its weekly event.
       const ticketFor = (row, event) => {
         const markets = marketsByEvent.get(event);
         if (!markets) return { event, lines: [], reason: 'Kalshi lines unavailable' };
         const rangePrice = (row.rangePrice || row.price)?.value;
         const closes = markets.find((market) => market.close_time)?.close_time || null;
-        const room = ticketRoom(roll, { marketId: row.id, day: settleDay(closes) });
+        const room = ticketRoom(roll, { marketId: row.id, day: settleDay(closes), side: row.sizing.side });
         const cap = room.pct < row.sizing.pct ? { cap: { pct: room.pct, reason: room.reason } } : {};
         const stamp = { event, closes, quotedAt: now.toISOString(), ...cap };
         if (room.pct < 0.05) return { pct: 0, lines: [], reason: `No room: ${room.reason}`, ...stamp };
@@ -849,7 +851,8 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
         orderbooks = books;
         if (candidates.length) board.sourceStatus.kalshiOrderbooks = failed === candidates.length ? 'failed' : 'ready';
       }
-      applyLineMonitor(board, { balance, positions, marketsByEvent, now, orderbooks, rollHigh });
+      applyLineMonitor(board, { balance, positions, marketsByEvent, now, orderbooks, rollHigh,
+        settlementDaysFile: rollHighFile ? path.join(path.dirname(rollHighFile), 'settlement-days.json') : null });
     }
     return board;
   };

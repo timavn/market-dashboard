@@ -847,7 +847,7 @@ def render_setup_board(board: dict[str, Any]) -> str:
 
     # Boards captured with the Kalshi positions end with the whole book.
     if isinstance(board.get("kalshiBook"), dict):
-        lines += ["## Bankroll", "", *_fenced("analyst-kalshi-book", board["kalshiBook"])]
+        lines += ["## Account", "", *_fenced("analyst-kalshi-book", board["kalshiBook"])]
     # Boards captured with the paper ledger say how the sized tickets have done so far.
     paper = board.get("paper")
     if isinstance(paper, dict) and paper.get("tickets"):

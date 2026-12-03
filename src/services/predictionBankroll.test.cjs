@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { bankroll, limitsFor, settleDay, ticketRoom, trackRollHigh } = require('./predictionBankroll.cjs');
+const { bankroll, limitsFor, settleDay, ticketRoom, trackRollHigh, trackSettlementDays } = require('./predictionBankroll.cjs');
 
 const line = (ticker, marketId, market, cost, closeTime, extra = {}) => ({ ticker, event: ticker.split('-').slice(0, 2).join('-'), marketId, market,
   side: 'NO', direction: 'SHORT', contracts: cost * 3, cost, bid: 0.4, closeTime, strike: 1, strikeType: 'greater', subtitle: `Above ${ticker.at(-1)}`, ...extra });
@@ -54,7 +54,7 @@ test('a new ticket gets the smallest room left: its bet, its settlement date, th
   assert.deepEqual(ticketRoom(book, { marketId: 'gold', day: '2026-12-01' }), { pct: 1, reason: '1% a bet' });
   assert.deepEqual(ticketRoom(book, { marketId: 'silver', day: '2026-11-30' }), { pct: 0, reason: '1% a bet' });
   assert.deepEqual(ticketRoom(book, { marketId: 'copper', day: '2026-11-30' }), { pct: 0, reason: '1% a bet' });
-  assert.deepEqual(ticketRoom(book, { marketId: 'gold', day: '2026-12-31' }), { pct: 0, reason: 'Thu, Dec 31 at 8%' });
+  assert.deepEqual(ticketRoom(book, { marketId: 'gold', day: '2026-12-31' }), { pct: 0, reason: 'Thu, Dec 31 at 8% net' });
   const full = bankroll({ account: 10_000, held: [...held, line('KXBTCD-26DEC0417-T6', 'bitcoin', 'Bitcoin', 1300, '2026-12-04T22:00:00Z')] });
   assert.deepEqual(ticketRoom(full, { marketId: 'gold', day: '2026-12-01' }), { pct: 0.75, reason: '25% in play' });
   assert.deepEqual(ticketRoom(bankroll({ account: null, held }), { marketId: 'gold', day: '2026-12-01' }), { pct: 1, reason: '1% a bet' });
@@ -67,4 +67,37 @@ test('the roll high is kept in a file and only ever raised', () => {
   assert.equal(trackRollHigh(file, 80), 100);
   assert.equal(trackRollHigh(file, 130), 130);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).high, 130);
+});
+
+test('a settlement date is capped on its net: longs offset shorts, and a new ticket reads the room on its own side', () => {
+  const close = '2026-12-04T21:00:00Z';
+  const line = (ticker, marketId, direction, cost, side = direction === 'LONG' ? 'YES' : 'NO') => ({ ticker, event: ticker, marketId, market: marketId,
+    side, direction, contracts: cost * 2, cost, bid: 0.5, closeTime: close, strike: 1, strikeType: 'greater' });
+  const book = bankroll({ account: 10000, held: [line('KXCOPPERD-A', 'copper', 'SHORT', 400), line('KXSILVERD-A', 'silver', 'SHORT', 340),
+    line('KXNATGASD-A', 'natgas', 'LONG', 110), line('KXMYSTERY-A', null, null, 50)] });
+  const [date] = book.dates;
+  // 9.0% gross: 7.4% short less 1.1% long, plus 0.5% with no direction, is 6.8% net short.
+  assert.deepEqual([date.pct, date.shortPct, date.longPct, date.flatPct, date.side].map((value) => (typeof value === 'number' ? Math.round(value * 10) / 10 : value)),
+    [9, 7.4, 1.1, 0.5, 'SHORT']);
+  assert.equal(Math.round(date.netPct * 10) / 10, 6.8);
+  assert.equal(Math.round(date.room), 120);
+  assert.deepEqual(date.sections.map((section) => [section.label, section.side, section.buy]),
+    [['Metals', 'SHORT', 'NO'], ['Energy', 'LONG', 'YES'], ['Other', null, 'NO']]);
+  // Another short has 1.2% of the date left (the per-bet 1% binds first); a long has far more, so its bet limit binds.
+  assert.deepEqual(ticketRoom(book, { marketId: 'gold', day: '2026-12-04', side: 'SHORT' }), { pct: 1, reason: '1% a bet' });
+  const tight = bankroll({ account: 10000, held: [line('KXCOPPERD-A', 'copper', 'SHORT', 400), line('KXSILVERD-A', 'silver', 'SHORT', 370)] });
+  assert.deepEqual(ticketRoom(tight, { marketId: 'gold', day: '2026-12-04', side: 'SHORT' }), { pct: 0.3, reason: 'Fri, Dec 4 at 8% net' });
+  assert.deepEqual(ticketRoom(tight, { marketId: 'gold', day: '2026-12-04', side: 'LONG' }), { pct: 1, reason: '1% a bet' });
+});
+
+test('settled days are remembered: a date no longer held comes back as a past day', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'settled-')), 'days.json');
+  const day = (value) => ({ day: value, pct: 2, netPct: 2, side: 'SHORT', sections: [] });
+  assert.deepEqual(trackSettlementDays(file, [day('2026-12-01'), day('2026-12-04')], '2026-12-01'), []);
+  // Dec 1 has settled and left the book; Dec 4 is still held, so it is not a past day.
+  assert.deepEqual(trackSettlementDays(file, [day('2026-12-04')], '2026-12-05').map((date) => date.day), ['2026-12-01']);
+  assert.deepEqual(trackSettlementDays(file, [], '2026-12-05').map((date) => date.day), ['2026-12-01', '2026-12-04']);
+  // Days older than the window are dropped; no file, no past days.
+  assert.deepEqual(trackSettlementDays(file, [], '2027-03-01'), []);
+  assert.deepEqual(trackSettlementDays(null, [day('2026-12-01')], '2026-12-05'), []);
 });

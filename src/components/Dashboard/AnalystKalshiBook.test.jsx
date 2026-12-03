@@ -9,9 +9,12 @@ const bankroll = {
   roll: 12360, limits: { perBetPct: 1, perDatePct: 8, inPlayPct: 25, separatePct: 20, separateLabel: 'CPI', high: 12360, halved: false },
   inPlay: { cost: 1365, pct: 11.04, room: 1725 }, separate: { label: 'CPI', cost: 400, pct: 3.24, room: 2072 },
   dates: [
-    { day: '2026-11-30', cost: 381, pct: 3.08, room: 608, sections: [{ label: 'Metals', pct: 3.08 }] },
-    { day: '2026-12-10', cost: 0, pct: 0, room: 989, sections: [{ label: 'CPI', pct: 3.24 }], separate: 400 },
-    { day: '2026-12-31', cost: 984, pct: 7.96, room: 5, sections: [{ label: 'Indices', pct: 7.96 }] },
+    { day: '2026-11-30', cost: 381, pct: 3.08, longPct: 0, shortPct: 3.08, flatPct: 0, netPct: 3.08, side: 'SHORT', room: 608,
+      sections: [{ label: 'Metals', side: 'SHORT', buy: 'NO', pct: 3.08 }] },
+    { day: '2026-12-10', cost: 0, pct: 0, longPct: 0, shortPct: 0, flatPct: 0, netPct: 0, side: null, room: 989,
+      sections: [{ label: 'CPI', side: 'LONG', buy: 'YES', pct: 3.24 }], separate: 400 },
+    { day: '2026-12-31', cost: 984, pct: 7.96, longPct: 0, shortPct: 7.96, flatPct: 0, netPct: 7.96, side: 'SHORT', room: 5,
+      sections: [{ label: 'Indices', side: 'SHORT', buy: 'NO', pct: 7.96 }] },
   ],
   groups: [
     { id: 'metals', label: 'Metals', separate: false, cost: 381, pct: 3.08, value: 384, pnl: 3, pays: 1151, bets: [
@@ -63,53 +66,86 @@ test('the calendar runs from this week to the last settlement, weekdays only unl
 
 test('the card leads with the room left, then the calendar, then bets by category, market and line', () => {
   render(<AnalystKalshiBook book={parsed()} />);
-  const card = screen.getByRole('region', { name: 'Bankroll' });
+  const card = screen.getByRole('region', { name: 'Account' });
   expect([...card.querySelector('.analyst-book__figures').children].map(cell => cell.textContent))
-    .toEqual(['Available$1,725', 'Account$12,360', 'Current11.0% of 25%', 'CPI3.2% of 20%', 'Daily8% $989', 'Bet1% $124']);
+    .toEqual(['Avail$1,725', 'Acct$12,360', '1%$124', 'Current11.0% / 25%', 'Net day0.0% / 8%', 'CPI3.2% / 20%']);
   const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
   expect(within(calendar).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-  const settling = [...calendar.querySelectorAll('td.is-settling')].map(cell => cell.textContent);
-  // CPI settles apart: its day shows nothing against the per-date limit and CPI against its own.
-  expect(settling).toEqual(['Nov 303.1% of 8%Metals 3.1%', '100.0% of 8%CPI 3.2% of 20%', '318.0% of 8%Indices 8.0%']);
-  // Every day still to settle shows its share of the per-date limit, an empty one at zero.
-  expect(within(calendar).getAllByRole('cell')[1]).toHaveTextContent('Dec 10.0% of 8%');
+  // A day with bets is a button: its net on top in its side's colour, then its categories. CPI settles apart.
+  expect(within(calendar).getAllByRole('button').map(cell => cell.textContent)).toEqual(['Nov 303.1%Metals3.1', '100.0%CPI3.2', '318.0%Indices8.0']);
+  expect(within(calendar).getByText('3.1%')).toHaveClass('is-negative');
+  expect(within(calendar).getAllByRole('cell')[1]).toHaveTextContent('Dec 10.0%');
   expect(calendar.querySelectorAll('td.analyst-book__day')).toHaveLength(25);
+  // The detail opens on the first day still to settle.
+  expect(within(screen.getByRole('table', { name: 'Mon, Nov 30 bets' })).getAllByRole('row').map(row => row.textContent))
+    .toEqual(['Mon, Nov 303.1%', 'MetalsNo3.1%$381']);
   const ledger = screen.getByRole('table', { name: 'Bets' });
   expect(within(ledger).getAllByRole('columnheader').map(cell => cell.textContent))
     .toEqual(['Bet', 'Buy', 'Contracts', 'Cost', 'Market', 'Size', 'P&L', 'Pays']);
-  expect(within(ledger).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual([
-    'MetalsShort1,1513.1%+$39.3%',
-    'Copper · Mon, Nov 30Short2.1%+$776.0%',
+  // Asset classes start folded to their summary rows.
+  const rowsText = () => within(ledger).getAllByRole('row').slice(1).map(row => row.textContent);
+  expect(rowsText()).toEqual(['▸MetalsShort1,1513.1%+$39.3%', '▸IndicesShort7168.0%N/A5.8%', '▸CPI · separateLong1,0003.2%+$1008.1%', 'All bets14.3%N/A23.2%']);
+  // An open one lists its settlement dates, each with its bets and their lines.
+  fireEvent.click(within(ledger).getByRole('button', { name: /Metals/ }));
+  fireEvent.click(within(ledger).getByRole('button', { name: /CPI/ }));
+  expect(rowsText()).toEqual([
+    '▾MetalsShort1,1513.1%+$39.3%',
+    'Mon, Nov 30Short3.1%+$39.3%',
+    'CopperShort2.1%+$776.0%',
     'Above $5.52 · dayNo38832¢24¢1.0%−$313.1%',
     'Above $5.67 · monthNo35038¢69¢1.1%+$1082.8%',
-    'Silver · Mon, Nov 30Short1.0%−$743.3%',
+    'SilverShort1.0%−$743.3%',
     'Above $41.99No41330¢12¢1.0%−$743.3%',
-    'IndicesShort7168.0%N/A5.8%',
-    'S&P 500 · Thu, Dec 31Short8.0%N/A5.8%',
-    '7,000 or aboveNo716137¢N/A8.0%N/A5.8%',
-    'CPI · separateLong1,0003.2%+$1008.1%',
-    'CPI YoY · awaiting settlementLong3.2%+$1008.1%',
+    '▸IndicesShort7168.0%N/A5.8%',
+    '▾CPI · separateLong1,0003.2%+$1008.1%',
+    'Awaiting settlementLong3.2%+$1008.1%',
+    'CPI YoYLong3.2%+$1008.1%',
     'Above 3.1Yes1,00040¢50¢3.2%+$1008.1%',
     'All bets14.3%N/A23.2%',
   ]);
   // A bet over 1% of the roll shows its size in red; CPI never does.
   expect(within(within(ledger).getByText('Copper').closest('tr')).getByText('2.1%')).toHaveClass('is-negative');
   expect(within(within(ledger).getByText('Silver').closest('tr')).getAllByText('1.0%')[0]).not.toHaveClass('is-negative');
+  fireEvent.click(within(ledger).getByRole('button', { name: /Metals/ }));
+  expect(within(ledger).queryByText('Copper')).toBeNull();
 });
 
-test('a crowded day folds behind a plus that opens the square; halved limits and no bets say so', () => {
-  const crowded = { day: '2026-11-30', cost: 900, pct: 9.1, room: 0,
-    sections: [{ label: 'Metals', pct: 3 }, { label: 'Crypto', pct: 2 }, { label: 'Rates', pct: 2.1 }, { label: 'Energy', pct: 2 }] };
-  render(<AnalystKalshiBook book={parsed({ dates: [crowded], groups: [], limits: { ...bankroll.limits, halved: true, high: 16000 } })} />);
-  const square = screen.getByRole('table', { name: 'Settlement calendar' }).querySelector('td.is-settling');
-  expect(square).toHaveTextContent('Nov 309.1% of 8%Metals 3.0%Rates 2.1%+');
-  expect(within(square).getByText('9.1%')).toHaveClass('is-negative');
-  fireEvent.click(within(square).getByRole('button', { name: 'Show all of Mon, Nov 30' }));
-  expect(square).toHaveClass('is-open');
-  expect(square).toHaveTextContent('Metals 3.0%Rates 2.1%Crypto 2.0%Energy 2.0%−');
-  expect(screen.getByRole('region', { name: 'Bankroll' })).toHaveTextContent('Account$12,360 −$3,640 from high · limits halved');
+test('a day reads net of its sides, tints when the net is over the limit, and opens in the detail when picked', () => {
+  const mixed = { day: '2026-11-30', cost: 1050, pct: 8.5, longPct: 1.1, shortPct: 7.4, flatPct: 0, netPct: 6.3, side: 'SHORT', room: 210,
+    sections: [{ label: 'Energy', side: 'LONG', buy: 'YES', pct: 1.1 }, { label: 'Metals', side: 'SHORT', buy: 'NO', pct: 4 },
+      { label: 'Rates', side: 'SHORT', buy: 'NO', pct: 2.3 }, { label: 'Crypto', side: 'SHORT', buy: 'NO', pct: 1.1 }] };
+  const over = { day: '2026-12-01', cost: 1360, pct: 11, longPct: 0, shortPct: 11, flatPct: 0, netPct: 11, side: 'SHORT', room: 0,
+    sections: [{ label: 'Indices', side: 'SHORT', buy: 'NO', pct: 10 }, { label: 'Energy', side: 'SHORT', buy: 'NO', pct: 1 }] };
+  render(<AnalystKalshiBook book={parsed({ dates: [mixed, over], groups: [], limits: { ...bankroll.limits, halved: true, high: 16000 } })} />);
+  const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
+  const [first, second] = within(calendar).getAllByRole('button');
+  // 8.5% gross is 6.3% net short: the shorts lead, largest first, then the long.
+  expect(first).toHaveTextContent('Nov 306.3%Metals4.0Rates2.3Crypto1.1Energy1.1');
+  expect(within(first).getByText('Energy').parentElement).toHaveClass('is-positive');
+  expect(first.closest('td')).not.toHaveClass('is-over-short');
+  expect(second.closest('td')).toHaveClass('is-over-short');
+  expect(first.closest('td')).toHaveClass('is-selected');
+  fireEvent.click(second);
+  expect(second.closest('td')).toHaveClass('is-selected');
+  expect(within(screen.getByRole('table', { name: 'Tue, Dec 1 bets' })).getAllByRole('row').map(row => row.textContent))
+    .toEqual(['Tue, Dec 111.0%', 'IndicesNo10.0%$1,236', 'EnergyNo1.0%$124']);
+  expect(screen.getByRole('region', { name: 'Account' })).toHaveTextContent('−$3,640 from high · limits halved');
   expect(screen.getByText('No open bets.')).toBeInTheDocument();
   expect(screen.queryByRole('table', { name: 'Bets' })).toBeNull();
+});
+
+test('settled days stay on the calendar in grey; a report saved before the net limit reads its gross', () => {
+  jest.setSystemTime(new Date('2026-12-02T18:00:00Z'));
+  const past = [{ day: '2026-11-30', pct: 3.08, netPct: 3.08, side: 'SHORT', sections: [{ label: 'Metals', side: 'SHORT', buy: 'NO', pct: 3.08 }] }];
+  const legacy = { day: '2026-12-04', cost: 500, pct: 4.1, room: 489, sections: [{ label: 'Metals', pct: 4.1 }] };
+  render(<AnalystKalshiBook book={parsed({ past, dates: [legacy], groups: [] })} />);
+  const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
+  const [settled, open] = within(calendar).getAllByRole('button');
+  expect(settled).toHaveTextContent('Nov 303.1%Metals3.1');
+  expect(settled.closest('td')).toHaveClass('is-past');
+  expect(within(settled).getByText('3.1%')).toHaveClass('is-muted');
+  expect(open).toHaveTextContent('44.1%Metals4.1');
+  expect(screen.getByRole('table', { name: 'Fri, Dec 4 bets' })).toHaveTextContent('Metals4.1%$507');
 });
 
 test('with room either side of the Analyst window the bankroll docks left and the bets right; without it they read in the report', () => {
@@ -121,10 +157,10 @@ test('with room either side of the Analyst window the bankroll docks left and th
   window.innerWidth = 1728;
   const { container } = render(<div className="analyst-panel"><article><h2>Bankroll</h2><AnalystKalshiBook book={parsed()} /></article></div>);
   const [left, right] = container.querySelectorAll('.analyst-panel > aside.analyst-book-rail');
-  expect(left).toHaveStyle({ left: '8px', top: '9px', width: '395px', maxHeight: '918px' });
+  expect(left).toHaveStyle({ left: '8px', top: '9px', width: '395px', height: '918px' });
   expect(right).toHaveStyle({ left: '1325px', width: '395px' });
   expect(within(left).getByRole('table', { name: 'Settlement calendar' })).toBeInTheDocument();
-  expect(within(left).getByLabelText('Bankroll limits')).toHaveTextContent('Available$1,725');
+  expect(within(left).getByLabelText('Account limits')).toHaveTextContent('Avail$1,725');
   expect(within(right).getByRole('table', { name: 'Bets' })).toHaveTextContent('BetBuyQtyCostMarketSizeP&LPays');
   // Only the anchor stays in the report, so the report ends with its last section.
   expect(container.querySelector('article .analyst-book')).toBeNull();

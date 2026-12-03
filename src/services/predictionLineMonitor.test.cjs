@@ -200,7 +200,7 @@ test('book: at risk, sections, flags, and the board blocks', () => {
   const texts = book.flags.map((flag) => flag.text);
   assert.ok(texts.includes('Silver at 6.0% of the roll, over 1% a bet.'));
   assert.ok(texts.includes('Bitcoin at 6.7% of the roll, over 1% a bet.'));
-  assert.ok(texts.includes('Fri, Nov 13 settles 12.7% of the roll, over 8% a date.'), texts.join(' | '));
+  assert.ok(texts.includes('Fri, Nov 13 settles 12.7% of the roll net short, over 8% a date.'), texts.join(' | '));
   // Ledger: one row per market and side in section order, valued at the held side's bid.
   assert.deepEqual(book.positions.map((position) => [position.sectionLabel, position.market, position.side, position.state]),
     [['Metals', 'Silver', 'NO', 'HOLD'], ['Crypto', 'Bitcoin', 'NO', 'CONTRADICTS'], ['Other', 'KXOTHER', 'YES', 'HOLD']]);

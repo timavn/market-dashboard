@@ -11,7 +11,12 @@ const path = require('path');
 const { randomBytes } = require('crypto');
 const net = require('net');
 const { spawn, execFileSync, execFile } = require('child_process');
-const { analystHealthFailureRequiresInvalidation, createAnalystVerificationController } = require('./analystLifecycle.cjs');
+const {
+  modelProviderReachable,
+  analystContractFailuresRequireRestart,
+  analystHealthFailureRequiresInvalidation,
+  createAnalystVerificationController,
+} = require('./analystLifecycle.cjs');
 const { createLineTimer, rotateLog } = require('./logLines');
 const { CONTRACT_MESSAGE, CONTRACT_READY_MESSAGE } = require('../../src/services/analyst/analystRuntimeGate.cjs');
 const { buildSystemReadiness } = require('../../src/utils/systemReadiness.cjs');
@@ -2162,7 +2167,20 @@ async function runMonitor() {
       }
       if (!state.analystContract.verified
           && ['analystSidecar', 'analystHermes'].every(name => state.children[name]?.status === 'ready' && !restartPending.has(name))) {
-        void analystVerification.check();
+        // Healthy listeners with a contract that keeps failing means Hermes
+        // itself is broken (for example, it lost its MCP tools). The restart
+        // policy and circuit breaker bound how often this can fire. Offline,
+        // the check fails for want of a network and a restart would not help.
+        if (analystContractFailuresRequireRestart({
+          consecutiveFailures: analystVerification.consecutiveFailures(),
+          failureThreshold: healthFailureThreshold,
+        })) {
+          void modelProviderReachable().then(online => (online
+            ? scheduleRestart('analystHermes', { reason: 'contract-check-failed' })
+            : analystVerification.check()));
+        } else {
+          void analystVerification.check();
+        }
       }
       state.supervisor.lastMonitorError = null;
       writeState(state);

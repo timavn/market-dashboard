@@ -242,7 +242,10 @@
         "strikeType": "greater",
         "eventSelection": "next daily event (ignore one-off Election Day event)",
         "underlying": "ICE WTI front-month daily settlement (rolls 2 business days before last trade)",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXWTIDIRY"
+        ]
       },
       "hedgeye": {
         "riskRange": {
@@ -1240,9 +1243,10 @@
     "seriesTags": {
       "KXCOPPERMON": "month",
       "KXSILVERMON": "month",
-      "KXINXDIRY": "year"
+      "KXINXDIRY": "year",
+      "KXWTIDIRY": "year"
     },
-    "note": "User-specified 2026-11-27. Shares of the Kalshi account at cost. A bet is one market on one settlement date, all its lines. CPI is separate: its own limit, counted in none of the others. The three limits halve while the account is drawdownPct below its high."
+    "note": "User-specified 2026-11-27. Shares of the Kalshi account at cost. A bet is one market on one settlement date, all its lines. CPI is separate: its own limit, counted in none of the others. The three limits halve while the account is drawdownPct below its high. perDatePct is a net limit (user-specified 2026-12-02): a settlement date's longs less its shorts, with bets of no single direction added to the larger side."
   },
   "sections": [
     {

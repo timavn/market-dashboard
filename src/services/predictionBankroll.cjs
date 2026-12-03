@@ -2,7 +2,8 @@
 
 // Bankroll limits for the Kalshi account (user-specified 2026-11-27), all measured on what a bet cost against the roll:
 // a bet (one market on one settlement date, all its lines) is capped, each settlement date is capped, and so is
-// everything in play. CPI is a separate bet with its own limit and counts toward none of the three. The three limits
+// everything in play. The settlement-date cap is on the net (user-specified 2026-12-02): that date's longs less its
+// shorts, so offsetting bets leave room; a line with no direction counts toward the larger side. CPI is a separate bet with its own limit and counts toward none of the three. The three limits
 // halve while the roll is a set share below its high. Read-only: this states room, it never places or blocks anything.
 const fs = require('fs');
 const path = require('path');
@@ -78,11 +79,22 @@ function bankroll({ account, held, rollHigh = null, rules = RULES }) {
     }).sort((left, right) => String(left.day || '9').localeCompare(String(right.day || '9')) || right.cost - left.cost);
     return { id: section.id, label: section.label, separate: section.id === rules.separate.section, ...totals(own), bets };
   }).filter((group) => group.bets.length);
+  const wayOf = (line) => (line.direction === 'LONG' || line.direction === 'SHORT' ? line.direction : null);
   const dates = [...groupBy(lines.filter((line) => line.day), (line) => line.day)].map(([day, items]) => {
-    const cost = sum(items.filter((line) => !separate(line)), 'cost');
+    const own = items.filter((line) => !separate(line));
+    const cost = sum(own, 'cost');
     const apart = sum(items.filter(separate), 'cost');
-    return { day, cost, pct: share(cost), room: room(limits.perDatePct, cost),
-      sections: [...groupBy(items, (line) => line.group)].map(([id, own]) => ({ label: label.get(id) || 'Other', pct: share(sum(own, 'cost')) })),
+    const long = sum(own.filter((line) => wayOf(line) === 'LONG'), 'cost');
+    const short = sum(own.filter((line) => wayOf(line) === 'SHORT'), 'cost');
+    const flat = cost - long - short;
+    // The net: longs less shorts, with undirected bets added to whichever side is larger.
+    const net = Math.abs(long - short) + flat;
+    return { day, cost, pct: share(cost), longPct: share(long), shortPct: share(short), flatPct: share(flat),
+      netPct: share(net), side: long > short ? 'LONG' : short > long ? 'SHORT' : null, room: room(limits.perDatePct, net),
+      sections: [...groupBy(items, (line) => `${line.group}|${wayOf(line) || ''}`).values()].map((group) => ({
+        label: label.get(group[0].group) || 'Other', side: wayOf(group[0]), pct: share(sum(group, 'cost')),
+        // What was bought, when every line in it is the same: YES or NO.
+        buy: new Set(group.map((line) => line.side)).size === 1 ? group[0].side || null : null })),
       ...(apart ? { separate: apart } : {}) };
   }).sort((left, right) => left.day.localeCompare(right.day));
   const inPlay = sum(counted, 'cost');
@@ -99,15 +111,18 @@ const dayLabel = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US
  * The most a new ticket on `marketId` settling on `day` may be, as a share of the roll, and the limit that set it.
  * Without an account only the per-bet limit can be read.
  */
-function ticketRoom(book, { marketId, day }) {
+function ticketRoom(book, { marketId, day, side = null }) {
   const { limits } = book;
   const perBet = [limits.perBetPct, `${limits.perBetPct}% a bet`];
   if (book.roll === null || book.roll === undefined || !book.roll) return { pct: perBet[0], reason: perBet[1] };
   const bet = book.groups.flatMap((group) => group.bets).find((item) => item.marketId === marketId && item.day === day);
   const date = book.dates.find((item) => item.day === day);
+  // What the date already carries on the ticket's side: its own side less the other, plus undirected bets.
+  const [own, other] = side === 'LONG' ? [date?.longPct, date?.shortPct] : [date?.shortPct, date?.longPct];
+  const carried = !date ? 0 : side === 'LONG' || side === 'SHORT' ? (own || 0) - (other || 0) + (date.flatPct || 0) : date.netPct || 0;
   const [pct, reason] = [
     [limits.perBetPct - (bet?.pct || 0), perBet[1]],
-    [limits.perDatePct - (date?.pct || 0), `${day ? dayLabel(day) : 'that date'} at ${limits.perDatePct}%`],
+    [limits.perDatePct - carried, `${day ? dayLabel(day) : 'that date'} at ${limits.perDatePct}% net`],
     [limits.inPlayPct - (book.inPlay.pct || 0), `${limits.inPlayPct}% in play`],
   ].sort((left, right) => left[0] - right[0])[0];
   return { pct: Math.max(0, Math.round(pct * 100) / 100), reason };
@@ -128,4 +143,24 @@ function trackRollHigh(file, account) {
   return high;
 }
 
-module.exports = { RULES, bankroll, limitsFor, settleDay, tagOf, ticketRoom, trackRollHigh };
+/**
+ * Settlement dates as last seen, kept in a local file beside the roll's high: Kalshi drops a position once it
+ * settles, so the calendar's past days are read from here. Returns the remembered dates before `today` that are no
+ * longer held.
+ */
+function trackSettlementDays(file, dates, today, { keepDays = 60 } = {}) {
+  if (!file || !today) return [];
+  let days = {};
+  try { days = JSON.parse(fs.readFileSync(file, 'utf8')).days || {}; } catch { days = {}; }
+  for (const date of dates || []) days[date.day] = date;
+  const oldest = new Date(Date.parse(`${today}T12:00:00Z`) - keepDays * 86_400_000).toISOString().slice(0, 10);
+  days = Object.fromEntries(Object.entries(days).filter(([day]) => day >= oldest).sort(([left], [right]) => left.localeCompare(right)));
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify({ days })}\n`);
+  } catch { /* The past days are a convenience; an unwritable file leaves them blank. */ }
+  const held = new Set((dates || []).map((date) => date.day));
+  return Object.values(days).filter((date) => date.day < today && !held.has(date.day));
+}
+
+module.exports = { RULES, bankroll, limitsFor, settleDay, tagOf, ticketRoom, trackRollHigh, trackSettlementDays };

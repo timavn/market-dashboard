@@ -777,8 +777,8 @@ test('new chat creates no row; search is server-side and review actions remain a
   expect(screen.getByRole('button', { name: 'Predictive Markets Review' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Balance Review' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('group', { name: 'Start a review' })).getAllByRole('button').map(button => [button.getAttribute('aria-label'), button.textContent, button.getAttribute('aria-keyshortcuts')])).toEqual([
-    ['Portfolio Review', 'Portfolio reviewP', 'P'], ['Predictive Markets Review', 'Predictive marketsM', 'M'],
-    ['Daily Review', 'Daily reviewD', 'D'], ['Portfolio Audit', 'Portfolio auditA', 'A']]);
+    ['Portfolio Review', 'Portfolio ReviewP', 'P'], ['Predictive Markets Review', 'Predictive MarketsM', 'M'],
+    ['Daily Review', 'Daily ReviewD', 'D'], ['Portfolio Audit', 'Portfolio AuditA', 'A']]);
   fireEvent.keyDown(screen.getByRole('dialog', { name: 'The Analyst', exact: true }), { key: 'U' });
   expect(screen.getByRole('group', { name: 'Start a review' })).toBeVisible();
   expect(api.request.mock.calls.some(([path]) => path.startsWith('/daily/'))).toBe(false);
@@ -2239,9 +2239,9 @@ test('portfolio refresh progress and failure preserve the saved report and Sourc
   const list = sources.querySelector('ul');
   const sourceRow = within(sources).getByText('IB Gateway').closest('li');
   // Every registered research product has a row here: 23 rows before Trend &
-  // Tail Levels, the Quarterly Investment Outlook and U.S. Macro Notes, less the two Portfolio Review leaves
-  // out (Crypto Quant and Signal Strength Shorts).
-  expect(within(sources).getAllByRole('listitem')).toHaveLength(24);
+  // Tail Levels, the Quarterly Investment Outlook, U.S. Macro Notes and Manual Text Entry, less the two
+  // Portfolio Review leaves out (Crypto Quant and Signal Strength Shorts).
+  expect(within(sources).getAllByRole('listitem')).toHaveLength(25);
   expect(within(header).getByRole('status', { name: 'Response running' })).toHaveTextContent('Starting…');
   expect(within(sourceRow).getByText('Checking')).toBeVisible();
   expect(within(sourceRow).queryByText('Sep 4 08:00 PDT')).not.toBeInTheDocument();

@@ -131,8 +131,8 @@ class SetupBoardRenderTests(unittest.TestCase):
         book = json.loads(report.split("```analyst-kalshi-book\n", 1)[1].split("\n```", 1)[0])
         self.assertEqual(book["atRisk"], 2852.0)
         # The book is the last section, ahead of the paper line and Sources.
-        self.assertLess(report.index("## Bankroll"), report.index("Paper tickets:"))
-        self.assertGreater(report.index("## Bankroll"), report.index("```analyst-lines"))
+        self.assertLess(report.index("## Account"), report.index("Paper tickets:"))
+        self.assertGreater(report.index("## Account"), report.index("```analyst-lines"))
 
     def test_a_sized_setup_shows_its_position_and_line_split_under_its_section(self):
         data = board()

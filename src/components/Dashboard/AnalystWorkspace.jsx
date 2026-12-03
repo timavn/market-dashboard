@@ -111,10 +111,10 @@ const balancePrimaryReady = conversation => {
 // Landing actions keep the review titles as accessible names; the visible
 // labels are shorter and the shortcut keys work while focus is in the panel.
 const landingActions = [
-  { kind: 'portfolio-review', label: 'Portfolio review', key: 'P' },
-  { kind: 'prediction-markets-review', label: 'Predictive markets', key: 'M' },
-  { kind: 'daily-review', label: 'Daily review', key: 'D' },
-  { kind: 'portfolio-audit', label: 'Portfolio audit', key: 'A' },
+  { kind: 'portfolio-review', label: 'Portfolio Review', key: 'P' },
+  { kind: 'prediction-markets-review', label: 'Predictive Markets', key: 'M' },
+  { kind: 'daily-review', label: 'Daily Review', key: 'D' },
+  { kind: 'portfolio-audit', label: 'Portfolio Audit', key: 'A' },
 ];
 const landingTabs = [['chats', 'Chats'], ['inbox', 'Inbox'], ['sources', 'Sources']];
 const ResponseDots = ({ phase, since }) => <div className={`analyst-running-dots${phase ? ' has-phase' : ''}`} role="status" aria-label="Response running" aria-description={phase}><AnalystSpinner size={18} elapsed since={since} />{phase && <small className="sr-only">{phase}</small>}</div>;

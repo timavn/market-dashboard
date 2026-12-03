@@ -36,7 +36,6 @@ const dayText = (day, options) => utc(day).toLocaleDateString('en-US', { timeZon
 const fullDay = day => dayText(day, { weekday: 'short', month: 'short', day: 'numeric' });
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const WEEKS = 6;
-const SHOWN = 2;
 
 const lineLabel = line => [line.subtitle || [ABOVE[line.strikeType], isNum(line.strike) ? line.strike.toLocaleString('en-US', { maximumFractionDigits: 4 }) : line.ticker]
   .filter(Boolean).join(' '), line.tag].filter(Boolean).join(' · ');
@@ -65,32 +64,50 @@ export function settlementCalendar(dates, now = today()) {
     later: dates.filter(date => date.day > end), earlier: dates.filter(date => date.day < start) };
 }
 
-function Square({ cell, first, limits, roll }) {
+const WAY_TONE = { LONG: 'is-positive', SHORT: 'is-negative' };
+/** A day's net share of the roll; a report saved before the net limit carries only the gross. */
+const netOf = entry => (isNum(entry?.netPct) ? entry.netPct : entry?.pct ?? null);
+/** A day's categories, the net side's first, largest first within a side. */
+const sectionsOf = (entry, separateLabel) => [...(entry?.sections || [])].filter(section => section.label !== separateLabel)
+  .sort((left, right) => (left.side === entry.side ? 0 : 1) - (right.side === entry.side ? 0 : 1) || (right.pct || 0) - (left.pct || 0));
+
+function Square({ cell, first, limits, roll, selected, onSelect }) {
   const { perDatePct, separatePct, separateLabel } = limits;
-  const [open, setOpen] = useState(false);
-  const { day, entry } = cell;
+  const { day, entry, past } = cell;
   const label = first || utc(day).getUTCDate() === 1 ? dayText(day, { month: 'short', day: 'numeric' }) : String(utc(day).getUTCDate());
-  const sections = [...(entry?.sections || [])].filter(section => section.label !== separateLabel).sort((left, right) => (right.pct || 0) - (left.pct || 0));
-  // The separate bet takes a line of its own on its day, leaving one fewer for the categories.
-  const fits = SHOWN - (entry?.separate > 0 ? 1 : 0);
-  const crowded = sections.length > fits;
-  const dayTone = entry && isNum(entry.pct) && entry.pct > perDatePct + 0.05 ? 'is-negative' : 'is-positive';
+  const net = netOf(entry);
+  // Past days read grey; a day still to settle takes its net side's colour, and a tint when the net is over the limit.
+  const over = !past && isNum(entry?.netPct) && net > perDatePct + 0.05;
+  const toneOf = side => (past ? 'is-muted' : WAY_TONE[side] || 'is-muted');
   const apart = entry?.separate > 0 && roll ? (entry.separate / roll) * 100 : null;
-  const apartTone = isNum(apart) && apart > separatePct + 0.05 ? 'is-negative' : 'is-positive';
-  return <td className={['analyst-book__day', entry && 'is-settling', cell.past && 'is-past', cell.today && 'is-today', open && 'is-open'].filter(Boolean).join(' ')}>
-    <div className="analyst-book__square">
-      <span className="analyst-book__date">{label}</span>
-      {/* Every day still to settle shows its share of the per-date limit, green within it and red over; the separate
-          bet shows against its own limit on its day. Under them, what settles that day by category. */}
-      {!cell.past && <span className="analyst-book__settling">
-        <strong className={dayTone}>{share(entry?.pct ?? 0)}</strong> of <strong className={dayTone}>{limit(perDatePct)}</strong></span>}
-      {entry?.separate > 0 && <span className="analyst-book__settling">
-        {separateLabel} <strong className={apartTone}>{share(apart)}</strong> of <strong className={apartTone}>{limit(separatePct)}</strong></span>}
-      {(open ? sections : sections.slice(0, fits)).map(section => <span key={section.label} className="analyst-book__in">{section.label} {share(section.pct)}</span>)}
-      {crowded && <button type="button" className="analyst-book__more" aria-expanded={open}
-        aria-label={`${open ? 'Show less of' : 'Show all of'} ${fullDay(day)}`} onClick={() => setOpen(value => !value)}>{open ? '−' : '+'}</button>}
-    </div>
+  const body = <div className="analyst-book__square">
+    <span className="analyst-book__date">{label}</span>
+    {(entry || !past) && <strong className={`analyst-book__net ${toneOf(entry?.side)}`}>{share(net ?? 0)}</strong>}
+    {isNum(apart) && <span className={`analyst-book__in ${past ? 'is-muted' : apart > separatePct + 0.05 ? 'is-negative' : ''}`}>
+      <span>{separateLabel}</span><span>{apart.toFixed(1)}</span></span>}
+    {sectionsOf(entry, separateLabel).map(section => <span key={`${section.label}-${section.side}`} className={`analyst-book__in ${toneOf(section.side)}`}>
+      <span>{section.label}</span><span>{isNum(section.pct) ? section.pct.toFixed(1) : 'N/A'}</span></span>)}
+  </div>;
+  return <td className={['analyst-book__day', past && 'is-past', cell.today && 'is-today', selected && 'is-selected',
+    over && (entry.side === 'LONG' ? 'is-over-long' : 'is-over-short')].filter(Boolean).join(' ')}>
+    {entry ? <button type="button" className="analyst-book__pick" aria-pressed={selected} aria-label={`Show ${fullDay(day)}`} onClick={() => onSelect(day)}>{body}</button> : body}
   </td>;
+}
+
+/** The selected day in full: each category with what was bought, its share of the roll and its cost. */
+function DayDetail({ entry, limits, roll, past }) {
+  if (!entry) return null;
+  const dollars = pct => (roll && isNum(pct) ? money((roll * pct) / 100) : 'N/A');
+  const toneOf = side => (past ? 'is-muted' : WAY_TONE[side] || 'is-muted');
+  const apart = entry.separate > 0 && roll ? (entry.separate / roll) * 100 : null;
+  return <table className="analyst-book__detail" aria-label={`${fullDay(entry.day)} bets`}>
+    <thead><tr><th scope="col">{fullDay(entry.day)}</th><th /><th scope="col" className={toneOf(entry.side)}>{share(netOf(entry))}</th><th /></tr></thead>
+    <tbody>
+      {sectionsOf(entry, limits.separateLabel).map(section => <tr key={`${section.label}-${section.side}`} className={toneOf(section.side)}>
+        <td>{section.label}</td><td>{SIDE[section.buy]?.[0] || WAY[section.side]?.[0] || ''}</td><td>{share(section.pct)}</td><td>{dollars(section.pct)}</td></tr>)}
+      {isNum(apart) && <tr className="is-muted"><td>{limits.separateLabel}</td><td /><td>{share(apart)}</td><td>{money(entry.separate)}</td></tr>}
+    </tbody>
+  </table>;
 }
 
 // Size and Pays are shares of the account: what the bet cost, and what it pays if it wins.
@@ -153,51 +170,82 @@ function useRails(anchor) {
 
 export default function AnalystKalshiBook({ book }) {
   const { limits, groups, dates } = book;
-  const calendar = settlementCalendar(dates);
-  const outside = [...calendar.earlier, ...calendar.later];
+  // Past days come from the days remembered after they settled; a held line awaiting settlement stays with the dates.
+  const held = new Set(dates.map(date => date.day));
+  const calendar = settlementCalendar([...(Array.isArray(book.past) ? book.past.filter(date => !held.has(date.day)) : []), ...dates]
+    .sort((left, right) => left.day.localeCompare(right.day)));
+  const outside = [...calendar.earlier.filter(date => held.has(date.day)), ...calendar.later];
+  const cells = calendar.rows.flat();
+  const [picked, setPicked] = useState(null);
+  // Until a day is picked the detail shows today's bets, or the next day with any.
+  const chosen = cells.find(cell => cell.entry && cell.day === picked) || cells.find(cell => cell.entry && !cell.past) || null;
+  const todayNet = netOf(cells.find(cell => cell.today)?.entry) ?? 0;
+  // Asset classes start folded to their summary row; an open one lists its settlement dates, each with its bets and lines.
+  const [opened, setOpened] = useState(() => new Set());
+  const toggle = id => setOpened((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  const wayOf = bets => {
+    const ways = [...new Set(bets.map(bet => bet.direction).filter(Boolean))];
+    return WAY[ways.length === 1 ? ways[0] : ways.length ? 'MIXED' : ''] || ['', ''];
+  };
+  const total = (bets, key) => (bets.some(bet => !isNum(bet[key])) ? null : bets.reduce((sum, bet) => sum + bet[key], 0));
   const rows = [];
   for (const group of groups) {
-    // The asset class's summary: its direction when every bet shares one, its contracts, and its totals.
-    const ways = [...new Set(group.bets.map(bet => bet.direction).filter(Boolean))];
-    const groupWay = WAY[ways.length === 1 ? ways[0] : ways.length ? 'MIXED' : ''] || ['', ''];
+    const groupWay = wayOf(group.bets);
+    const open = opened.has(group.id);
     rows.push(<Row key={group.id} className="analyst-book__category" roll={book.roll} pnl={group.pnl} pays={group.pays} size={group.pct}
       buy={<span className={groupWay[1]}>{groupWay[0]}</span>} contracts={count(group.pays)}
-      label={<>{group.label}{group.separate && <span className="is-muted"> · separate</span>}</>} />);
-    for (const bet of group.bets) {
-      const way = WAY[bet.direction] || ['', ''];
-      const key = `${group.id}-${bet.market}-${bet.day}`;
-      rows.push(<Row key={key} className="analyst-book__bet" roll={book.roll} pnl={bet.pnl} pays={bet.pays} size={bet.pct}
-        sizeClass={bet.over ? 'is-negative' : undefined} buy={<span className={way[1]}>{way[0]}</span>}
-        label={<>{bet.market}<span className="is-muted"> · {bet.day ? fullDay(bet.day) : 'awaiting settlement'}</span></>} />);
-      bet.lines.forEach((line, index) => {
-        const side = SIDE[line.side] || [line.side, ''];
-        rows.push(<Row key={`${key}-${line.ticker || index}`} className="analyst-book__line" label={lineLabel(line)} title={line.ticker}
-          buy={<span className={side[1]}>{side[0]}</span>} contracts={count(line.contracts)}
-          avg={cents(line.contracts ? line.cost / line.contracts : null)} mark={cents(line.bid)}
-          roll={book.roll} pnl={line.pnl} pays={line.contracts} size={line.pct} sizeClass="is-muted" />);
-      });
+      label={<button type="button" className="analyst-book__fold" aria-expanded={open} onClick={() => toggle(group.id)}>
+        <span className="analyst-book__caret" aria-hidden="true">{open ? '▾' : '▸'}</span>{group.label}{group.separate && <span className="is-muted"> · separate</span>}</button>} />);
+    if (!open) continue;
+    const days = [...new Set(group.bets.map(bet => bet.day || ''))];
+    for (const day of days) {
+      const bets = group.bets.filter(bet => (bet.day || '') === day);
+      const dayWay = wayOf(bets);
+      rows.push(<Row key={`${group.id}-${day}`} className="analyst-book__when" roll={book.roll} pnl={total(bets, 'pnl')} pays={total(bets, 'pays')}
+        size={total(bets, 'pct')} buy={<span className={dayWay[1]}>{dayWay[0]}</span>} label={day ? fullDay(day) : 'Awaiting settlement'} />);
+      for (const bet of bets) {
+        const way = WAY[bet.direction] || ['', ''];
+        const key = `${group.id}-${bet.market}-${bet.day}`;
+        rows.push(<Row key={key} className="analyst-book__bet" roll={book.roll} pnl={bet.pnl} pays={bet.pays} size={bet.pct}
+          sizeClass={bet.over ? 'is-negative' : undefined} buy={<span className={way[1]}>{way[0]}</span>} label={bet.market} />);
+        bet.lines.forEach((line, index) => {
+          const side = SIDE[line.side] || [line.side, ''];
+          rows.push(<Row key={`${key}-${line.ticker || index}`} className="analyst-book__line" label={lineLabel(line)} title={line.ticker}
+            buy={<span className={side[1]}>{side[0]}</span>} contracts={count(line.contracts)}
+            avg={cents(line.contracts ? line.cost / line.contracts : null)} mark={cents(line.bid)}
+            roll={book.roll} pnl={line.pnl} pays={line.contracts} size={line.pct} sizeClass="is-muted" />);
+        });
+      }
     }
   }
   const anchor = useRef(null);
   const rails = useRails(anchor);
-  const figures = <dl className="analyst-book__figures" aria-label="Bankroll limits">
-    {[['Available', money(book.inPlay.room)],
-      ['Account', money(book.roll), limits.halved ? <span className="is-negative">{money(book.roll - limits.high)} from high · limits halved</span> : null],
-      ['Current', share(book.inPlay.pct), `of ${limit(limits.inPlayPct)}`],
-      [book.separate.label, share(book.separate.pct), `of ${limit(limits.separatePct)}`],
-      ['Daily', limit(limits.perDatePct), isNum(book.roll) ? money((book.roll * limits.perDatePct) / 100) : null],
-      ['Bet', limit(limits.perBetPct), isNum(book.roll) ? money((book.roll * limits.perBetPct) / 100) : null],
-    ].map(([label, value, note]) => <div key={label} className="analyst-book__figure">
-      <dt>{label}</dt><dd>{value}{note && <span className="is-muted"> {note}</span>}</dd></div>)}
-  </dl>;
+  const figures = <>
+    <dl className="analyst-book__figures" aria-label="Account limits">
+      {[['Avail', money(book.inPlay.room)],
+        ['Acct', money(book.roll)],
+        [limit(limits.perBetPct), isNum(book.roll) ? money((book.roll * limits.perBetPct) / 100) : 'N/A'],
+        ['Current', `${share(book.inPlay.pct)} / ${limit(limits.inPlayPct)}`],
+        ['Net day', `${share(todayNet)} / ${limit(limits.perDatePct)}`],
+        [book.separate.label, `${share(book.separate.pct)} / ${limit(limits.separatePct)}`],
+      ].map(([label, value]) => <div key={label} className="analyst-book__figure"><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+    {limits.halved && <p className="analyst-book__foot is-negative">{money(book.roll - limits.high)} from high · limits halved</p>}
+  </>;
   const settling = <>
-    <table className="analyst-book__calendar" aria-label="Settlement calendar">
+    <div className="analyst-book__months"><table className="analyst-book__calendar" aria-label="Settlement calendar">
       <thead><tr>{calendar.columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
       <tbody>{calendar.rows.map((week, index) => <tr key={week[0].day}>
-        {week.map((cell, column) => <Square key={cell.day} cell={cell} first={index === 0 && column === 0} limits={limits} roll={book.roll} />)}</tr>)}</tbody>
-    </table>
+        {week.map((cell, column) => <Square key={cell.day} cell={cell} first={index === 0 && column === 0} limits={limits} roll={book.roll}
+          selected={chosen?.day === cell.day} onSelect={setPicked} />)}</tr>)}</tbody>
+    </table></div>
     {outside.length > 0 && <p className="analyst-book__foot">
-      {outside.map(date => `${dayText(date.day, { month: 'short', day: 'numeric', year: 'numeric' })} ${share(date.pct)} of ${limit(limits.perDatePct)}`).join(' · ')}</p>}
+      {outside.map(date => `${dayText(date.day, { month: 'short', day: 'numeric', year: 'numeric' })} ${share(netOf(date))} of ${limit(limits.perDatePct)}`).join(' · ')}</p>}
+    <DayDetail entry={chosen?.entry} limits={limits} roll={book.roll} past={chosen?.past} />
   </>;
   // Beside the window the Contracts column reads Qty, so all eight columns fit the panel.
   const ledger = groups.length ? <div className="analyst-book__scroll"><table className="analyst-drivers__table analyst-book__ledger" aria-label="Bets">
@@ -206,19 +254,17 @@ export default function AnalystKalshiBook({ book }) {
       <Row className="analyst-book__total" label="All bets" roll={book.roll} pnl={book.total.pnl} pays={book.total.pays} size={book.total.pct} />
     </tbody>
   </table></div> : <p className="analyst-book__foot analyst-book__empty">No open bets.</p>;
-  if (!rails) return <section ref={anchor} className="analyst-book" aria-label="Bankroll">{figures}{settling}{ledger}</section>;
+  if (!rails) return <section ref={anchor} className="analyst-book" aria-label="Account">{figures}{settling}{ledger}</section>;
   const rail = (side, left) => ({ className: `analyst-book-rail analyst-book-rail--${side}`,
-    style: { left, top: rails.top, width: rails.width, maxHeight: rails.height } });
+    style: { left, top: rails.top, width: rails.width, maxHeight: rails.height, ...(side === 'account' ? { height: rails.height } : {}) } });
   // The anchor holds the book's place in the report and hides the Bankroll heading above it.
   return <>
     <span ref={anchor} className="analyst-book-anchor" hidden />
     {createPortal(<>
-      <aside {...rail('bankroll', rails.left - GAP - rails.width)} aria-label="Bankroll">
-        <h2>Bankroll</h2>
+      <aside {...rail('account', rails.left - GAP - rails.width)} aria-label="Account">
         <div className="analyst-prediction-report analyst-book">{figures}{settling}</div>
       </aside>
       <aside {...rail('bets', rails.right + GAP)} aria-label="Open bets">
-        <h2>Bets</h2>
         <div className="analyst-prediction-report analyst-book">{ledger}</div>
       </aside>
     </>, rails.host)}
