@@ -1578,6 +1578,37 @@ app.get('/api/prediction-markets/paper-ledger', async (req, res) => {
   }
 });
 
+// Every Kalshi contract the board reads, kept with all its readings (first board of the day, near each event's close,
+// at each real fill) and scored at settlement, so indicators can be compared once the sample is large. Real fills are
+// stored beside them; the first run backfills Kalshi's whole fill history. Read-only toward Kalshi: nothing places orders.
+const predictionContractSnapshots = require('./src/services/predictionContractSnapshots.cjs').createContractSnapshots({ dynamodb,
+  loadKalshiMarkets: (eventTicker) => require('./src/services/kalshiClient')
+    .paginateKalshi('/markets', { event_ticker: eventTicker, limit: 1000 }, 'markets'),
+  loadFills: (floor) => require('./src/services/kalshiClient')
+    .paginateKalshi('/portfolio/fills', { ...(floor ? { min_ts: floor } : {}), limit: 200 }, 'fills', 100),
+  loadBoard: ({ now }) => loadPredictionSetupBoard({ now }),
+  marketDateFor: (now) => defaultResearchMarketDate(now) });
+const runPredictionSnapshots = () => predictionContractSnapshots.tick()
+  .catch((error) => console.error('[prediction-snapshots]', error.message));
+setTimeout(() => {
+  runPredictionSnapshots();
+  setInterval(runPredictionSnapshots, 5 * 60_000).unref();
+}, 60_000).unref();
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD (31 days at most), &type=fills for the real fills, &format=csv for a spreadsheet.
+app.get('/api/prediction-markets/snapshots', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const type = req.query.type === 'fills' ? 'fills' : 'snapshots';
+    const rows = await predictionContractSnapshots.list({ from: String(req.query.from || ''), to: String(req.query.to || ''), type });
+    if (req.query.format !== 'csv') return res.json({ type, rows: rows.length, list: rows });
+    const { toCsv } = require('./src/services/predictionContractSnapshots.cjs');
+    res.type('text/csv').set('Content-Disposition', `attachment; filename="kalshi-${type}-${req.query.from}-${req.query.to}.csv"`).send(toCsv(rows));
+  } catch (error) {
+    if (error.statusCode !== 400) console.error('[prediction-snapshots]', error.message);
+    res.status(error.statusCode || 503).json({ error: error.statusCode === 400 ? error.message : 'Contract snapshots unavailable' });
+  }
+});
+
 // Today's Kalshi fills and settlements for the Analyst's Daily Review. Read-only: two account reads, summed.
 const loadPredictionDayActivity = require('./src/services/predictionDayActivity.cjs').createDayActivityLoader({
   loadFills: (floor) => require('./src/services/kalshiClient')
@@ -1601,6 +1632,8 @@ app.get('/api/prediction-markets/setup-board', async (req, res) => {
     const researchDate = String(req.query.date || '');
     if (!researchDate) {
       const board = await loadPredictionSetupBoard({ now: new Date() });
+      // The day's opening contract snapshots, written in the background; a fault never costs the board.
+      predictionContractSnapshots.recordBoard(board).catch((error) => console.error('[prediction-snapshots] open', error.message));
       // Paper record of the sized tickets; a ledger fault never costs the board.
       board.paper = await predictionPaperLedger.record(board).then(() => predictionPaperLedger.settle())
         .then(() => predictionPaperLedger.summary()).then(({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }) =>

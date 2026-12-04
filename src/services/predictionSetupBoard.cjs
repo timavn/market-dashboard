@@ -853,6 +853,8 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       }
       applyLineMonitor(board, { balance, positions, marketsByEvent, now, orderbooks, rollHigh,
         settlementDaysFile: rollHighFile ? path.join(path.dirname(rollHighFile), 'settlement-days.json') : null });
+      // The raw lines read for each event, for the contract snapshots; not enumerable, so never sent to the browser.
+      Object.defineProperty(board, 'kalshiMarkets', { value: marketsByEvent, enumerable: false });
     }
     return board;
   };
