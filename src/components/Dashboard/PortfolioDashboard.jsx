@@ -40,6 +40,7 @@ import DashboardBalancePanel from './workspace/DashboardBalancePanel';
 import DashboardBookReader from './workspace/DashboardBookReader';
 import DashboardPerformancePanel from './workspace/DashboardPerformancePanel';
 import DashboardPortfolioPanel from './workspace/DashboardPortfolioPanel';
+import DashboardRecordsPanel from './workspace/DashboardRecordsPanel';
 import DashboardExposurePanel from './workspace/DashboardExposurePanel';
 import DashboardAnalystPanel from './workspace/DashboardAnalystPanel';
 import DashboardSignalStrengthPanel from './workspace/DashboardSignalStrengthPanel';
@@ -59,6 +60,7 @@ const loadReactMarkdownModule = () => import('react-markdown');
 const loadSystemReadinessModule = () => import('./SystemReadinessPanel');
 const loadWorkflowStatusModule = () => import('./WorkflowStatus');
 const loadPerformanceTrackingModule = () => import('./PerformanceTracking');
+const loadPerformanceRecordsModule = () => import('./PerformanceRecords');
 const loadPortfolioBreakdownModule = () => import('./PortfolioBreakdown');
 const loadExposureLabModule = () => import('./PcaRiskWorkspace');
 const loadSignalStrengthModule = () => import('./SignalStrengthPanel');
@@ -73,6 +75,7 @@ const ReactMarkdown = lazy(loadReactMarkdownModule);
 const SystemReadinessPanel = lazy(loadSystemReadinessModule);
 const WorkflowStatus = lazy(loadWorkflowStatusModule);
 const PerformanceTracking = lazy(loadPerformanceTrackingModule);
+const PerformanceRecords = lazy(loadPerformanceRecordsModule);
 const PortfolioBreakdown = lazy(loadPortfolioBreakdownModule);
 const PcaRiskWorkspace = lazy(loadExposureLabModule);
 const SignalStrengthPanel = lazy(loadSignalStrengthModule);
@@ -230,6 +233,8 @@ const PortfolioDashboard = ({
     setShowPortfolioBreakdown,
     showExposureLab,
     setShowExposureLab,
+    recordsView,
+    setRecordsView,
     sidebarPanelStack,
     bringSidebarPanelToFront,
     removeSidebarPanelFromStack,
@@ -409,6 +414,19 @@ const PortfolioDashboard = ({
     closeSidebarPanel('exposureLab', setShowExposureLab);
   }, [closeSidebarPanel, setShowExposureLab]);
 
+  // Choosing the view already shown closes the window; any other opens it on that view, in front.
+  const openRecords = useCallback((view) => {
+    const same = recordsView && recordsView.section === view.section && recordsView.account === view.account;
+    if (same) {
+      setRecordsView(null);
+      removeSidebarPanelFromStack('records');
+      return;
+    }
+    setShowPortfolioBalance(false);
+    setRecordsView(view);
+    bringSidebarPanelToFront('records');
+  }, [bringSidebarPanelToFront, recordsView, removeSidebarPanelFromStack, setRecordsView, setShowPortfolioBalance]);
+
 
 
 
@@ -429,8 +447,10 @@ const PortfolioDashboard = ({
       showPortfolioBreakdown && 'portfolio',
       showExposureLab && 'exposureLab',
       showPortfolioBalance && 'balance',
+      recordsView && `${recordsView.section}-${recordsView.account}`,
     ].filter(Boolean);
   }, [
+    recordsView,
     isProcessOpen,
     isDashboardGuideOpen,
     isExposureGuideOpen,
@@ -585,7 +605,23 @@ const PortfolioDashboard = ({
       title: 'Portfolio Breakdown',
       onSelect: () => toggleSidebarPanel('portfolio', setShowPortfolioBreakdown),
     },
-  ].filter(Boolean), [selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown]);
+    ...[['individual', 'Individual'], ['roth', 'Roth IRA'], ['kalshi', 'Kalshi']].map(([account, label]) => ({
+      id: `performance-${account}`,
+      group: 'records',
+      menu: 'performance',
+      label,
+      title: `${label} performance`,
+      onSelect: () => openRecords({ section: 'performance', account }),
+    })),
+    {
+      id: 'research-kalshi',
+      group: 'records',
+      menu: 'records-research',
+      label: 'Kalshi',
+      title: 'Kalshi research',
+      onSelect: () => openRecords({ section: 'research', account: 'kalshi' }),
+    },
+  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown]);
 
 
   const handleSystemReadinessStatus = useCallback((status) => {
@@ -894,6 +930,7 @@ const PortfolioDashboard = ({
   const workspaceLayers = [
     ['performance', showPerformanceTracking, setShowPerformanceTracking],
     ['portfolio', showPortfolioBreakdown, setShowPortfolioBreakdown],
+    ['records', Boolean(recordsView), () => setRecordsView(null)],
     ['exposureLab', showExposureLab, setShowExposureLab],
     ['analyst', showAnalyst, setShowAnalyst],
     ['ss', showSignalStrength, setShowSignalStrength],
@@ -1068,6 +1105,12 @@ const PortfolioDashboard = ({
                 <PerformanceTracking />
               </Suspense>
       </DashboardPerformancePanel>
+
+      <DashboardRecordsPanel recordsView={recordsView} getSidebarPanelZIndex={getSidebarPanelZIndex}>
+        {recordsView && <Suspense fallback={<LazyPanelFallback label="Loading performance..." />}>
+          <PerformanceRecords view={recordsView} onChangeView={(view) => setRecordsView(view)} />
+        </Suspense>}
+      </DashboardRecordsPanel>
 
       {/* Portfolio Breakdown Panel */}
       <DashboardPortfolioPanel

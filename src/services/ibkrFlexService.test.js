@@ -96,7 +96,7 @@ describe('IBKR Flex service', () => {
     write('2026-11-17.json', '2026-11-17', [{ symbol: 'RSP', quantity: 10, marketValue: 2200 }, { symbol: 'rsp', quantity: 10, marketValue: 2210 },
       { symbol: 'LVHI', quantity: 0, marketValue: 0 }]);
     expect(readAccountPositions('U2')).toEqual({ accountId: 'U2', asOf: '2026-11-17', fetchedAt: '2026-11-17T22:00:00.000Z',
-      positions: [{ symbol: 'RSP', quantity: 20, marketValue: 4410, assetCategory: null }] });
+      positions: [{ symbol: 'RSP', quantity: 20, marketValue: 4410, assetCategory: null }], navHistory: [], flows: [] });
     expect(readAccountPositions('U3')).toBeNull();
   });
 

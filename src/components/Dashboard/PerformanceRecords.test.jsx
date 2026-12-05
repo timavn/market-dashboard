@@ -1,0 +1,30 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import PerformanceRecords from './PerformanceRecords';
+
+const reply = (body) => jest.fn(async () => ({ ok: true, json: async () => body }));
+
+afterEach(() => { delete global.fetch; });
+
+test('an account whose daily values are still being rebuilt says so', async () => {
+  global.fetch = reply({ account: 'roth', available: false, statementDate: '2026-12-03', reason: 'nav-history-building' });
+  render(<PerformanceRecords view={{ section: 'performance', account: 'roth' }} />);
+  expect(await screen.findByText(/still being rebuilt from IBKR statements/)).toBeInTheDocument();
+  expect(global.fetch).toHaveBeenCalledWith('/api/account-performance/roth', expect.anything());
+});
+
+test('Kalshi performance shows the periods, lines won and each market', async () => {
+  global.fetch = reply({
+    account: 'kalshi', available: true, lastSettled: '2026-12-04',
+    totals: { pnl: 10, fees: 2, fills: 4, lines: 2, won: 1, lost: 1, winRatePct: 50, avgWin: 15, avgLoss: -5, openFills: 1, openLines: 1 },
+    periods: [{ label: 'Last day', pnl: -5, from: '2026-12-04' }, { label: 'All', pnl: 10, from: '2026-12-03' }],
+    curve: [{ date: '2026-12-03', cumulative: 15 }, { date: '2026-12-04', cumulative: 10 }],
+    days: [{ date: '2026-12-04', pnl: -5, fills: 2, lines: 1, won: 0, lost: 1 }],
+    byMarket: [{ key: 'gold', label: 'Gold', pnl: 15, fees: 1, fills: 2, lines: 1, won: 1, lost: 0 }],
+  });
+  render(<PerformanceRecords view={{ section: 'performance', account: 'kalshi' }} />);
+  expect(await screen.findByText('1 of 2')).toBeInTheDocument();
+  expect(screen.getByText('Gold')).toBeInTheDocument();
+  screen.getAllByText('−$5.00', { selector: 'strong' }).forEach((cell) => expect(cell).toHaveClass('is-negative'));
+});

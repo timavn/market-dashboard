@@ -1609,6 +1609,45 @@ app.get('/api/prediction-markets/snapshots', async (req, res) => {
   }
 });
 
+// The dock's Performance window: Individual and Roth IRA from daily account values out of the IBKR Flex statements,
+// Kalshi from the stored fills scored to settlement. Research: the contract snapshot study.
+app.get('/api/account-performance/:account', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const records = require('./src/services/performanceRecords.cjs');
+    const account = String(req.params.account || '');
+    if (account === 'kalshi') {
+      const markets = Object.fromEntries(require('./src/constants/predictionMarketUniverse.json').markets.map(market => [market.id, market.label]));
+      return res.json({ account, ...records.kalshiPerformance(await predictionContractSnapshots.allFills(), { markets }) });
+    }
+    if (!['individual', 'roth'].includes(account)) return res.status(404).json({ error: 'Unknown account' });
+    const primary = String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim();
+    const others = getFlexConfig().expectedAccountIds.filter(accountId => accountId !== primary);
+    const accountId = account === 'individual' ? primary : others.length === 1 ? others[0] : null;
+    const book = accountId ? readFlexAccountPositions(accountId) : null;
+    if (!book) return res.json({ account, available: false, reason: 'No IBKR statement for this account' });
+    // IBKR's own daily values when the Flex query carries its NAV section; otherwise the values rebuilt from each
+    // day's statement (positions at IBKR's marks + ending cash, accruals left out).
+    const rebuilt = book.navHistory.length ? null : require('./src/services/ibkrFlexNavHistory.cjs').navHistory(accountId, { dataDir: getFlexConfig().dataDir });
+    const nav = rebuilt || book.navHistory;
+    if (nav.length < 2) return res.json({ account, available: false, statementDate: book.asOf, reason: 'nav-history-building' });
+    res.json({ account, statementDate: book.asOf, navSource: rebuilt ? 'rebuilt' : 'ibkr-nav', ...records.accountPerformance({ nav, flows: book.flows, asOf: book.asOf }) });
+  } catch (error) {
+    console.error('[account-performance]', error.message);
+    res.status(503).json({ error: 'Performance unavailable' });
+  }
+});
+app.get('/api/prediction-markets/research', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { contractResearch } = require('./src/services/performanceRecords.cjs');
+    res.json(contractResearch(await predictionContractSnapshots.allSnapshots(), { asOf: new Date().toISOString() }));
+  } catch (error) {
+    console.error('[prediction-research]', error.message);
+    res.status(503).json({ error: 'Contract research unavailable' });
+  }
+});
+
 // Today's Kalshi fills and settlements for the Analyst's Daily Review. Read-only: two account reads, summed.
 const loadPredictionDayActivity = require('./src/services/predictionDayActivity.cjs').createDayActivityLoader({
   loadFills: (floor) => require('./src/services/kalshiClient')

@@ -189,3 +189,37 @@ describe('IBKR Flex exposure parser', () => {
     });
   });
 });
+
+describe('Flex daily account values', () => {
+  it('reads one end-of-day value per report date from Net Asset Value (NAV) in Base', () => {
+    const parsed = parseFlexStatement(`<FlexQueryResponse><FlexStatements><FlexStatement accountId="U1" fromDate="20261201" toDate="20261203">
+      <EquitySummaryInBase>
+        <EquitySummaryByReportDateInBase accountId="U1" currency="USD" reportDate="20261203" cash="10" stock="95" total="105" />
+        <EquitySummaryByReportDateInBase accountId="U1" currency="USD" reportDate="20261202" cash="10" stock="90" total="100.5" />
+      </EquitySummaryInBase></FlexStatement></FlexStatements></FlexQueryResponse>`);
+    expect(parsed.accounts[0].navHistory).toEqual([{ date: '2026-12-02', total: 100.5 }, { date: '2026-12-03', total: 105 }]);
+  });
+
+  it('has no daily values when the section is not in the query', () => {
+    expect(parseFlexStatement(sampleStatementXml).accounts[0].navHistory).toEqual([]);
+  });
+});
+
+describe('flexAccountNav', () => {
+  const { flexAccountNav } = require('./ibkrFlexExposure.cjs');
+  test('adds open positions at IBKR marks to the base-currency ending cash', () => {
+    const nav = flexAccountNav({
+      toDate: '20261203',
+      positions: [{ marketValue: 1000.5 }, { marketValue: -400 }, { marketValue: null }],
+      statementOfFunds: [
+        { description: 'Starting Balance', balance: 10, levelOfDetail: 'BaseCurrency' },
+        { description: 'Ending Balance', balance: 900, levelOfDetail: 'Currency' },
+        { description: 'Ending Balance', balance: 2500.25, levelOfDetail: 'BaseCurrency' },
+      ],
+    });
+    expect(nav).toEqual({ date: '2026-12-03', positions: 600.5, cash: 2500.25, total: 3100.75 });
+  });
+  test('no ending balance means no value', () => {
+    expect(flexAccountNav({ toDate: '2026-12-03', positions: [{ marketValue: 5 }], statementOfFunds: [] })).toBeNull();
+  });
+});

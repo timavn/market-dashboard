@@ -20,6 +20,9 @@ const OPEN_FALLBACK_ET_MINUTES = 9 * 60 + 45;
 const SETTLE_EVERY_MS = 15 * 60_000;
 const PENDING_TTL_DAYS = 45;
 const MAX_RANGE_DAYS = 31;
+// The first day snapshots were taken.
+const HISTORY_START = '2026-12-03';
+const HISTORY_REREAD_MS = 10 * 60_000;
 
 const finite = (value) => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
 // DynamoDB stores no undefined values or NaN; a record is plain JSON.
@@ -493,7 +496,42 @@ function createContractSnapshots({ dynamodb, loadKalshiMarkets, loadFills, loadB
     return flattenSnapshots(await queryRange(`snap#${from}`, `snap#${to}#~`));
   }
 
-  return { recordBoard, tick, settle, list, pollFills };
+  // Whole-history reads for the Performance and Research windows. A day whose snapshots have all settled never
+  // changes again, so it is read once; open days and the fills are read again at most every HISTORY_REREAD_MS.
+  const days = new Map();
+  let fillCache = null;
+  const compact = ({ accountId, lines, ...item }) => ({ ...item,
+    lines: (lines || []).filter((line) => line.ticketPct > 0) });
+  const reread = (item) => (item.status === 'settled' ? item
+    : dynamodb.get({ TableName: tableName, Key: { accountId: ACCOUNT, recordKey: item.recordKey } }).promise()
+      .then((result) => (result.Item ? compact(result.Item) : item)));
+
+  async function allFills({ now = clock() } = {}) {
+    if (!fillCache || now.getTime() - fillCache.at > HISTORY_REREAD_MS) {
+      const items = await queryRange('fill#', 'fill#~');
+      fillCache = { at: now.getTime(), items: items.map(({ accountId, recordKey, ...fill }) => fill) };
+    }
+    return fillCache.items;
+  }
+
+  async function allSnapshots({ now = clock() } = {}) {
+    const today = marketDateFor(now);
+    const dates = [];
+    for (let day = HISTORY_START; day <= today; day = new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
+      dates.push(day);
+    }
+    await Promise.all(dates.map(async (day) => {
+      const cached = days.get(day);
+      if (cached && (cached.final || now.getTime() - cached.at < HISTORY_REREAD_MS)) return;
+      // A day read after it ended gains no snapshots; only its open ones can change.
+      const items = cached?.closed ? await Promise.all(cached.items.map(reread))
+        : (await queryRange(`snap#${day}#`, `snap#${day}#~`)).map(compact);
+      days.set(day, { at: now.getTime(), items, closed: day < today, final: day < today && items.every((item) => item.status === 'settled') });
+    }));
+    return dates.flatMap((day) => days.get(day)?.items || []);
+  }
+
+  return { recordBoard, tick, settle, list, pollFills, allFills, allSnapshots };
 }
 
 module.exports = { createContractSnapshots, decisionOf, fillItem, flattenSnapshots, lineOf, marketIdOf, quotedLines, readingsOf,

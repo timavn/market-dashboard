@@ -9,10 +9,13 @@ const settlement = (overrides = {}) => ({ ticker: 'KXSILVERD-26NOV2317-T43', mar
 
 test('fills are summed per market, side and action at the price paid on their own side', () => {
   const summary = summarizeFills([fill(), fill({ count_fp: '50.00', no_price_dollars: '0.3000' }),
-    fill({ action: 'sell', side: 'yes', count_fp: '10', yes_price_dollars: '0.6000', fee_cost: '0.25' })]);
+    // Selling 10 NO at 40¢ arrives as sell, side YES, 60¢: the row is the NO sold and the 40¢ it brought in.
+    fill({ action: 'sell', side: 'yes', count_fp: '10', yes_price_dollars: '0.6000', no_price_dollars: '0.4000', fee_cost: '0.25' })]);
   assert.equal(summary.count, 3);
   assert.equal(summary.bought, 35);
-  assert.equal(summary.sold, 6);
+  assert.equal(summary.sold, 4);
+  const sold = summary.rows.find((row) => row.action === 'sell');
+  assert.deepEqual([sold.side, sold.contracts, sold.avgPrice], ['NO', 10, 0.4]);
   assert.equal(summary.fees, 3.25);
   const bought = summary.rows.find((row) => row.action === 'buy');
   assert.deepEqual([bought.side, bought.contracts, bought.fills], ['NO', 150, 2]);
@@ -33,6 +36,16 @@ test('a settlement is what it paid less what it cost and its fees', () => {
   assert.equal(summary.pnl, -130 + 50);
   assert.equal(summary.rows[0].pnl, -130);
   assert.equal(summarizeSettlements([settlement({ revenue: undefined })]), null);
+});
+
+test('a line closed by a sale is paid a dollar per YES/NO pair that Kalshi leaves out of revenue', () => {
+  // Natural gas, 3 Dec: 247.52 NO bought for $56.93, closed by 247.52 YES for $200.49. Kalshi's revenue reads 0.
+  const [row] = summarizeSettlements([settlement({ ticker: 'KXNATGASD-26DEC0317-T3.500', revenue: 0, revenue_dollars: '0.0000',
+    yes_count_fp: '247.52', no_count_fp: '247.52', yes_total_cost_dollars: '200.4912', no_total_cost_dollars: '56.9296', fee_cost: '5.7352' })]).rows;
+  assert.equal(row.pairs, 247.52);
+  assert.ok(Math.abs(row.pnl - (247.52 - 257.4208 - 5.7352)) < 1e-9);
+  // Revenue in dollars wins over the older cents field.
+  assert.equal(summarizeSettlements([settlement({ revenue: 5000, revenue_dollars: '50.0000' })]).rows[0].revenue, 50);
 });
 
 test('the loader reads from the floor, drops rows outside it and rejects an unusable window', async () => {

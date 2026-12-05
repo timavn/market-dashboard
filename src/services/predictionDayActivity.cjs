@@ -11,15 +11,18 @@ const marketLabel = (ticker) => {
 };
 
 /**
- * Fills since `since`, one row per market, side and action. Dollars are contracts times the price paid on the
- * fill's own side. A fill without a count or price makes the whole read unusable rather than understating the day.
+ * Fills since `since`, one row per market, side and action. Kalshi reports every fill by the side it acquires: a sale
+ * of NO at 96¢ arrives as action sell, side YES, 4¢ (the YES it buys pairs off the NO for $1). So a sell row names the
+ * side actually sold, at that side's price, and its dollars are what the sale brought in. A fill without a count or
+ * price makes the whole read unusable rather than understating the day.
  */
 function summarizeFills(fills) {
   const groups = new Map();
   let fees = 0;
   for (const fill of fills) {
-    const side = String(fill.side || '').toLowerCase();
+    const acquired = String(fill.side || '').toLowerCase();
     const action = String(fill.action || '').toLowerCase();
+    const side = action === 'sell' ? { yes: 'no', no: 'yes' }[acquired] : acquired;
     const contracts = finite(fill.count_fp ?? fill.count);
     const price = finite(fill[`${side}_price_dollars`]) ?? (finite(fill[`${side}_price`]) === null ? null : finite(fill[`${side}_price`]) / 100);
     if (!['yes', 'no'].includes(side) || !['buy', 'sell'].includes(action) || !contracts || price === null) return null;
@@ -39,16 +42,23 @@ function summarizeFills(fills) {
   return { count: fills.length, bought: total('buy'), sold: total('sell'), fees, rows };
 }
 
-/** Settlements since `since`: what each settled line cost, what it paid, and the difference after fees. */
+/**
+ * Settlements since `since`: what each settled line cost, what it paid, and the difference after fees. Kalshi's
+ * `revenue` leaves out YES/NO pairs held on the same line: each pair (a position closed by a sale) returned $1 when it
+ * paired off, so the line paid its revenue plus one dollar per pair. Checked against every fill: all 258 settled lines
+ * matched to the cent (2026-12-03).
+ */
 function summarizeSettlements(settlements) {
   const rows = [];
   for (const item of settlements) {
     const cost = (finite(item.yes_total_cost_dollars) ?? 0) + (finite(item.no_total_cost_dollars) ?? 0);
-    const revenue = finite(item.revenue);
-    if (revenue === null) return null;
+    const settled = finite(item.revenue_dollars) ?? (finite(item.revenue) === null ? null : finite(item.revenue) / 100);
+    if (settled === null) return null;
+    const pairs = Math.min(finite(item.yes_count_fp ?? item.yes_count) ?? 0, finite(item.no_count_fp ?? item.no_count) ?? 0);
+    const revenue = settled + pairs;
     const fees = finite(item.fee_cost) || 0;
     rows.push({ market: marketLabel(item.ticker), ticker: item.ticker, result: String(item.market_result || '').toUpperCase() || null,
-      cost, revenue: revenue / 100, fees, pnl: revenue / 100 - cost - fees, settledAt: item.settled_time || null });
+      cost, revenue, fees, pnl: revenue - cost - fees, ...(pairs ? { pairs } : {}), settledAt: item.settled_time || null });
   }
   const sum = (key) => rows.reduce((total, row) => total + row[key], 0);
   return { count: rows.length, cost: sum('cost'), revenue: sum('revenue'), fees: sum('fees'), pnl: sum('pnl'),

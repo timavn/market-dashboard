@@ -1,0 +1,130 @@
+.performance-records {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-family: var(--font-ui);
+  color: #17233a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.performance-records__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #f9fafb;
+}
+
+.performance-records__header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.performance-records__tabs {
+  display: flex;
+  border: 1px solid #d7e5ef;
+}
+
+.performance-records__tabs button {
+  padding: 3px 10px;
+  border: 0;
+  border-left: 1px solid #d7e5ef;
+  background: #fff;
+  color: #475467;
+  font: inherit;
+  cursor: pointer;
+}
+
+.performance-records__tabs button:first-child { border-left: 0; }
+.performance-records__tabs button.is-active { background: #eef4fb; color: #17233a; font-weight: 600; }
+.performance-records__source { color: #475467; }
+.performance-records__as-of { margin-left: auto; color: var(--dashboard-muted-text, #667085); }
+
+.performance-records__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.performance-records__note { margin: 4px 0; color: #475467; max-width: 640px; }
+
+.performance-records__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  border-top: 1px solid #e6eef5;
+  border-left: 1px solid #e6eef5;
+}
+
+.performance-records__tile {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px;
+  border-right: 1px solid #e6eef5;
+  border-bottom: 1px solid #e6eef5;
+  min-width: 0;
+}
+
+.performance-records__tile span { color: var(--dashboard-muted-text, #667085); font-size: 11px; }
+.performance-records__tile strong { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.performance-records__tile small { color: var(--dashboard-muted-text, #667085); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.performance-records .is-positive { color: var(--dashboard-positive, #059669); }
+.performance-records .is-negative { color: var(--dashboard-negative, #dc2626); }
+
+.performance-records__chart { margin: 0; }
+.performance-records__chart figcaption { display: flex; justify-content: space-between; font-size: 11px; color: var(--dashboard-muted-text, #667085); }
+.performance-records__chart-value { font-variant-numeric: tabular-nums; font-weight: 600; color: #17233a; }
+.performance-records__chart svg { display: block; width: 100%; height: 120px; cursor: crosshair; }
+.performance-records__chart-zero { stroke: #d0d5dd; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.performance-records__chart-line { fill: none; stroke: #475467; stroke-width: 2; stroke-linejoin: round; }
+.performance-records__chart-line.is-positive { stroke: var(--dashboard-positive, #059669); }
+.performance-records__chart-line.is-negative { stroke: var(--dashboard-negative, #dc2626); }
+.performance-records__chart-cursor { stroke: #98a2b3; stroke-width: 1; }
+.performance-records__chart-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--dashboard-muted-text, #667085); }
+
+.performance-records__split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.performance-records__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  table-layout: auto;
+}
+
+.performance-records__table caption {
+  caption-side: top;
+  text-align: left;
+  padding-bottom: 3px;
+  font-size: 11px;
+  color: var(--dashboard-muted-text, #667085);
+}
+
+.performance-records__table caption a { margin-left: 8px; color: #2563eb; }
+
+.performance-records__table th,
+.performance-records__table td {
+  padding: 2px 6px;
+  border-bottom: 1px solid #eef2f6;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.performance-records__table th { font-weight: 600; color: #475467; font-size: 11px; border-bottom-color: #d7e5ef; }
+.performance-records__table th:first-child,
+.performance-records__table td:first-child { text-align: left; }
+.performance-records__table td small { color: var(--dashboard-muted-text, #667085); }
+.performance-records__readings td:nth-child(7) { white-space: normal; text-align: left; }
+.performance-records__readings th:nth-child(7) { text-align: left; }

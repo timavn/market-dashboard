@@ -155,11 +155,22 @@ function readAccountPositions(accountId, config = getConfig()) {
         held.marketValue += Number(position.marketValue) || 0;
         bySymbol.set(symbol, held);
       }
+      const etDate = (iso) => (Number.isFinite(Date.parse(iso || ''))
+        ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null);
       return [account.accountId, {
         accountId: account.accountId,
         asOf: flexStatementDate(account.reportDate || account.toDate || snapshot.toDate),
         fetchedAt: snapshot.fetchedAt || null,
         positions: [...bySymbol.values()].filter((position) => position.quantity !== 0),
+        // Daily account values, present once the Flex query carries "Net Asset Value (NAV) in Base".
+        navHistory: Array.isArray(account.navHistory) ? account.navHistory : [],
+        // Money in and out: the Statement of Funds deposit and withdrawal lines, which carry cash transfers (an IRA's
+        // funding) that Cash Transactions leaves out. Transfers to the account's own segment come in pairs and cancel.
+        flows: ((account.statementOfFunds || []).some((row) => ['DEP', 'WITH'].includes(row.lineType))
+          ? account.statementOfFunds.filter((row) => ['DEP', 'WITH'].includes(row.lineType))
+          : (account.cashTransactions || []).filter((row) => row.transactionType === 'Deposits/Withdrawals'))
+          .map((row) => ({ date: etDate(row.occurredAt), amount: Number(row.amount) }))
+          .filter((row) => row.date && Number.isFinite(row.amount)),
       }];
     }));
     accountPositionsCache = { signature, dir, accounts };
@@ -343,6 +354,8 @@ async function fetchFlexStatementWithPolicy({
   useQueryPeriod = null,
   requestTextImpl = requestText,
   maxPolls = 5,
+  // false: return the parsed statement without storing it (the account-value backfill asks for single past days).
+  persist = true,
 } = {}, { acceptPublishedThroughDate = false, validateSnapshot = null } = {}) {
   const config = getConfig();
   requireSyncConfig(config);
@@ -373,9 +386,11 @@ async function fetchFlexStatementWithPolicy({
     for (let attempt = 0; attempt < maxPolls; attempt += 1) {
       const xml = await requestTextImpl(buildGetStatementUrl(config, response.referenceCode, response.url));
       const maybeStatus = parseFlexResponse(xml);
-      if (maybeStatus.status && String(maybeStatus.status).toLowerCase() === 'fail') {
+      const pollStatus = String(maybeStatus.status || '').toLowerCase();
+      // "Warn" 1019 is IBKR's "Statement generation in progress": wait and ask again, never parse it as a statement.
+      if (pollStatus === 'fail' || pollStatus === 'warn') {
         lastResponse = maybeStatus;
-        await delay(750);
+        await delay(pollStatus === 'warn' ? 2_000 : 750);
         continue;
       }
       statementXml = xml;
@@ -465,9 +480,15 @@ async function fetchFlexStatementWithPolicy({
 
     // Raw XML may contain sensitive statement data and is deliberately never
     // retained. Store only normalized evidence plus an immutable report hash.
+    if (!persist) return snapshot;
     const immutablePath = reportPath(config, storageKey, reportHash);
     if (!fs.existsSync(immutablePath)) atomicWriteJson(immutablePath, snapshot);
     atomicWriteJson(snapshotPath(config, storageKey), snapshot);
+    try {
+      require('./ibkrFlexNavHistory.cjs').recordStatement(snapshot, { dataDir: config.dataDir });
+    } catch (error) {
+      console.warn('[ibkr-flex] account value not recorded:', error.message);
+    }
 
     return snapshot;
   } catch (error) {

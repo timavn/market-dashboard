@@ -49,6 +49,15 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
 
   const [showPortfolioBreakdown, setShowPortfolioBreakdown] = useState(() => readPersistedBoolean(persistedPanelState, 'showPortfolioBreakdown'));
 
+  // The Performance / Research window: which section and account it shows, or null while closed.
+  const [recordsView, setRecordsView] = useState(() => {
+    const saved = persistedPanelState.recordsView;
+    const valid = saved && typeof saved === 'object'
+      && ((saved.section === 'performance' && ['individual', 'roth', 'kalshi'].includes(saved.account))
+        || (saved.section === 'research' && saved.account === 'kalshi'));
+    return valid ? { section: saved.section, account: saved.account } : null;
+  });
+
   // PCA has no navigation entry, so a window saved open would have no way back.
   const [showExposureLab, setShowExposureLab] = useState(false);
 
@@ -86,6 +95,7 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
       showCall,
       showPortfolioBreakdown,
       showExposureLab,
+      recordsView,
       sidebarPanelStack,
     };
     if (analystPanelPosition !== ANALYST_PANEL_DEFAULT_POSITION) {
@@ -107,6 +117,7 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
     showCall,
     showPortfolioBreakdown,
     showExposureLab,
+    recordsView,
     sidebarPanelStack,
   ]);
 
@@ -142,6 +153,8 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
     setShowPortfolioBreakdown,
     showExposureLab,
     setShowExposureLab,
+    recordsView,
+    setRecordsView,
     sidebarPanelStack,
     setSidebarPanelStack,
     bringSidebarPanelToFront,
