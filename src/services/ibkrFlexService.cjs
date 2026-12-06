@@ -354,6 +354,7 @@ async function fetchFlexStatementWithPolicy({
   useQueryPeriod = null,
   requestTextImpl = requestText,
   maxPolls = 5,
+  generationWaitMs = 120_000,
   // false: return the parsed statement without storing it (the account-value backfill asks for single past days).
   persist = true,
 } = {}, { acceptPublishedThroughDate = false, validateSnapshot = null } = {}) {
@@ -383,13 +384,26 @@ async function fetchFlexStatementWithPolicy({
     let statementXml = null;
     let statementDocument = null;
     let lastResponse = null;
+    // 1019 is IBKR's "Statement generation in progress". A year-long statement takes longer to build than maxPolls
+    // quick polls allow, which failed every automatic sync for a day (2026-12-05), so that reply keeps waiting with
+    // growing pauses, up to generationWaitMs in all, without using up the ordinary polls.
+    let generationWaitedMs = 0;
+    let generationPolls = 0;
     for (let attempt = 0; attempt < maxPolls; attempt += 1) {
       const xml = await requestTextImpl(buildGetStatementUrl(config, response.referenceCode, response.url));
       const maybeStatus = parseFlexResponse(xml);
       const pollStatus = String(maybeStatus.status || '').toLowerCase();
-      // "Warn" 1019 is IBKR's "Statement generation in progress": wait and ask again, never parse it as a statement.
+      // "Warn" 1019 is never parsed as a statement.
       if (pollStatus === 'fail' || pollStatus === 'warn') {
         lastResponse = maybeStatus;
+        const generating = String(maybeStatus.errorCode) === '1019';
+        if (generating && generationWaitedMs < generationWaitMs) {
+          const pause = Math.min(2_000 * 2 ** Math.min(generationPolls++, 4), 20_000, generationWaitMs - generationWaitedMs);
+          generationWaitedMs += pause;
+          attempt -= 1;
+          await delay(pause);
+          continue;
+        }
         await delay(pollStatus === 'warn' ? 2_000 : 750);
         continue;
       }
@@ -1331,7 +1345,7 @@ let activityTimer = null;
 let activityRetryTimer = null;
 function startFlexActivitySync({
   onSnapshot = null, logger = console, intervalMs = 24 * 60 * 60 * 1000,
-  startupMinIntervalMs = 6 * 60 * 60 * 1000, now = Date.now, retries = 3, retryMs = 60 * 60 * 1000,
+  startupMinIntervalMs = 6 * 60 * 60 * 1000, checkMs = 60 * 60 * 1000, now = Date.now, retries = 3, retryMs = 60 * 60 * 1000,
 } = {}) {
   if (activityTimer) return;
   let retriesLeft = retries;
@@ -1358,15 +1372,22 @@ function startFlexActivitySync({
       }
     }
   };
-  // A restart soon after a successful sync has nothing new to fetch, and every
-  // request counts against IBKR's Flex allowance. The daily timer still runs.
-  let sinceLastSuccessMs = Number.NaN;
-  try {
-    const state = readJsonIfExists(activityStatePath(getConfig()));
-    sinceLastSuccessMs = Number(now()) - Date.parse(state?.lastSuccessfulSyncAt || '');
-  } catch { /* An unreadable state is handled by the sync itself. */ }
-  if (!(sinceLastSuccessMs >= 0 && sinceLastSuccessMs < startupMinIntervalMs)) tick();
-  activityTimer = setInterval(tick, intervalMs);
+  // A statement covers through yesterday, so a day's values arrive with the next day's sync. The check runs every
+  // hour rather than on a 24-hour timer, which restarted with every stack restart and left whole days unsynced. A
+  // sync is due once the last one is at least startupMinIntervalMs old and either the stored statement ends before
+  // yesterday (Eastern) or a full interval has passed. Every request counts against IBKR's Flex allowance.
+  const due = () => {
+    try {
+      const state = readJsonIfExists(activityStatePath(getConfig()));
+      const sinceLastSuccessMs = Number(now()) - Date.parse(state?.lastSuccessfulSyncAt || '');
+      if (!(sinceLastSuccessMs >= 0)) return true;
+      const yesterday = new Date(Number(now()) - 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const behind = !(String(state?.lastThroughDate || '') >= yesterday);
+      return sinceLastSuccessMs >= startupMinIntervalMs && (behind || sinceLastSuccessMs >= intervalMs);
+    } catch { return true; /* An unreadable state is handled by the sync itself. */ }
+  };
+  if (due()) tick();
+  activityTimer = setInterval(() => { if (due()) tick(); }, Math.min(intervalMs, checkMs));
   activityTimer.unref?.();
 }
 

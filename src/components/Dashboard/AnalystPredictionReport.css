@@ -643,6 +643,17 @@ line.analyst-curve__tie { stroke: var(--level); stroke-width: 1; stroke-dasharra
 .analyst-book__net { font-size: 12px; font-weight: 600; }
 .analyst-book__net.is-muted { font-weight: 400; }
 .analyst-book__in { display: flex; justify-content: space-between; gap: 4px; font-size: 10px; line-height: 13px; }
+/* Three tiers, indented like a scope: the day's net, its categories one character in, their markets two. */
+.analyst-book__in.is-tier2 { padding-left: 1ch; }
+.analyst-book__in.is-tier3 { padding-left: 2ch; }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__detail tr.is-tier2 td:first-child { padding-left: calc(10px + 1ch); }
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__detail tr.is-tier3 td:first-child { padding-left: calc(10px + 2ch); }
+/* Static squares: a cell keeps its size whatever it holds; what does not fit is cut, and the detail lists it all. */
+.analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar td.analyst-book__day { position: relative; height: 74px; }
+.analyst-book__day .analyst-book__pick { position: absolute; inset: 0; overflow: hidden; }
+.analyst-book__day .analyst-book__square { min-height: 0; height: 100%; overflow: hidden; }
+.analyst-book__detail-box { flex: none; height: 132px; margin: 0 0 10px; overflow-y: auto; }
+.analyst-panel-v2 .analyst-prediction-report .analyst-book__detail-box table.analyst-book__detail { margin: 0; }
 .analyst-book__in span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .analyst-book .analyst-book__day.is-past .is-muted { color: #b6bdc8; }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__detail { table-layout: fixed; width: 100%; margin: 0 0 10px; border-collapse: collapse;

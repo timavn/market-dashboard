@@ -40,6 +40,11 @@
   --dashboard-window-width: min(1600px, calc(100vw - 2 * var(--dashboard-window-edge)));
 }
 
+/* Performance and Research run 15% narrower than a standard window (user-specified 2026-12-05). */
+.dashboard-workspace-window.dashboard-side-panel--records {
+  --dashboard-window-width: calc(var(--dashboard-standard-panel-width) * 0.85);
+}
+
 .dashboard-workspace-window--analytics {
   --dashboard-window-width: var(--dashboard-workflow-panel-width);
 }

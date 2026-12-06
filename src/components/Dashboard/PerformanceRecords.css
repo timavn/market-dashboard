@@ -76,6 +76,12 @@
 .performance-records__tile strong { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .performance-records__tile small { color: var(--dashboard-muted-text, #667085); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.performance-records__tiles--account { grid-template-columns: minmax(150px, 1.6fr) repeat(auto-fit, minmax(96px, 1fr)); }
+.performance-records__tiles--account .performance-records__tile { padding: 7px 10px; gap: 1px; }
+.performance-records__tiles--account .performance-records__tile strong { font-size: 16px; }
+.performance-records__tile--value { background: #f9fafb; }
+.performance-records__tiles--account .performance-records__tile--value strong { font-size: 20px; font-weight: 700; line-height: 1.2; }
+
 .performance-records .is-positive { color: var(--dashboard-positive, #059669); }
 .performance-records .is-negative { color: var(--dashboard-negative, #dc2626); }
 
@@ -128,3 +134,10 @@
 .performance-records__table td small { color: var(--dashboard-muted-text, #667085); }
 .performance-records__readings td:nth-child(7) { white-space: normal; text-align: left; }
 .performance-records__readings th:nth-child(7) { text-align: left; }
+
+/* The day ledger hugs its figures, centred in the window, instead of spreading five columns across it (user-specified 2026-12-05). */
+.performance-records__ledger { width: auto; align-self: center; }
+.performance-records__ledger th,
+.performance-records__ledger td { padding: 2px 0 2px 28px; }
+.performance-records__ledger th:first-child,
+.performance-records__ledger td:first-child { padding-left: 2px; min-width: 56px; }

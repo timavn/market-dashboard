@@ -109,6 +109,22 @@ describe('IBKR Flex service', () => {
     expect(JSON.stringify(status)).not.toContain('super-secret-flex-token');
   });
 
+  test('a statement still being generated (1019) is waited for beyond the ordinary polls', async () => {
+    let polls = 0;
+    const snapshot = await fetchFlexStatement({
+      fromDate: '2026-01-01', toDate: '2026-01-31', date: '2026-01-31', persist: false, maxPolls: 1, generationWaitMs: 30,
+      requestTextImpl: async (url) => {
+        if (String(url).includes('/SendRequest')) return '<FlexStatementResponse><Status>Success</Status><ReferenceCode>GEN</ReferenceCode></FlexStatementResponse>';
+        polls += 1;
+        return polls < 2
+          ? '<FlexStatementResponse><Status>Warn</Status><ErrorCode>1019</ErrorCode><ErrorMessage>Statement generation in progress. Please try again shortly.</ErrorMessage></FlexStatementResponse>'
+          : completeActivityStatement();
+      },
+    });
+    expect(polls).toBe(2);
+    expect(snapshot.accounts.length).toBeGreaterThan(0);
+  });
+
   test.each([
     ['tax-lot revision', { costBasis: 8, costBasisMicros: 8000000, realizedPnl: 2, realizedPnlMicros: 2000000, openCloseIndicator: 'C' }, false],
     ['different price', { price: 0.99 }, true],
@@ -630,6 +646,33 @@ describe('IBKR Flex service', () => {
       expect(requestText).not.toHaveBeenCalled();
       // A sync from yesterday is due again at start-up.
       start('2026-02-01T05:00:00Z');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(requestText).toHaveBeenCalled();
+    } finally {
+      stopFlexActivitySync();
+      global.fetch = originalFetch;
+    }
+  });
+
+  test('a statement ending before yesterday is due six hours after the last sync, not a day', async () => {
+    await storedFixture();
+    const statePath = path.join(dataDir, 'state', 'activity-sync.json');
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const requestText = jest.fn(async () => { throw new Error('requested'); });
+    const startedAt = Date.parse('2026-02-03T15:00:00Z');
+    const start = (lastThroughDate) => {
+      requestText.mockClear();
+      fs.writeFileSync(statePath, JSON.stringify({ authoritativeEnabled: true, lastThroughDate, lastSuccessfulSyncAt: '2026-02-03T07:00:00Z' }));
+      stopFlexActivitySync();
+      startFlexActivitySync({ logger: { warn: jest.fn() }, now: () => startedAt, retries: 0 });
+    };
+    const originalFetch = global.fetch;
+    global.fetch = requestText;
+    try {
+      start('2026-02-02');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(requestText).not.toHaveBeenCalled();
+      start('2026-02-01');
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(requestText).toHaveBeenCalled();
     } finally {

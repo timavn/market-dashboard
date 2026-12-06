@@ -26,5 +26,22 @@ test('Kalshi performance shows the periods, lines won and each market', async ()
   render(<PerformanceRecords view={{ section: 'performance', account: 'kalshi' }} />);
   expect(await screen.findByText('1 of 2')).toBeInTheDocument();
   expect(screen.getByText('Gold')).toBeInTheDocument();
-  screen.getAllByText('−$5.00', { selector: 'strong' }).forEach((cell) => expect(cell).toHaveClass('is-negative'));
+  screen.getAllByText('$5.00', { selector: 'strong' }).forEach((cell) => expect(cell).toHaveClass('is-negative'));
+});
+
+test('an account merges same-start periods, shows the drawdown span and colors withdrawals red without signs', async () => {
+  global.fetch = reply({
+    account: 'individual', available: true, navSource: 'rebuilt', statementDate: '2026-12-03', asOf: '2026-12-03', value: 90, depositsNet: -20,
+    periods: [{ label: '1D', returnPct: -10, pnl: -10, from: '2026-12-03', partial: false },
+      { label: 'YTD', returnPct: 5, pnl: 5, from: '2026-12-01', partial: true }, { label: '1Y', returnPct: 5, pnl: 5, from: '2026-12-01', partial: true }],
+    maxDrawdownPct: -18.18,
+    curve: [{ date: '2026-12-01', cumulativePct: 0 }, { date: '2026-12-02', cumulativePct: 10 }, { date: '2026-12-03', cumulativePct: -10 }],
+    days: [{ date: '2026-12-03', value: 90, flow: -20, pnl: -10, returnPct: -10 }],
+  });
+  render(<PerformanceRecords view={{ section: 'performance', account: 'individual' }} />);
+  expect(await screen.findByText('Since Dec 1')).toBeInTheDocument();
+  expect(screen.getByText('Dec 2 to Dec 3')).toBeInTheDocument();
+  expect(screen.getByText('Net withdrawals')).toBeInTheDocument();
+  expect(screen.getByText('$20.00', { selector: 'td' })).toHaveClass('is-negative');
+  expect(document.body.textContent).not.toMatch(/[−+]\$|[−+]\d/);
 });

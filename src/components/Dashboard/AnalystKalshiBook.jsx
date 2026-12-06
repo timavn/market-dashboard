@@ -70,8 +70,17 @@ const netOf = entry => (isNum(entry?.netPct) ? entry.netPct : entry?.pct ?? null
 /** A day's categories, the net side's first, largest first within a side. */
 const sectionsOf = (entry, separateLabel) => [...(entry?.sections || [])].filter(section => section.label !== separateLabel)
   .sort((left, right) => (left.side === entry.side ? 0 : 1) - (right.side === entry.side ? 0 : 1) || (right.pct || 0) - (left.pct || 0));
+/**
+ * The third tier: the markets inside one of a day's categories, read from the bets (open bets only; a settled day keeps
+ * its categories but not its markets). A category's side is its lines' side, so a bet joins the category of its direction.
+ */
+const marketsOf = (groups, day, section) => (groups || []).filter(group => group.label === section.label)
+  .flatMap(group => group.bets || [])
+  .filter(bet => bet.day === day && (section.side ? bet.direction === section.side : !['LONG', 'SHORT'].includes(bet.direction)))
+  .sort((left, right) => (right.pct || 0) - (left.pct || 0));
+const tenth = value => (isNum(value) ? value.toFixed(1) : 'N/A');
 
-function Square({ cell, first, limits, roll, selected, onSelect }) {
+function Square({ cell, first, limits, roll, groups, selected, onSelect }) {
   const { perDatePct, separatePct, separateLabel } = limits;
   const { day, entry, past } = cell;
   const label = first || utc(day).getUTCDate() === 1 ? dayText(day, { month: 'short', day: 'numeric' }) : String(utc(day).getUTCDate());
@@ -83,29 +92,43 @@ function Square({ cell, first, limits, roll, selected, onSelect }) {
   const body = <div className="analyst-book__square">
     <span className="analyst-book__date">{label}</span>
     {(entry || !past) && <strong className={`analyst-book__net ${toneOf(entry?.side)}`}>{share(net ?? 0)}</strong>}
-    {isNum(apart) && <span className={`analyst-book__in ${past ? 'is-muted' : apart > separatePct + 0.05 ? 'is-negative' : ''}`}>
+    {isNum(apart) && <span className={`analyst-book__in is-tier2 ${past ? 'is-muted' : apart > separatePct + 0.05 ? 'is-negative' : ''}`}>
       <span>{separateLabel}</span><span>{apart.toFixed(1)}</span></span>}
-    {sectionsOf(entry, separateLabel).map(section => <span key={`${section.label}-${section.side}`} className={`analyst-book__in ${toneOf(section.side)}`}>
-      <span>{section.label}</span><span>{isNum(section.pct) ? section.pct.toFixed(1) : 'N/A'}</span></span>)}
+    {sectionsOf(entry, separateLabel).map(section => <React.Fragment key={`${section.label}-${section.side}`}>
+      <span className={`analyst-book__in is-tier2 ${toneOf(section.side)}`}><span>{section.label}</span><span>{tenth(section.pct)}</span></span>
+      {marketsOf(groups, day, section).map(bet => <span key={bet.marketId || bet.market} className={`analyst-book__in is-tier3 ${toneOf(section.side)}`}>
+        <span>{bet.market}</span><span>{tenth(bet.pct)}</span></span>)}
+    </React.Fragment>)}
   </div>;
+  // Every day is a button: one with nothing settling opens to say so. The square never grows with what it holds.
   return <td className={['analyst-book__day', past && 'is-past', cell.today && 'is-today', selected && 'is-selected',
     over && (entry.side === 'LONG' ? 'is-over-long' : 'is-over-short')].filter(Boolean).join(' ')}>
-    {entry ? <button type="button" className="analyst-book__pick" aria-pressed={selected} aria-label={`Show ${fullDay(day)}`} onClick={() => onSelect(day)}>{body}</button> : body}
+    <button type="button" className="analyst-book__pick" aria-pressed={selected} aria-label={`Show ${fullDay(day)}`} onClick={() => onSelect(day)}>{body}</button>
   </td>;
 }
 
-/** The selected day in full: each category with what was bought, its share of the roll and its cost. */
-function DayDetail({ entry, limits, roll, past }) {
-  if (!entry) return null;
+/** The selected day in full: the net, each category with what was bought, then its markets; share of the roll and cost. */
+function DayDetail({ day, entry, limits, roll, groups, past }) {
+  if (!day) return null;
+  if (!entry) {
+    return <table className="analyst-book__detail" aria-label={`${fullDay(day)} bets`}>
+      <thead><tr><th scope="col">{fullDay(day)}</th><th /><th scope="col" className="is-muted">{share(0)}</th><th /></tr></thead>
+      <tbody><tr className="is-muted"><td>No bets settle this day</td><td /><td /><td /></tr></tbody>
+    </table>;
+  }
   const dollars = pct => (roll && isNum(pct) ? money((roll * pct) / 100) : 'N/A');
   const toneOf = side => (past ? 'is-muted' : WAY_TONE[side] || 'is-muted');
   const apart = entry.separate > 0 && roll ? (entry.separate / roll) * 100 : null;
   return <table className="analyst-book__detail" aria-label={`${fullDay(entry.day)} bets`}>
     <thead><tr><th scope="col">{fullDay(entry.day)}</th><th /><th scope="col" className={toneOf(entry.side)}>{share(netOf(entry))}</th><th /></tr></thead>
     <tbody>
-      {sectionsOf(entry, limits.separateLabel).map(section => <tr key={`${section.label}-${section.side}`} className={toneOf(section.side)}>
-        <td>{section.label}</td><td>{SIDE[section.buy]?.[0] || WAY[section.side]?.[0] || ''}</td><td>{share(section.pct)}</td><td>{dollars(section.pct)}</td></tr>)}
-      {isNum(apart) && <tr className="is-muted"><td>{limits.separateLabel}</td><td /><td>{share(apart)}</td><td>{money(entry.separate)}</td></tr>}
+      {sectionsOf(entry, limits.separateLabel).map(section => <React.Fragment key={`${section.label}-${section.side}`}>
+        <tr className={`is-tier2 ${toneOf(section.side)}`}>
+          <td>{section.label}</td><td>{SIDE[section.buy]?.[0] || WAY[section.side]?.[0] || ''}</td><td>{share(section.pct)}</td><td>{dollars(section.pct)}</td></tr>
+        {marketsOf(groups, entry.day, section).map(bet => <tr key={bet.marketId || bet.market} className={`is-tier3 ${toneOf(section.side)}`}>
+          <td>{bet.market}</td><td /><td>{share(bet.pct)}</td><td>{money(bet.cost)}</td></tr>)}
+      </React.Fragment>)}
+      {isNum(apart) && <tr className="is-tier2 is-muted"><td>{limits.separateLabel}</td><td /><td>{share(apart)}</td><td>{money(entry.separate)}</td></tr>}
     </tbody>
   </table>;
 }
@@ -178,7 +201,7 @@ export default function AnalystKalshiBook({ book }) {
   const cells = calendar.rows.flat();
   const [picked, setPicked] = useState(null);
   // Until a day is picked the detail shows today's bets, or the next day with any.
-  const chosen = cells.find(cell => cell.entry && cell.day === picked) || cells.find(cell => cell.entry && !cell.past) || null;
+  const chosen = cells.find(cell => cell.day === picked) || cells.find(cell => cell.entry && !cell.past) || null;
   const todayNet = netOf(cells.find(cell => cell.today)?.entry) ?? 0;
   // Asset classes start folded to their summary row; an open one lists its settlement dates, each with its bets and lines.
   const [opened, setOpened] = useState(() => new Set());
@@ -240,12 +263,15 @@ export default function AnalystKalshiBook({ book }) {
     <div className="analyst-book__months"><table className="analyst-book__calendar" aria-label="Settlement calendar">
       <thead><tr>{calendar.columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
       <tbody>{calendar.rows.map((week, index) => <tr key={week[0].day}>
-        {week.map((cell, column) => <Square key={cell.day} cell={cell} first={index === 0 && column === 0} limits={limits} roll={book.roll}
+        {week.map((cell, column) => <Square key={cell.day} cell={cell} first={index === 0 && column === 0} limits={limits} roll={book.roll} groups={groups}
           selected={chosen?.day === cell.day} onSelect={setPicked} />)}</tr>)}</tbody>
     </table></div>
     {outside.length > 0 && <p className="analyst-book__foot">
       {outside.map(date => `${dayText(date.day, { month: 'short', day: 'numeric', year: 'numeric' })} ${share(netOf(date))} of ${limit(limits.perDatePct)}`).join(' · ')}</p>}
-    <DayDetail entry={chosen?.entry} limits={limits} roll={book.roll} past={chosen?.past} />
+    {/* A fixed box: picking a busier day scrolls the detail and never shrinks the calendar's weeks. */}
+    <div className="analyst-book__detail-box">
+      <DayDetail day={chosen?.day} entry={chosen?.entry} limits={limits} roll={book.roll} groups={groups} past={chosen?.past} />
+    </div>
   </>;
   // Beside the window the Contracts column reads Qty, so all eight columns fit the panel.
   const ledger = groups.length ? <div className="analyst-book__scroll"><table className="analyst-drivers__table analyst-book__ledger" aria-label="Bets">

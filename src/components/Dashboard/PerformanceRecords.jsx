@@ -9,15 +9,12 @@ export const PERFORMANCE_ACCOUNTS = [['individual', 'Individual'], ['roth', 'Rot
 export const RESEARCH_SOURCES = [['kalshi', 'Kalshi']];
 const REFRESH_MS = 5 * 60_000;
 
-const money = (value, { sign = true } = {}) => {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  const text = Math.abs(value).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2 });
-  return value < 0 ? `−${text}` : sign && value > 0 ? `+${text}` : text;
-};
-const pct = (value, digits = 2) => (value === null || value === undefined || !Number.isFinite(value) ? '—'
-  : `${value < 0 ? '−' : value > 0 ? '+' : ''}${Math.abs(value).toFixed(digits)}%`);
+// Figures carry no + or − sign: green is a gain or deposit, red a loss or withdrawal (user-specified 2026-12-05).
+const money = (value) => (value === null || value === undefined || !Number.isFinite(value) ? '—'
+  : Math.abs(value).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2 }));
+const pct = (value, digits = 2) => (value === null || value === undefined || !Number.isFinite(value) ? '—' : `${Math.abs(value).toFixed(digits)}%`);
 const plainPct = (value) => (value === null || value === undefined || !Number.isFinite(value) ? '—' : `${Math.round(value)}%`);
-const moves = (value) => (value === null || value === undefined || !Number.isFinite(value) ? '—' : `${value < 0 ? '−' : value > 0 ? '+' : ''}${Math.abs(value).toFixed(2)}σ`);
+const moves = (value) => (value === null || value === undefined || !Number.isFinite(value) ? '—' : `${Math.abs(value).toFixed(2)}σ`);
 const tone = (value) => (!Number.isFinite(value) || Math.abs(value) < 1e-9 ? '' : value > 0 ? ' is-positive' : ' is-negative');
 const shortDate = (value) => {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
@@ -97,29 +94,53 @@ function CumulativeChart({ points: given, format, label }) {
   );
 }
 
+// Periods that start on the first stored day (YTD and 1Y while history is short) read as one "Since <date>" tile.
+const mergedPeriods = (periods) => periods.reduce((list, period) => {
+  const twin = list.find((other) => other.partial && period.partial && other.from === period.from);
+  if (twin) twin.label = `${twin.label} · ${period.label}`;
+  else list.push({ ...period });
+  return list;
+}, []);
+
+// The deepest fall in the cumulative return, from its peak day to its low day.
+const deepestDrawdown = (curve) => {
+  let peak = null;
+  let worst = null;
+  for (const point of curve) {
+    const level = 1 + point.cumulativePct / 100;
+    if (!peak || level > peak.level) peak = { date: point.date, level };
+    const fall = level / peak.level - 1;
+    if (!worst || fall < worst.fall) worst = { fall, peak: peak.date, trough: point.date };
+  }
+  return worst && worst.fall < 0 ? worst : null;
+};
+
 function AccountPerformance({ data }) {
+  const periods = useMemo(() => mergedPeriods(data.periods || []), [data.periods]);
+  const drawdown = useMemo(() => deepestDrawdown(data.curve || []), [data.curve]);
+  const since = data.curve?.[0]?.date;
   if (!data.available) {
     return data.reason === 'nav-history-building'
       ? <p className="performance-records__note">Daily account values are still being rebuilt from IBKR statements.</p>
       : <p className="performance-records__note">{data.reason || 'No statement for this account.'}</p>;
   }
   return <>
-    <div className="performance-records__tiles">
-      <div className="performance-records__tile"><span>Value</span><strong>{money(data.value, { sign: false })}</strong><small>{shortDate(data.asOf)}</small></div>
-      {data.periods.map((period) => <div key={period.label} className="performance-records__tile">
-        <span>{period.label}</span><strong className={tone(period.returnPct)}>{pct(period.returnPct)}</strong>
-        {period.partial
-          ? <small title={`Only stored values since ${shortDate(data.curve[0]?.date)}: ${money(period.pnl)}`}>since {shortDate(data.curve[0]?.date)}</small>
-          : <small className={tone(period.pnl)}>{money(period.pnl)}</small>}
+    <div className="performance-records__tiles performance-records__tiles--account">
+      <div className="performance-records__tile performance-records__tile--value"><span>Value</span><strong>{money(data.value)}</strong><small>{shortDate(data.curve?.at(-1)?.date || data.asOf)}</small></div>
+      {periods.map((period) => <div key={period.label} className="performance-records__tile">
+        <span title={period.partial ? `${period.label}: only stored values since ${shortDate(since)}` : undefined}>{period.partial ? `Since ${shortDate(since)}` : period.label}</span><strong className={tone(period.returnPct)}>{pct(period.returnPct)}</strong>
+        <small className={tone(period.pnl)}>{money(period.pnl)}</small>
       </div>)}
-      <div className="performance-records__tile"><span>Max drawdown</span><strong className={tone(data.maxDrawdownPct)}>{pct(data.maxDrawdownPct)}</strong><small>Net deposits {money(data.depositsNet)}</small></div>
+      <div className="performance-records__tile"><span>Max drawdown</span><strong className={tone(data.maxDrawdownPct)}>{pct(data.maxDrawdownPct)}</strong>
+        <small>{drawdown ? `${shortDate(drawdown.peak)} to ${shortDate(drawdown.trough)}` : ''}</small></div>
+      <div className="performance-records__tile"><span>{data.depositsNet < 0 ? 'Net withdrawals' : 'Net deposits'}</span>
+        <strong className={tone(data.depositsNet)}>{money(data.depositsNet)}</strong><small>since {shortDate(since)}</small></div>
     </div>
     <CumulativeChart label="Cumulative return" format={(value) => pct(value)} points={data.curve.map((point) => ({ date: point.date, y: point.cumulativePct }))} />
-    {data.navSource === 'rebuilt' && <p className="performance-records__note">Daily values from IBKR statements: positions at IBKR's marks plus cash. Accrued interest and dividends are left out. Since {shortDate(data.curve[0]?.date)}.</p>}
-    <table className="performance-records__table">
-      <thead><tr><th>Day</th><th>Value</th><th>Deposits</th><th>P&amp;L</th><th>Return</th></tr></thead>
+    <table className="performance-records__table performance-records__ledger">
+      <thead><tr><th>Day</th><th>Value</th><th>Deposits / withdrawals</th><th>P&amp;L</th><th>Return</th></tr></thead>
       <tbody>{data.days.map((day) => <tr key={day.date}>
-        <td>{shortDate(day.date)}</td><td>{money(day.value, { sign: false })}</td><td>{day.flow ? money(day.flow) : ''}</td>
+        <td>{shortDate(day.date)}</td><td>{money(day.value)}</td><td className={tone(day.flow)}>{day.flow ? money(day.flow) : ''}</td>
         <td className={tone(day.pnl)}>{money(day.pnl)}</td><td className={tone(day.returnPct)}>{pct(day.returnPct)}</td>
       </tr>)}</tbody>
     </table>
@@ -137,7 +158,7 @@ function KalshiPerformance({ data }) {
       <div className="performance-records__tile"><span>Lines won</span><strong>{totals.won} of {totals.won + totals.lost}</strong><small>{plainPct(totals.winRatePct)}</small></div>
       <div className="performance-records__tile"><span>Avg win</span><strong className={tone(totals.avgWin)}>{money(totals.avgWin)}</strong><small>per line</small></div>
       <div className="performance-records__tile"><span>Avg loss</span><strong className={tone(totals.avgLoss)}>{money(totals.avgLoss)}</strong><small>per line</small></div>
-      <div className="performance-records__tile"><span>Fees</span><strong>{money(totals.fees, { sign: false })}</strong><small>{totals.fills} fills</small></div>
+      <div className="performance-records__tile"><span>Fees</span><strong>{money(totals.fees)}</strong><small>{totals.fills} fills</small></div>
       <div className="performance-records__tile"><span>Open</span><strong>{totals.openLines} lines</strong><small>{totals.openFills} fills</small></div>
     </div>
     <CumulativeChart label="Cumulative P&L" format={(value) => money(value)} points={data.curve.map((point) => ({ date: point.date, y: point.cumulative }))} />
@@ -151,7 +172,7 @@ function KalshiPerformance({ data }) {
       <table className="performance-records__table">
         <thead><tr><th>Market</th><th>Lines</th><th>Won</th><th>Fees</th><th>P&amp;L</th></tr></thead>
         <tbody>{data.byMarket.map((market) => <tr key={market.key}>
-          <td>{market.label}</td><td>{market.lines}</td><td>{market.won}</td><td>{money(market.fees, { sign: false })}</td><td className={tone(market.pnl)}>{money(market.pnl)}</td>
+          <td>{market.label}</td><td>{market.lines}</td><td>{market.won}</td><td>{money(market.fees)}</td><td className={tone(market.pnl)}>{money(market.pnl)}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -207,7 +228,8 @@ export default function PerformanceRecords({ view, onChangeView }) {
   const path = research ? '/api/prediction-markets/research' : `/api/account-performance/${account}`;
   const { data, error, loading } = useRecord(path, active !== false);
   const options = research ? RESEARCH_SOURCES : PERFORMANCE_ACCOUNTS;
-  const asOf = data?.statementDate || data?.lastSettled || data?.asOf;
+  // An account's latest day is its newest stored value, which can be a day past the last activity statement.
+  const asOf = (!research && account !== 'kalshi' && data?.curve?.at(-1)?.date) || data?.statementDate || data?.lastSettled || data?.asOf;
   return (
     <div className="performance-records">
       <header className="performance-records__header">

@@ -71,14 +71,24 @@ test('the card leads with the room left, then the calendar, then bets by categor
     .toEqual(['Avail$1,725', 'Acct$12,360', '1%$124', 'Current11.0% / 25%', 'Net day0.0% / 8%', 'CPI3.2% / 20%']);
   const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
   expect(within(calendar).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-  // A day with bets is a button: its net on top in its side's colour, then its categories. CPI settles apart.
-  expect(within(calendar).getAllByRole('button').map(cell => cell.textContent)).toEqual(['Nov 303.1%Metals3.1', '100.0%CPI3.2', '318.0%Indices8.0']);
+  // Every day is a button. A day with bets reads in three tiers: its net in its side's colour, each category one
+  // character in, then that category's markets two in. CPI settles apart.
+  const days = within(calendar).getAllByRole('button');
+  expect(days).toHaveLength(25);
+  expect(days.map(cell => cell.textContent).filter(text => text.includes('.') && !/^\D*\d+0\.0%$/.test(text)))
+    .toEqual(['Nov 303.1%Metals3.1Copper2.1Silver1.0', '100.0%CPI3.2', '318.0%Indices8.0S&P 5008.0']);
+  expect(within(days[0]).getByText('Metals').parentElement).toHaveClass('is-tier2');
+  expect(within(days[0]).getByText('Copper').parentElement).toHaveClass('is-tier3');
   expect(within(calendar).getByText('3.1%')).toHaveClass('is-negative');
   expect(within(calendar).getAllByRole('cell')[1]).toHaveTextContent('Dec 10.0%');
   expect(calendar.querySelectorAll('td.analyst-book__day')).toHaveLength(25);
   // The detail opens on the first day still to settle.
   expect(within(screen.getByRole('table', { name: 'Mon, Nov 30 bets' })).getAllByRole('row').map(row => row.textContent))
-    .toEqual(['Mon, Nov 303.1%', 'MetalsNo3.1%$381']);
+    .toEqual(['Mon, Nov 303.1%', 'MetalsNo3.1%$381', 'Copper2.1%$257', 'Silver1.0%$124']);
+  // A day with nothing settling opens too, and says so.
+  fireEvent.click(within(calendar).getByRole('button', { name: 'Show Thu, Dec 17' }));
+  expect(within(screen.getByRole('table', { name: 'Thu, Dec 17 bets' })).getAllByRole('row').map(row => row.textContent))
+    .toEqual(['Thu, Dec 170.0%', 'No bets settle this day']);
   const ledger = screen.getByRole('table', { name: 'Bets' });
   expect(within(ledger).getAllByRole('columnheader').map(cell => cell.textContent))
     .toEqual(['Bet', 'Buy', 'Contracts', 'Cost', 'Market', 'Size', 'P&L', 'Pays']);
@@ -140,7 +150,7 @@ test('settled days stay on the calendar in grey; a report saved before the net l
   const legacy = { day: '2026-12-04', cost: 500, pct: 4.1, room: 489, sections: [{ label: 'Metals', pct: 4.1 }] };
   render(<AnalystKalshiBook book={parsed({ past, dates: [legacy], groups: [] })} />);
   const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
-  const [settled, open] = within(calendar).getAllByRole('button');
+  const [settled, open] = within(calendar).getAllByRole('button').filter(cell => /Metals/.test(cell.textContent));
   expect(settled).toHaveTextContent('Nov 303.1%Metals3.1');
   expect(settled.closest('td')).toHaveClass('is-past');
   expect(within(settled).getByText('3.1%')).toHaveClass('is-muted');

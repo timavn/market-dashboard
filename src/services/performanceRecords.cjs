@@ -85,7 +85,7 @@ function accountPerformance({ nav = [], flows = [], asOf = null } = {}) {
   return {
     available: true, asOf: asOf || last, value: values.at(-1), periods,
     maxDrawdownPct: drawdownPct, depositsNet: sum(days.slice(1).map((day) => day.flow)),
-    curve, days: days.slice(-30).reverse(),
+    curve, days: days.slice().reverse(),
   };
 }
 
