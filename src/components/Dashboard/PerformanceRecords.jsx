@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import LoadingIndicator from '../common/LoadingIndicator';
 import { useSurfaceActivity } from '../common/PersistentSurface';
+import { MIN_RATIO_DAYS, chartPoints, windowPerformance } from './performanceMetrics';
 import './PerformanceRecords.css';
 
 // The dock's Performance and Research windows. Performance: Individual and Roth IRA from IBKR's daily account values,
@@ -94,7 +95,7 @@ function CumulativeChart({ points: given, format, label }) {
   );
 }
 
-// Periods that start on the first stored day (YTD and 1Y while history is short) read as one "Since <date>" tile.
+// Periods that start on the first stored day (YTD and 1Y while history is short) read as one "All" tile.
 const mergedPeriods = (periods) => periods.reduce((list, period) => {
   const twin = list.find((other) => other.partial && period.partial && other.from === period.from);
   if (twin) twin.label = `${twin.label} · ${period.label}`;
@@ -102,44 +103,330 @@ const mergedPeriods = (periods) => periods.reduce((list, period) => {
   return list;
 }, []);
 
-// The deepest fall in the cumulative return, from its peak day to its low day.
-const deepestDrawdown = (curve) => {
-  let peak = null;
-  let worst = null;
-  for (const point of curve) {
-    const level = 1 + point.cumulativePct / 100;
-    if (!peak || level > peak.level) peak = { date: point.date, level };
-    const fall = level / peak.level - 1;
-    if (!worst || fall < worst.fall) worst = { fall, peak: peak.date, trough: point.date };
-  }
-  return worst && worst.fall < 0 ? worst : null;
+const niceStep = (span, count = 4) => {
+  const raw = span / count;
+  const power = 10 ** Math.floor(Math.log10(raw || 1));
+  return [1, 2, 2.5, 5, 10].map((step) => step * power).find((step) => step >= raw) || raw;
 };
+
+function useWidth() {
+  const ref = useRef(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    // The content box: the plot's own padding is not drawing room.
+    const measure = () => {
+      const style = window.getComputedStyle(node);
+      setWidth(Math.round(node.getBoundingClientRect().width - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0)));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+// Dated x-axis ticks at the finest natural interval that gives at most ten: each day, each week (Monday), the 1st
+// and 15th, each month, each quarter, then each year. A tick sits on the first trading day of its interval and is
+// labelled with that day's date (user-specified 2026-12-06: "dates on the x axis … for like 10 points").
+const TICK_INTERVALS = [
+  (date) => date,
+  (date) => { const day = new Date(`${date}T12:00:00Z`); day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7)); return day.toISOString().slice(0, 10); },
+  (date) => `${date.slice(0, 7)}-${Number(date.slice(8)) >= 15 ? 'b' : 'a'}`,
+  (date) => date.slice(0, 7),
+  (date) => `${date.slice(0, 4)}-q${Math.floor((Number(date.slice(5, 7)) - 1) / 3)}`,
+  (date) => date.slice(0, 4),
+];
+const yearLabel = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** 10:00 → "10am", 13:30 → "1:30pm". */
+const clock = (time) => {
+  const hour = Number(time.slice(0, 2));
+  const minute = time.slice(3, 5);
+  return `${hour % 12 || 12}${minute === '00' ? '' : `:${minute}`}${hour < 12 ? 'am' : 'pm'}`;
+};
+function dateTicks(points, plotWidth) {
+  const last = points.length - 1;
+  if (last < 1) return [];
+  // One session opened up into five-minute readings: the prior close, each hour, then the close.
+  if (points[last].time && points.slice(1).every((point) => point.date === points[last].date) && last > 2) {
+    const hours = points.map((point, index) => ({ point, index }))
+      .filter(({ point, index }) => index > 1 && index < last && point.time.slice(0, 2) !== points[index - 1].time.slice(0, 2))
+      .filter(({ index }) => index >= last * (70 / Math.max(plotWidth, 1)) && last - index >= last * (40 / Math.max(plotWidth, 1)))
+      .map(({ point, index }) => ({ index, label: clock(`${point.time.slice(0, 2)}:00`) }));
+    return [{ index: 0, label: `${shortDate(points[0].date)} close`, anchor: 'start' }, ...hours, { index: last, label: 'Close', anchor: 'end' }];
+  }
+  // Several sessions opened up: each label starts where its session (or week, …) begins.
+  if (points[last].time) {
+    const most = Math.max(2, Math.floor(plotWidth / 55));
+    const starts = TICK_INTERVALS.slice(0, 4).map((bucket) => points.map((point, index) => ({ index, point }))
+      .filter(({ point, index }) => index > 0 && bucket(point.date) !== bucket(points[index - 1].date))
+      .map(({ index, point }) => ({ index, label: shortDate(point.date) })));
+    const ticks = starts.find((list) => list.length <= most) || starts.at(-1);
+    return ticks.map((tick) => ({ ...tick, anchor: 'start' }));
+  }
+  // The first and last days are always labelled; interior ticks keep ~60px apart and clear of them.
+  const gap = last * (60 / Math.max(plotWidth, 1));
+  const most = Math.max(2, Math.floor(plotWidth / 60));
+  const candidates = TICK_INTERVALS.map((bucket, level) => points.map((point, index) => ({ index, point }))
+    .filter(({ point, index }) => index > 0 && index < last && bucket(point.date) !== bucket(points[index - 1].date))
+    .filter(({ index }) => index >= gap && last - index >= gap)
+    .map(({ index, point }) => ({ index, label: level >= 4 ? yearLabel(point.date) : shortDate(point.date) })));
+  const fitting = candidates.filter((ticks) => ticks.length + 2 <= most);
+  const interior = (fitting.length ? fitting : candidates.slice(-1))
+    .reduce((best, ticks) => (Math.abs(ticks.length + 2 - 10) < Math.abs(best.length + 2 - 10) ? ticks : best));
+  return [{ index: 0, label: shortDate(points[0].date), anchor: 'start' }, ...interior, { index: last, label: shortDate(points[last].date), anchor: 'end' }];
+}
+
+/** The window's cumulative return against the chosen benchmark, its drawdown beneath, one crosshair across both. */
+function AccountChart({ window: win, points: given, benchmark, benchmarks = [], benchmarkKey, onBenchmark }) {
+  const name = benchmark?.label || 'Benchmark';
+  const [ref, measured] = useWidth();
+  const [hover, setHover] = useState(null);
+  const clip = useId().replace(/:/g, '');
+  const points = given?.length ? given : win.series;
+  const width = Math.max(measured, 320);
+  const pad = { left: 44, right: 66, top: 10 };
+  const mainHeight = 210;
+  const ddTop = mainHeight + 40;
+  const ddHeight = 64;
+  const height = ddTop + ddHeight + 20;
+  const plotWidth = width - pad.left - pad.right;
+  const hasSpy = points.some((point) => point.spyPct !== null);
+  const values = points.flatMap((point) => [point.cumPct, point.spyPct]).filter(Number.isFinite);
+  const low = Math.min(0, ...values);
+  const high = Math.max(0, ...values);
+  const step = niceStep(high - low || 1, 5);
+  const headroom = (high - low || 1) * 0.06;
+  const min = low < 0 ? low - headroom : 0;
+  const max = high + headroom;
+  const deepest = Math.min(...points.map((point) => point.drawdownPct), -1);
+  const ddStep = niceStep(Math.abs(deepest), 2);
+  const ddMin = deepest * 1.08;
+  const x = (index) => pad.left + (points.length > 1 ? (index / (points.length - 1)) * plotWidth : 0);
+  const y = (value) => pad.top + (1 - (value - min) / (max - min || 1)) * (mainHeight - pad.top);
+  const yd = (value) => ddTop + (value / (ddMin || -1)) * ddHeight;
+  const line = (field) => points.map((point, index) => (Number.isFinite(point[field]) ? `${index && Number.isFinite(points[index - 1][field]) ? 'L' : 'M'}${x(index).toFixed(1)},${y(point[field]).toFixed(1)}` : '')).join('');
+  const area = `${line('cumPct')}L${x(points.length - 1).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(0).toFixed(1)}Z`;
+  const underwater = `M${x(0)},${yd(0)}${points.map((point, index) => `L${x(index).toFixed(1)},${yd(point.drawdownPct).toFixed(1)}`).join('')}L${x(points.length - 1)},${yd(0)}Z`;
+  const ticks = [];
+  for (let value = Math.ceil(min / step) * step; value <= max + 1e-9; value += step) ticks.push(Number(value.toFixed(6)));
+  const ddTicks = [];
+  for (let value = 0; value >= ddMin - 1e-9; value -= ddStep) ddTicks.push(Number(value.toFixed(6)));
+  const xTicks = dateTicks(points, plotWidth);
+  const last = points.at(-1);
+  const ends = [{ key: 'portfolio', label: 'Portfolio', value: last.cumPct, at: y(last.cumPct) }];
+  if (hasSpy && Number.isFinite(last.spyPct)) ends.push({ key: 'spy', label: name, value: last.spyPct, at: y(last.spyPct) });
+  if (ends.length === 2 && Math.abs(ends[0].at - ends[1].at) < 22) {
+    const [upper, lower] = ends[0].at <= ends[1].at ? ends : [ends[1], ends[0]];
+    const middle = (upper.at + lower.at) / 2;
+    upper.at = middle - 11;
+    lower.at = middle + 11;
+  }
+  if (last.drawdownPct < 0) ends.push({ key: 'drawdown', value: last.drawdownPct, at: yd(last.drawdownPct) });
+  const move = (event) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const ratio = (event.clientX - box.left - pad.left) / plotWidth;
+    setHover(Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1)))));
+  };
+  const shown = hover === null ? null : points[hover];
+  return (
+    <figure className="performance-records__chart performance-records__chart--account">
+      <figcaption>
+        <span className="performance-records__legend"><i className="is-portfolio" />Portfolio<i className="is-spy" />
+          {benchmarks.length ? <select aria-label="Benchmark" value={benchmarkKey} onChange={(event) => onBenchmark?.(event.target.value)}>
+            {benchmarks.map((item) => <option key={item.key} value={item.key}>{item.label} ({item.symbol.replace('-USD', '')})</option>)}
+          </select> : name}
+          {!hasSpy && benchmarks.length > 0 && <small>loading</small>}</span>
+        <span>{shortDate(win.from)} to {shortDate(win.to)} · {win.days} trading {win.days === 1 ? 'day' : 'days'}</span>
+      </figcaption>
+      <div className="performance-records__chart-plot" ref={ref}>
+      {measured > 0 && <svg width={width} height={height} onMouseMove={move} onMouseLeave={() => setHover(null)} role="img"
+        aria-label={`Cumulative return ${pct(last.cumPct)} from ${shortDate(win.from)} to ${shortDate(win.to)}`}>
+        <defs>
+          <linearGradient id={`${clip}-gain`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#059669" stopOpacity="0.18" /><stop offset="1" stopColor="#059669" stopOpacity="0.02" /></linearGradient>
+          <clipPath id={`${clip}-above`}><rect x={0} y={0} width={width} height={y(0)} /></clipPath>
+          <clipPath id={`${clip}-below`}><rect x={0} y={y(0)} width={width} height={mainHeight - y(0)} /></clipPath>
+        </defs>
+        {ticks.map((value) => <g key={`t${value}`}>
+          <line className={value === 0 ? 'performance-records__chart-zero' : 'performance-records__chart-grid'} x1={pad.left} x2={width - pad.right} y1={y(value)} y2={y(value)} />
+          <text className={`performance-records__chart-tick${tone(value)}`} x={pad.left - 6} y={y(value) + 3} textAnchor="end">{pct(value, step < 1 ? 1 : 0)}</text>
+        </g>)}
+        <path d={area} fill={`url(#${clip}-gain)`} clipPath={`url(#${clip}-above)`} />
+        <path className="performance-records__chart-loss" d={area} clipPath={`url(#${clip}-below)`} />
+        <path className="performance-records__chart-spy" d={hasSpy ? line('spyPct') : ''} />
+        <path className="performance-records__chart-line" d={line('cumPct')} />
+        <line className="performance-records__chart-divider" x1={0} x2={width} y1={mainHeight + 16} y2={mainHeight + 16} />
+        <text className="performance-records__chart-panel" x={pad.left} y={ddTop - 8}>Drawdown</text>
+        {ddTicks.map((value) => <g key={`d${value}`}>
+          <line className={value === 0 ? 'performance-records__chart-zero' : 'performance-records__chart-grid'} x1={pad.left} x2={width - pad.right} y1={yd(value)} y2={yd(value)} />
+          <text className={`performance-records__chart-tick${tone(value)}`} x={pad.left - 6} y={yd(value) + 3} textAnchor="end">{pct(value, ddStep < 1 ? 1 : 0)}</text>
+        </g>)}
+        <path className="performance-records__chart-underwater" d={underwater} />
+        {ends.map((end) => {
+          const label = pct(end.value);
+          const boxWidth = label.length * 6.4 + 10;
+          return <g key={end.key} className={`performance-records__chart-end is-${end.key}${tone(end.value)}`}>
+            <rect x={width - pad.right + 6} y={end.at - 9} width={boxWidth} height={18} rx={3} />
+            <text x={width - pad.right + 6 + boxWidth / 2} y={end.at + 4} textAnchor="middle">{label}</text>
+          </g>;
+        })}
+        {xTicks.map(({ index, label, anchor }) => <text key={`x${index}`} className="performance-records__chart-tick" x={x(index)} y={height - 4}
+          textAnchor={anchor || 'middle'}>{label}</text>)}
+        {shown && <g className="performance-records__chart-hover">
+          <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={ddTop + ddHeight} />
+          <circle cx={x(hover)} cy={y(shown.cumPct)} r={4} className="is-portfolio" />
+          {Number.isFinite(shown.spyPct) && <circle cx={x(hover)} cy={y(shown.spyPct)} r={4} className="is-spy" />}
+          <circle cx={x(hover)} cy={yd(shown.drawdownPct)} r={3.5} className="is-drawdown" />
+        </g>}
+      </svg>}
+      {shown && <div className="performance-records__tooltip"
+        style={x(hover) > width / 2 ? { left: x(hover), transform: 'translateX(-100%)' } : { left: x(hover) + 24 }}>
+        <strong>{shortDate(shown.date)}{shown.time && shown.time !== '16:00' ? `, ${clock(shown.time)}` : shown.time ? ', close' : ''}</strong>
+        {Number.isFinite(shown.value) && <><span>Value</span><b>{money(shown.value)}</b></>}
+        <span>Portfolio</span><b className={tone(shown.cumPct)}>{pct(shown.cumPct)}</b>
+        {Number.isFinite(shown.spyPct) && <><span>{name}</span><b className={tone(shown.spyPct)}>{pct(shown.spyPct)}</b></>}
+        <span>Drawdown</span><b className={tone(shown.drawdownPct)}>{pct(shown.drawdownPct)}</b>
+      </div>}
+      </div>
+    </figure>
+  );
+}
+
+const ratio = (value) => (value === null || value === undefined || !Number.isFinite(value) ? '—' : Math.abs(value).toFixed(2));
+const NEEDS = `Needs ${MIN_RATIO_DAYS} trading days`;
+
+/** The window's statistics, in the four blocks a fund tear sheet uses. */
+function WindowStats({ window: win, benchmark, riskFree }) {
+  const { stats } = win;
+  const spy = benchmark?.label || 'benchmark';
+  const dd = stats.maxDrawdown;
+  const blocks = [
+    ['Return', [
+      ['Total', pct(stats.returnPct), tone(stats.returnPct), money(stats.pnl)],
+      ['Annualised', pct(stats.annualizedPct), tone(stats.annualizedPct), stats.annualizedPct === null ? NEEDS : null],
+      [spy, pct(stats.spyReturnPct), tone(stats.spyReturnPct)],
+      [`Excess over ${spy}`, stats.spyReturnPct === null ? '—' : pct(stats.returnPct - stats.spyReturnPct), tone(stats.returnPct - stats.spyReturnPct)],
+      ['Best day', pct(stats.best?.pct), tone(stats.best?.pct), stats.best && shortDate(stats.best.date)],
+      ['Worst day', pct(stats.worst?.pct), tone(stats.worst?.pct), stats.worst && shortDate(stats.worst.date)],
+    ]],
+    ['Risk', [
+      ['Volatility', pct(stats.volatilityPct), '', 'annualised'],
+      ['Max drawdown', pct(dd.pct), tone(dd.pct), dd.peak && dd.pct < 0 ? `${shortDate(dd.peak)} to ${shortDate(dd.trough)}` : null],
+      ['Recovered', dd.pct < 0 ? (dd.recovered ? shortDate(dd.recovered) : 'Not yet') : '—', ''],
+      ['Current drawdown', pct(stats.currentDrawdownPct), tone(stats.currentDrawdownPct)],
+      ['Tracking error', pct(stats.trackingErrorPct), '', `vs ${spy}`],
+    ]],
+    ['Risk-adjusted', [
+      ['Sharpe', ratio(stats.sharpe), tone(stats.sharpe), riskFree ? 'over T-bills' : 'over cash'],
+      ['Sortino', ratio(stats.sortino), tone(stats.sortino), 'downside only'],
+      ['Calmar', ratio(stats.calmar), tone(stats.calmar), 'return / max DD'],
+      ['Information ratio', ratio(stats.informationRatio), tone(stats.informationRatio), `vs ${spy}`],
+    ]],
+    [`Against ${spy}`, [
+      ['Beta', ratio(stats.beta), stats.beta < 0 ? ' is-negative' : ''],
+      ['Alpha', pct(stats.alphaPct), tone(stats.alphaPct), 'annualised'],
+      ['Correlation', ratio(stats.correlation), stats.correlation < 0 ? ' is-negative' : ''],
+      ['Up days', pct(stats.positiveDaysPct, 0), '', `${win.days} days`],
+      ['Gain / loss', ratio(stats.gainLossRatio), '', 'avg up / down day'],
+    ]],
+  ];
+  return (
+    <div className="performance-records__stats" aria-label="Window statistics">
+      {blocks.map(([title, rows]) => <section key={title}>
+        <h3>{title}</h3>
+        <dl>{rows.map(([label, value, toneClass, note]) => <div key={label}>
+          <dt>{label}{note && <small>{note}</small>}</dt><dd className={toneClass || ''}>{value}</dd>
+        </div>)}</dl>
+      </section>)}
+    </div>
+  );
+}
+
+// The chosen benchmark is remembered across visits; S&P 500 until one is picked (user-specified 2026-12-06).
+const BENCHMARK_STORAGE = 'performance-records.benchmark';
+function useBenchmarkChoice() {
+  const [key, setKey] = useState(() => { try { return window.localStorage.getItem(BENCHMARK_STORAGE) || 'sp500'; } catch { return 'sp500'; } });
+  const choose = useCallback((next) => { setKey(next); try { window.localStorage.setItem(BENCHMARK_STORAGE, next); } catch { /* private mode */ } }, []);
+  return [key, choose];
+}
+
+// The account reply carries the default benchmark; any other is fetched once per start date and kept.
+const benchmarkCache = new Map();
+function useBenchmark(data, key) {
+  const from = data?.curve?.[0]?.date;
+  const given = data?.benchmark?.key === key ? data.benchmark : null;
+  const cacheKey = `${key}|${from}`;
+  const [, setLoaded] = useState(0);
+  useEffect(() => {
+    if (given || !from || benchmarkCache.has(cacheKey)) return undefined;
+    let live = true;
+    fetch(`/api/performance-benchmark/${encodeURIComponent(key)}?from=${from}`, { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null)).catch(() => null)
+      .then((series) => { if (series) benchmarkCache.set(cacheKey, series); if (live) setLoaded((count) => count + 1); });
+    return () => { live = false; };
+  }, [given, from, key, cacheKey]);
+  return given || benchmarkCache.get(cacheKey) || null;
+}
+
+/** The benchmark's five-minute closes, fetched only when the window has intraday readings to set them against. */
+function useBenchmarkIntraday(key, from, wanted) {
+  const cacheKey = `intraday|${key}|${from}`;
+  const [, setLoaded] = useState(0);
+  useEffect(() => {
+    if (!wanted || !from || benchmarkCache.has(cacheKey)) return undefined;
+    let live = true;
+    fetch(`/api/performance-benchmark/${encodeURIComponent(key)}/intraday?from=${from}`, { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null)).catch(() => null)
+      .then((series) => { benchmarkCache.set(cacheKey, series); if (live) setLoaded((count) => count + 1); });
+    return () => { live = false; };
+  }, [wanted, from, key, cacheKey]);
+  return wanted ? benchmarkCache.get(cacheKey) || null : null;
+}
 
 function AccountPerformance({ data }) {
   const periods = useMemo(() => mergedPeriods(data.periods || []), [data.periods]);
-  const drawdown = useMemo(() => deepestDrawdown(data.curve || []), [data.curve]);
-  const since = data.curve?.[0]?.date;
+  const days = useMemo(() => (data.days || []).slice().reverse(), [data.days]);
+  const since = data.curve?.[0]?.date || days[0]?.date;
+  // Net deposits or withdrawals for the latest day's calendar year (user-specified 2026-12-06: "by year").
+  const year = days.at(-1)?.date?.slice(0, 4);
+  const yearFlows = days.slice(1).filter((day) => day.date.startsWith(year)).reduce((total, day) => total + (day.flow || 0), 0);
+  // The period tiles pick the window the chart, statistics and ledger cover; the longest is shown first.
+  const [selected, setSelected] = useState(null);
+  const choice = periods.find((period) => period.label === selected) || periods.filter((period) => period.from).at(-1);
+  const baseIndex = !choice?.from || choice.partial ? 0 : Math.max(0, days.findIndex((day) => day.date === choice.from) - 1);
+  const [benchmarkKey, setBenchmarkKey] = useBenchmarkChoice();
+  const benchmark = useBenchmark(data, benchmarkKey);
+  const intradayFrom = days[baseIndex]?.date;
+  const hasIntraday = days.slice(baseIndex + 1).some((day) => (data.intraday?.[day.date] || []).length >= 2) && days.length - baseIndex - 1 <= 23;
+  const benchmarkIntraday = useBenchmarkIntraday(benchmarkKey, intradayFrom, hasIntraday);
+  const win = useMemo(() => windowPerformance(days, baseIndex, { benchmark, riskFree: data.riskFree }),
+    [days, baseIndex, benchmark, data.riskFree]);
   if (!data.available) {
     return data.reason === 'nav-history-building'
       ? <p className="performance-records__note">Daily account values are still being rebuilt from IBKR statements.</p>
       : <p className="performance-records__note">{data.reason || 'No statement for this account.'}</p>;
   }
+  // The ledger lists the days the window counts (the first stored day too, when the window starts there).
+  const ledger = win ? days.slice(baseIndex === 0 ? 0 : baseIndex + 1).reverse() : [];
   return <>
-    <div className="performance-records__tiles performance-records__tiles--account">
+    <div className="performance-records__tiles performance-records__tiles--account" role="tablist" aria-label="Timeframe">
       <div className="performance-records__tile performance-records__tile--value"><span>Value</span><strong>{money(data.value)}</strong><small>{shortDate(data.curve?.at(-1)?.date || data.asOf)}</small></div>
-      {periods.map((period) => <div key={period.label} className="performance-records__tile">
-        <span title={period.partial ? `${period.label}: only stored values since ${shortDate(since)}` : undefined}>{period.partial ? `Since ${shortDate(since)}` : period.label}</span><strong className={tone(period.returnPct)}>{pct(period.returnPct)}</strong>
+      {periods.map((period) => <button key={period.label} type="button" role="tab" aria-selected={period === choice} disabled={!period.from}
+        className={`performance-records__tile performance-records__tile--period${period === choice ? ' is-selected' : ''}`} onClick={() => setSelected(period.label)}>
+        <span title={period.partial ? `Everything since the account was funded, ${shortDate(since)}` : undefined}>{period.partial ? 'All' : period.label}</span><strong className={tone(period.returnPct)}>{pct(period.returnPct)}</strong>
         <small className={tone(period.pnl)}>{money(period.pnl)}</small>
-      </div>)}
-      <div className="performance-records__tile"><span>Max drawdown</span><strong className={tone(data.maxDrawdownPct)}>{pct(data.maxDrawdownPct)}</strong>
-        <small>{drawdown ? `${shortDate(drawdown.peak)} to ${shortDate(drawdown.trough)}` : ''}</small></div>
-      <div className="performance-records__tile"><span>{data.depositsNet < 0 ? 'Net withdrawals' : 'Net deposits'}</span>
-        <strong className={tone(data.depositsNet)}>{money(data.depositsNet)}</strong><small>since {shortDate(since)}</small></div>
+      </button>)}
+      <div className="performance-records__tile"><span>{yearFlows < 0 ? 'Net withdrawals' : 'Net deposits'}</span>
+        <strong className={tone(yearFlows)}>{money(yearFlows)}</strong><small>{year}</small></div>
     </div>
-    <CumulativeChart label="Cumulative return" format={(value) => pct(value)} points={data.curve.map((point) => ({ date: point.date, y: point.cumulativePct }))} />
+    {win && <AccountChart window={win} points={chartPoints(win, { intraday: data.intraday || {}, benchmarkIntraday })} benchmark={benchmark} benchmarks={data.benchmarks || []} benchmarkKey={benchmarkKey} onBenchmark={setBenchmarkKey} />}
+    {win && <WindowStats window={win} benchmark={benchmark} riskFree={data.riskFree} />}
     <table className="performance-records__table performance-records__ledger">
       <thead><tr><th>Day</th><th>Value</th><th>Deposits / withdrawals</th><th>P&amp;L</th><th>Return</th></tr></thead>
-      <tbody>{data.days.map((day) => <tr key={day.date}>
+      <tbody>{ledger.map((day) => <tr key={day.date}>
         <td>{shortDate(day.date)}</td><td>{money(day.value)}</td><td className={tone(day.flow)}>{day.flow ? money(day.flow) : ''}</td>
         <td className={tone(day.pnl)}>{money(day.pnl)}</td><td className={tone(day.returnPct)}>{pct(day.returnPct)}</td>
       </tr>)}</tbody>

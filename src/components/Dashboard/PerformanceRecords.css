@@ -141,3 +141,104 @@
 .performance-records__ledger td { padding: 2px 0 2px 28px; }
 .performance-records__ledger th:first-child,
 .performance-records__ledger td:first-child { padding-left: 2px; min-width: 56px; }
+
+/* Period tiles are the timeframe picker: the chosen one sets the chart, statistics and ledger (user-specified 2026-12-06). */
+.performance-records__tile--period {
+  appearance: none;
+  background: #fff;
+  border: 0;
+  border-right: 1px solid #e6eef5;
+  border-bottom: 1px solid #e6eef5;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.performance-records__tile--period:hover { background: #f5f8fb; }
+.performance-records__tile--period:focus-visible { outline: 1px solid #93b4d6; outline-offset: -1px; }
+.performance-records__tile--period.is-selected { background: #eef4fb; box-shadow: inset 0 -2px 0 #2563eb; }
+.performance-records__tile--period:disabled { cursor: default; opacity: 0.6; }
+
+/* The chart sits in its own bordered panel with a caption strip, apart from the tiles above and the statistics below
+   (user-specified 2026-12-06). */
+.performance-records__chart--account { border: 1px solid #dfe6ee; background: #fff; margin: 4px 0; }
+.performance-records__chart--account figcaption {
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid #e6eef5;
+  background: #f9fafb;
+}
+.performance-records__chart-plot { position: relative; padding: 10px 12px 6px; }
+.performance-records__chart--account svg { height: auto; width: 100%; }
+.performance-records__legend { display: inline-flex; align-items: center; gap: 6px; color: #344054; }
+.performance-records__legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid #17233a; margin-left: 4px; }
+.performance-records__legend i:first-child { margin-left: 0; }
+.performance-records__legend i.is-spy { border-top: 2px dashed #98a2b3; margin-left: 10px; }
+.performance-records__chart--account .performance-records__chart-line { stroke: #17233a; stroke-width: 2; }
+.performance-records__chart-spy { fill: none; stroke: #98a2b3; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.performance-records__chart-grid { stroke: #f0f2f5; stroke-width: 1; }
+.performance-records__chart-tick { font-size: 10px; fill: #667085; font-variant-numeric: tabular-nums; }
+.performance-records__chart-tick.is-positive { fill: #667085; }
+.performance-records__chart-tick.is-negative { fill: var(--dashboard-negative, #dc2626); }
+.performance-records__chart-panel { font-size: 10px; fill: #667085; }
+/* End labels are filled tags: the portfolio's in its direction's colour, the benchmark's outlined and dashed like its
+   line with its own direction in the text, the current drawdown in red (user-specified 2026-12-06). */
+.performance-records__chart-end text { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; fill: #fff; }
+.performance-records__chart-end rect { fill: #17233a; }
+.performance-records__chart-end.is-positive rect { fill: var(--dashboard-positive, #059669); }
+.performance-records__chart-end.is-negative rect { fill: var(--dashboard-negative, #dc2626); }
+.performance-records__chart-end.is-spy rect { fill: #fff; stroke: #98a2b3; stroke-dasharray: 3 2; }
+.performance-records__chart-end.is-spy text { fill: #17233a; }
+.performance-records__chart-end.is-spy.is-positive text { fill: var(--dashboard-positive, #059669); }
+.performance-records__chart-end.is-spy.is-negative text { fill: var(--dashboard-negative, #dc2626); }
+/* The area between the portfolio line and zero: a fading green above, a light red below. */
+.performance-records__chart-loss { fill: #dc2626; fill-opacity: 0.1; }
+.performance-records__chart-underwater { fill: #dc262622; stroke: #dc2626; stroke-width: 1; }
+.performance-records__chart-hover line { stroke: #98a2b3; stroke-width: 1; }
+.performance-records__chart-hover circle { stroke: #fff; stroke-width: 2; }
+.performance-records__chart-hover .is-portfolio { fill: #17233a; }
+.performance-records__chart-hover .is-spy { fill: #98a2b3; }
+.performance-records__chart-hover .is-drawdown { fill: #dc2626; }
+
+.performance-records__tooltip {
+  position: absolute;
+  top: 12px;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 1px 12px;
+  padding: 6px 8px;
+  min-width: 140px;
+  background: #fff;
+  border: 1px solid #d0d5dd;
+  box-shadow: 0 2px 6px #1f293714;
+  font-size: 11px;
+  pointer-events: none;
+}
+.performance-records__tooltip strong { grid-column: 1 / -1; font-size: 11px; }
+.performance-records__tooltip span { color: #667085; }
+.performance-records__tooltip b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Fund-style statistics for the chosen window, in four equal blocks with cell borders. */
+.performance-records__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid #e6eef5;
+  border-left: 1px solid #e6eef5;
+}
+.performance-records__stats section { border-right: 1px solid #e6eef5; border-bottom: 1px solid #e6eef5; padding: 6px 10px 4px; min-width: 0; }
+.performance-records__stats h3 { margin: 0 0 3px; font-size: 11px; font-weight: 600; color: #475467; text-transform: none; }
+.performance-records__stats dl { margin: 0; }
+.performance-records__stats dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 2px 0; border-top: 1px solid #f0f2f5; }
+.performance-records__stats dt { color: #344054; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.performance-records__stats dt small { margin-left: 5px; color: #98a2b3; font-size: 10px; }
+.performance-records__stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.performance-records__chart-divider { stroke: #e5e7eb; stroke-width: 1; }
+.performance-records__legend select {
+  font: inherit;
+  color: #17233a;
+  padding: 1px 4px;
+  border: 1px solid #d7e5ef;
+  background: #fff;
+  cursor: pointer;
+}
+.performance-records__legend small { color: #98a2b3; }

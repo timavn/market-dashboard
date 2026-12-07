@@ -1631,10 +1631,47 @@ app.get('/api/account-performance/:account', async (req, res) => {
     const rebuilt = book.navHistory.length ? null : require('./src/services/ibkrFlexNavHistory.cjs').navHistory(accountId, { dataDir: getFlexConfig().dataDir });
     const nav = rebuilt || book.navHistory;
     if (nav.length < 2) return res.json({ account, available: false, statementDate: book.asOf, reason: 'nav-history-building' });
-    res.json({ account, statementDate: book.asOf, navSource: rebuilt ? 'rebuilt' : 'ibkr-nav', ...records.accountPerformance({ nav, flows: book.flows, asOf: book.asOf }) });
+    const performance = records.accountPerformance({ nav, flows: book.flows, asOf: book.asOf });
+    // SPY (total return) and the 13-week T-bill for the window's benchmark, beta, alpha, Sharpe and Sortino.
+    const yardsticks = performance.available
+      ? await require('./src/services/performanceBenchmark.cjs').performanceBenchmark(performance.curve[0].date)
+      : {};
+    // The short windows' intraday path: the API's own five-minute readings of the account (the Gateway sees
+    // Individual only), the last five weeks of them.
+    let intraday = {};
+    if (performance.available && account === 'individual') {
+      const end = new Date(`${performance.curve.at(-1).date}T00:00:00Z`);
+      end.setUTCDate(end.getUTCDate() - 35);
+      intraday = require('./src/services/intradayAccountValues.cjs').readings(accountId, { from: end.toISOString().slice(0, 10), dataDir: getFlexConfig().dataDir });
+    }
+    res.json({ account, statementDate: book.asOf, navSource: rebuilt ? 'rebuilt' : 'ibkr-nav', ...performance, ...yardsticks, intraday });
   } catch (error) {
     console.error('[account-performance]', error.message);
     res.status(503).json({ error: 'Performance unavailable' });
+  }
+});
+// One of the Performance window's benchmarks (S&P 500, Nasdaq-100, gold, Bitcoin, …) from a date on.
+app.get('/api/performance-benchmark/:key', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const series = await require('./src/services/performanceBenchmark.cjs').benchmarkSeries(String(req.params.key || ''), String(req.query.from || ''));
+    if (!series) return res.status(404).json({ error: 'Benchmark unavailable' });
+    res.json(series);
+  } catch (error) {
+    console.error('[performance-benchmark]', error.message);
+    res.status(503).json({ error: 'Benchmark unavailable' });
+  }
+});
+// A benchmark's five-minute closes by day, for the short windows' intraday path.
+app.get('/api/performance-benchmark/:key/intraday', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const series = await require('./src/services/performanceBenchmark.cjs').benchmarkIntraday(String(req.params.key || ''), String(req.query.from || ''));
+    if (!series) return res.status(404).json({ error: 'Benchmark unavailable' });
+    res.json(series);
+  } catch (error) {
+    console.error('[performance-benchmark]', error.message);
+    res.status(503).json({ error: 'Benchmark unavailable' });
   }
 });
 app.get('/api/prediction-markets/research', async (req, res) => {
@@ -9029,6 +9066,14 @@ const server = app.listen(PORT, HOST, async () => {
 
   if (process.env.NODE_ENV !== 'test') pcaRiskService.start();
   if (process.env.NODE_ENV !== 'test') riskRangeRevisionWatch.start();
+  // Five-minute readings of the Individual account through the session, for the Performance chart's intraday path.
+  if (process.env.NODE_ENV !== 'test') {
+    require('./src/services/intradayAccountValues.cjs').startRecorder({
+      accountId: String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim(),
+      request: sidecarRequest,
+      dataDir: getFlexConfig().dataDir,
+    });
+  }
 
   loginStatusService.start().catch((error) => {
     console.warn('[Login status] Initial collection failed:', error.message);
