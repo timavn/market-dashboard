@@ -35,13 +35,10 @@ export function predictionRangeLabel({ low, high, price, decimals, unit, alphaCo
     text: `${price === null ? 'Price withheld' : `Price ${format(price)}${offContract ? ' (contract month trading; the range is on the expiring month)' : ''}`} · Risk Range ${format(low)}–${format(high)}${position === null ? '' : ` · ${position}%`}${alpha}` };
 }
 
-// Position reads green in the top third (66%+), red in the bottom third (33% and below), ink between.
-const positionTone = position => position === null ? '' : position >= 66 ? ' is-top' : position <= 33 ? ' is-bottom' : ' is-middle';
-
 /** One-line price-in-range bar with bottom/top third levels and the Alpha Code in its bottom-left corner. */
 export default function AnalystPredictionRangeBar({ range }) {
   const { low, high, price, unit, alphaCode, offContract } = range;
-  const { format, exact, position, text } = predictionRangeLabel(range);
+  const { format, exact, text } = predictionRangeLabel(range);
   // Every bar keeps its Alpha Code corner; a market with no published code reads AC N/A.
   const alphaLevels = alphaCode ? alphaCodeLevels(alphaCode, unit) : 'N/A';
   // Alpha Code levels inside the range are marked on the line; outside it they appear only in the AC text.
@@ -68,7 +65,6 @@ export default function AnalystPredictionRangeBar({ range }) {
       {x !== null && <span className={`analyst-range-bar__dot${offContract ? ' is-off' : below ? ' is-below' : above ? ' is-above' : ''}`} style={{ left: `${x}%` }} />}
     </div>
     <span className="analyst-range-bar__end analyst-range-bar__end--high">{format(high)}</span>
-    <span className={`analyst-range-bar__position${positionTone(position)}`}>{position === null ? '—' : `${position}%`}</span>
     <span className={`analyst-range-bar__alpha-code${alphaLevels === 'N/A' ? ' is-na' : ''}`}>AC : {alphaLevels}</span>
   </div>;
 }

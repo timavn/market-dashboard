@@ -4,8 +4,8 @@ import AnalystReportLink from './AnalystReportLink';
 import AnalystPredictionRangeBar, { parsePredictionRange, predictionRangeLabel } from './AnalystPredictionRangeBar';
 import AnalystPredictionDrivers, { parsePredictionDrivers } from './AnalystPredictionDrivers';
 import AnalystPredictionResearch, { parsePredictionResearch } from './AnalystPredictionResearch';
-import AnalystPredictionLines, { expandable, MarketBook, marketShade, MarketToggles, parsePredictionLines, useMarketPanels } from './AnalystPredictionLines';
-import AnalystPredictionCurves, { attachCurveLevels } from './AnalystPredictionCurve';
+import { expandable, marketShade, parsePredictionLines } from './AnalystPredictionLines';
+import { attachCurveLevels } from './AnalystPredictionCurve';
 import AnalystKalshiBook, { parseKalshiBook } from './AnalystKalshiBook';
 import remarkGfm from 'remark-gfm';
 import { remarkAnalystProcessColors } from './analystProcessColors';
@@ -50,18 +50,24 @@ function VolumeCell({ match, split, ...span }) {
   const signed = (value, digits) => (value === null ? 'N/A' : `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(digits)}%`);
   const volumeLabel = values.every(value => value === '') ? 'Volume unavailable'
     : `${symbol} volume${date ? ` on ${date}` : ''} vs the prior session and its 15-, 30- and 90-day averages${VOLUME_SIDE[side] || ''}`;
-  const label = priced ? `Top: price change vs the prior close and the closes 15, 30 and 90 days back · Bottom: ${volumeLabel}` : volumeLabel;
+  const label = priced ? `Price: change vs the prior close and the closes 15, 30 and 90 days back · Volume: ${volumeLabel}` : volumeLabel;
   const windows = VOLUME_WINDOWS.map((key, index) => {
     const value = values[index] === '' ? null : Number(values[index]);
     const tone = value === null ? '' : windowTone(value);
     const price = !priced || prices[index] === '' ? null : Number(prices[index]);
+    // On the labelled board each window's key, price change and volume take a cell of their own, one table row each.
+    if (split === 'key') return <td key={key} className="analyst-prediction-volume-cell is-window is-key" title={label}><span className="analyst-prediction-volume__key">{key}</span></td>;
+    if (split === 'price') return <td key={key} className="analyst-prediction-volume-cell is-window" title={label}>
+      <span className={`analyst-prediction-volume__price${price === null ? '' : windowTone(price)}`}>{signed(price, 1)}</span></td>;
+    if (split === 'volume') return <td key={key} className="analyst-prediction-volume-cell is-window" title={label}><span className={`analyst-prediction-volume__window${tone}`}>
+      <span className="analyst-prediction-volume__value">{value === null ? 'N/A' : `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value)}%`}</span></span></td>;
     return <span key={key} className={`analyst-prediction-volume__window${tone}`}>
       <span className="analyst-prediction-volume__key">{key}</span>
       {priced && <span className={`analyst-prediction-volume__price${price === null ? '' : windowTone(price)}`}>{signed(price, 1)}</span>}
       <span className="analyst-prediction-volume__value">{value === null ? 'N/A' : `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value)}%`}</span>
     </span>;
   });
-  if (split) return <>{windows.map(window => <td key={window.key} className="analyst-prediction-volume-cell is-window" title={label}>{window}</td>)}</>;
+  if (split) return <>{windows}</>;
   return <td {...span} className="analyst-prediction-volume-cell" title={label}>
     <span className="analyst-prediction-volume">{windows}</span>
   </td>;
@@ -232,14 +238,13 @@ function cellFor({ node, children }) {
 }
 // The row renderer spans cells over the volume row, or splits the volume into one cell per window, by passing
 // rowSpan/colSpan/split through.
-// A board market with Kalshi lines carries its book and curve buttons in the market cell: stacked left of the name, or
-// side by side under it on a Structure board (CSS orders them).
-const MarkdownCell = ({ rowSpan, colSpan, split, lead, leadClass, leadTitle, ...props }) => {
+// A board market's cell carries its setup shading.
+const MarkdownCell = ({ rowSpan, colSpan, split, market, leadClass, leadTitle, ...props }) => {
   const cell = cellFor(props);
-  const led = lead ? React.cloneElement(cell, {
+  const led = market ? React.cloneElement(cell, {
     className: [cell.props.className, 'analyst-board-market', leadClass].filter(Boolean).join(' '),
     title: [cell.props.title, leadTitle].filter(Boolean).join(' · ') || undefined,
-    children: <span className="analyst-board-market__body">{lead}<span className="analyst-board-market__name">{cell.props.children}</span></span>,
+    children: <span className="analyst-board-market__body"><span className="analyst-board-market__name">{cell.props.children}</span></span>,
   }) : cell;
   return rowSpan || colSpan || split ? React.cloneElement(led, { rowSpan, colSpan, split }) : led;
 };
@@ -248,19 +253,35 @@ const isVolumeCell = cell => cell.tagName === 'td' && VOLUME_TOKEN.test(nodeText
 const isZCell = cell => cell.tagName === 'td' && Z_TOKEN.test(nodeText(cell).trim());
 // Boards with volume carry it as a column after Trend; Tick, Trade and Trend take the top half of the row
 // and the volume windows span the three of them underneath, while the other cells run the full height.
-// With a Z column before Tick, Z joins the top half and each volume window sits in its own cell under one of the four.
+// With a Z column before Tick the block reads as a small table: a label column after Market names each row
+// (Signal, then the window keys, Price when the board carries price changes, and Volume), and Z, Tick, Trade and
+// Trend each sit over one window (user-specified 2026-12-07).
+const rowLabel = text => <td className="analyst-prediction-row-label">{text}</td>;
 function boardRow(node, children) {
   const cells = (node?.children || []).filter(child => child.tagName === 'td' || child.tagName === 'th');
   const elements = React.Children.toArray(children).filter(React.isValidElement);
   const volume = cells.findIndex(cell => isVolumeHeading(cell) || isVolumeCell(cell));
   if (volume < 3 || elements.length !== cells.length) return { rows: <tr>{children}</tr>, columns: elements.length };
   const rest = elements.filter((_cell, index) => index !== volume);
-  if (cells[volume].tagName === 'th') return { rows: <tr>{rest}</tr>, columns: rest.length };
+  if (cells[volume].tagName === 'th') {
+    if (!/^Z$/.test(nodeText(cells[volume - 4] || {}).trim())) return { rows: <tr>{rest}</tr>, columns: rest.length };
+    return { rows: <tr>{rest[0]}<th className="analyst-prediction-row-label" aria-label="Row" />{rest.slice(1)}</tr>, columns: rest.length + 1 };
+  }
   const zed = cells.findIndex(isZCell) === volume - 4;
   const signal = index => index >= volume - (zed ? 4 : 3) && index < volume;
-  return { columns: rest.length, rows: <>
+  if (!zed) return { columns: rest.length, rows: <>
     <tr>{rest.map((cell, index) => (signal(index) ? cell : React.cloneElement(cell, { rowSpan: 2 })))}</tr>
-    <tr className="analyst-prediction-volume-row">{React.cloneElement(elements[volume], zed ? { split: true } : { colSpan: 3 })}</tr>
+    <tr className="analyst-prediction-volume-row">{React.cloneElement(elements[volume], { colSpan: 3 })}</tr>
+  </> };
+  const priced = VOLUME_TOKEN.exec(nodeText(cells[volume]).trim())?.[8] !== undefined;
+  const rowSpan = priced ? 4 : 3;
+  const windows = split => React.cloneElement(elements[volume], { split });
+  return { columns: rest.length + 1, rows: <>
+    <tr>{rest.flatMap((cell, index) => (index === 0 ? [React.cloneElement(cell, { rowSpan }), <React.Fragment key="row-label">{rowLabel('Signal')}</React.Fragment>]
+      : [signal(index) ? cell : React.cloneElement(cell, { rowSpan })]))}</tr>
+    <tr className="analyst-prediction-volume-row is-keys">{rowLabel('')}{windows('key')}</tr>
+    {priced && <tr className="analyst-prediction-volume-row">{rowLabel('Price')}{windows('price')}</tr>}
+    <tr className="analyst-prediction-volume-row">{rowLabel('Volume')}{windows('volume')}</tr>
   </> };
 }
 // Each section's Kalshi lines open from its board rows: the market's book and settlement curve unfold under the row.
@@ -297,20 +318,13 @@ const MarkdownRow = ({ node, children }) => {
   if (market) return <BoardMarketRow node={node} market={market}>{children}</BoardMarketRow>;
   return boardRow(node, children).rows;
 };
+// A board market with Kalshi lines keeps its setup shading on the market cell. Its order book and settlement curve are
+// no longer drawn anywhere (user-specified 2026-12-07); the report still carries the lines.
 function BoardMarketRow({ node, market, children }) {
-  const panels = useMarketPanels(market);
   const shade = marketShade(market);
   const elements = React.Children.toArray(children).filter(React.isValidElement);
-  const led = elements.map((cell, index) => (index === 0 ? React.cloneElement(cell, {
-    lead: <MarketToggles market={market} panels={panels} />, leadClass: shade.className, leadTitle: shade.title }) : cell));
-  const { rows, columns } = boardRow(node, led);
-  return <>
-    {rows}
-    {panels.book && <tr className="analyst-board-detail"><td colSpan={columns}><div className="analyst-lines analyst-lines--board">
-      <MarketBook market={market} /></div></td></tr>}
-    {panels.curveOpen && panels.curve && <tr className="analyst-board-detail analyst-board-detail--curve"><td colSpan={columns}>
-      <div className="analyst-lines analyst-lines--board"><AnalystPredictionCurves curves={[panels.curve]} /></div></td></tr>}
-  </>;
+  const led = elements.map((cell, index) => (index === 0 ? React.cloneElement(cell, { market: true, leadClass: shade.className, leadTitle: shade.title }) : cell));
+  return boardRow(node, led).rows;
 }
 const MarkdownTable = ({ children, node }) => {
   const heading = node?.children?.find(child => child.tagName === 'thead')?.children?.find(child => child.tagName === 'tr');
@@ -331,8 +345,6 @@ const MarkdownTable = ({ children, node }) => {
   const nowcast = /(?:^|\|)(?:Nowcast low|Low)\|Base\|High(?:\||$)/i.test(headings.map(label => label.trim()).join('|'));
   // The single US Dollar row pinned above the sections stays in view while the report scrolls.
   const bodyRows = node?.children?.find(child => child.tagName === 'tbody')?.children?.filter(child => child.tagName === 'tr') || [];
-  const board = useContext(BoardLinesContext);
-  const hasLines = (rangeBoard || nowcast) && Boolean(board) && bodyRows.some(row => board.markets.has(marketName(nodeText(row.children?.find(child => child.tagName === 'td')).trim())));
   const pinned = bodyRows.length === 1 && /^REF\(US Dollar;/.test(nodeText(bodyRows[0].children?.find(child => child.tagName === 'td')).trim());
   const contractComparison = headings.some(label => /^Outcome$/i.test(label.trim()))
     && headings.some(label => /^Market-implied odds$/i.test(label.trim()));
@@ -346,9 +358,12 @@ const MarkdownTable = ({ children, node }) => {
     if (/^Gross reward\/risk \(before fees\)$/i.test(label.trim())) return 'analyst-prediction-contract-payoff-col';
     return undefined;
   };
-  const frameClass = `analyst-table-frame${dated ? ' has-dates' : ''}${tickers ? ' has-tickers' : ''}${securities ? ' has-securities' : ''}${labels ? ' has-labels' : ''}${tickComparison ? ' is-tick-comparison' : ''}${contractComparison ? ' is-contract-comparison' : ''}${setupBoard ? ' is-setup-board' : ''}${rangeBoard ? ' is-range-board' : ''}${alphaBoard ? ' has-alpha' : ''}${structureBoard ? ' has-structure' : ''}${zBoard ? ' has-z' : ''}${rangeBoard && headings.some(label => /^Setup$/i.test(label.trim())) ? ' has-setup' : ''}${nowcast ? ' is-nowcast' : ''}${pinned ? ' is-pinned-dollar' : ''}${hasLines ? ' has-lines' : ''}`;
+  // On a board with Z and volume, a label column after Market names the Signal, Price and Volume rows.
+  const rowLabels = zBoard && headings.some(label => /^Volume$/i.test(label.trim()));
+  const frameClass = `analyst-table-frame${dated ? ' has-dates' : ''}${tickers ? ' has-tickers' : ''}${securities ? ' has-securities' : ''}${labels ? ' has-labels' : ''}${tickComparison ? ' is-tick-comparison' : ''}${contractComparison ? ' is-contract-comparison' : ''}${setupBoard ? ' is-setup-board' : ''}${rangeBoard ? ' is-range-board' : ''}${alphaBoard ? ' has-alpha' : ''}${structureBoard ? ' has-structure' : ''}${zBoard ? ' has-z' : ''}${rowLabels ? ' has-row-labels' : ''}${rangeBoard && headings.some(label => /^Setup$/i.test(label.trim())) ? ' has-setup' : ''}${nowcast ? ' is-nowcast' : ''}${pinned ? ' is-pinned-dollar' : ''}`;
   // The volume column draws inside the signal columns, so it has no column of its own.
-  const columns = rangeBoard ? headings.filter(label => !/^Volume$/i.test(label.trim())) : headings;
+  const kept = rangeBoard ? headings.filter(label => !/^Volume$/i.test(label.trim())) : headings;
+  const columns = rowLabels ? [kept[0], '', ...kept.slice(1)] : kept;
   const table = <table>{columns.length > 0 && <colgroup>{columns.map((label, index) => <col key={`${label}-${index}`} className={
       contractColumn(label) || (index === 0 && tickers ? 'analyst-prediction-ticker-col'
         : index === 1 && securities ? 'analyst-prediction-security-col'
@@ -386,7 +401,6 @@ function PinnedFrame({ className, children }) {
 // positions and line splits, ```analyst-lines its markets' foldable Kalshi lines, ```analyst-kalshi-book the whole Kalshi
 // account, and ```analyst-research its markets' morning research; other code blocks render normally.
 const MarkdownPre = ({ node, children }) => {
-  const board = useContext(BoardLinesContext);
   const code = node?.children?.find(child => child.tagName === 'code');
   const classes = [].concat(code?.properties?.className || []);
   const drivers = classes.includes('language-analyst-drivers') ? parsePredictionDrivers(nodeText(code)) : null;
@@ -394,10 +408,8 @@ const MarkdownPre = ({ node, children }) => {
   // Each setup's sizing and line split is not drawn for any market (user-specified 2026-12-01); the report still carries the data.
   if (classes.includes('language-analyst-sizing')) return null;
   const lines = classes.includes('language-analyst-lines') ? parsePredictionLines(nodeText(code)) : null;
-  if (lines) {
-    const loose = lines.markets.filter(market => !board?.markets.has(market.market));
-    return loose.length ? <AnalystPredictionLines lines={{ ...lines, markets: loose }} /> : null;
-  }
+  // The lines block is read for the board's shading only; no order book or curve is drawn.
+  if (lines) return null;
   // A report saved before the bankroll card carries the old ledger's data, which is not drawn.
   if (classes.includes('language-analyst-kalshi-book')) {
     const book = parseKalshiBook(nodeText(code));

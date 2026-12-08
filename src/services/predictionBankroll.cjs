@@ -74,7 +74,7 @@ function bankroll({ account, held, rollHigh = null, rules = RULES }) {
         ...bet, over: !separate(first) && bet.pct !== null && bet.pct > limits.perBetPct + 0.05,
         lines: [...items].sort((left, right) => (left.strike ?? 0) - (right.strike ?? 0)).map((line) => ({ ticker: line.ticker,
           subtitle: line.subtitle || null, strike: line.strike ?? null, strikeType: line.strikeType || null,
-          ...(mixed ? { tag: tagOf(line.ticker, rules) } : {}), side: line.side, contracts: line.contracts, cost: line.cost,
+          ...(mixed ? { tag: tagOf(line.ticker, rules) } : {}), side: line.side, direction: line.direction || null, contracts: line.contracts, cost: line.cost,
           bid: line.bid ?? null, value: line.value, pnl: line.value === null ? null : line.value - line.cost, pct: share(line.cost) })) };
     }).sort((left, right) => String(left.day || '9').localeCompare(String(right.day || '9')) || right.cost - left.cost);
     return { id: section.id, label: section.label, separate: section.id === rules.separate.section, ...totals(own), bets };

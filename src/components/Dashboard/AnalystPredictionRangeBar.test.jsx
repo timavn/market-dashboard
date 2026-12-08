@@ -48,16 +48,13 @@ test('a withheld price draws the range without a dot or price', () => {
   const container = draw('RR(4100;4224;;0;)');
   expect(container.querySelector('.analyst-range-bar__dot')).toBeNull();
   expect(container.querySelector('.analyst-range-bar__price')).toBeNull();
-  expect(container.querySelector('.analyst-range-bar__position')).toHaveTextContent('—');
+  expect(container.querySelector('.analyst-range-bar__position')).toBeNull();
 });
 
-test('the position reads green from 66%, red at 33% and below, ink between', () => {
-  const tone = token => draw(token).querySelector('.analyst-range-bar__position').className;
-  expect(tone('RR(0;100;66;0;)')).toContain('is-top');
-  expect(tone('RR(0;100;65;0;)')).toContain('is-middle');
-  expect(tone('RR(0;100;34;0;)')).toContain('is-middle');
-  expect(tone('RR(0;100;33;0;)')).toContain('is-bottom');
-  expect(tone('RR(0;100;;0;)')).toBe('analyst-range-bar__position');
+test('the position percent is not drawn beside the bar; it stays in the tooltip', () => {
+  const container = draw('RR(0;100;66;0;)');
+  expect(container.querySelector('.analyst-range-bar__position')).toBeNull();
+  expect(screen.getByRole('img').getAttribute('aria-label')).toMatch(/· 66%$/);
 });
 
 test('the Alpha Code reads AC Trade/Trend in the bottom-left corner, AC N/A without one, with black dots at its levels inside the range', () => {
@@ -87,6 +84,6 @@ test('a price on another contract month than the range keeps the blue dot, with 
   const container = draw('RR(3.01;3.40;3.65;2;;@roll)');
   expect(container.querySelector('.analyst-range-bar__price--above')).toHaveTextContent('3.65');
   expect(container.querySelector('.analyst-range-bar__dot')).toHaveClass('is-off');
-  expect(container.querySelector('.analyst-range-bar__position')).toHaveTextContent('—');
+  expect(container.querySelector('.analyst-range-bar__position')).toBeNull();
   expect(screen.getByRole('img').getAttribute('aria-label')).toMatch(/^Price 3\.65 \(contract month trading/);
 });

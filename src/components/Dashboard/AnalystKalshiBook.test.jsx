@@ -76,7 +76,7 @@ test('the card leads with the room left, then the calendar, then bets by categor
   const days = within(calendar).getAllByRole('button');
   expect(days).toHaveLength(25);
   expect(days.map(cell => cell.textContent).filter(text => text.includes('.') && !/^\D*\d+0\.0%$/.test(text)))
-    .toEqual(['Nov 303.1%Metals3.1Copper2.1Silver1.0', '100.0%CPI3.2', '318.0%Indices8.0S&P 5008.0']);
+    .toEqual(['Nov 303.1%(3.1%)Metals3.1Copper2.1Silver1.0', '100.0%CPI3.2', '318.0%(8.0%)Indices8.0S&P 5008.0']);
   expect(within(days[0]).getByText('Metals').parentElement).toHaveClass('is-tier2');
   expect(within(days[0]).getByText('Copper').parentElement).toHaveClass('is-tier3');
   expect(within(calendar).getByText('3.1%')).toHaveClass('is-negative');
@@ -130,7 +130,7 @@ test('a day reads net of its sides, tints when the net is over the limit, and op
   const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
   const [first, second] = within(calendar).getAllByRole('button');
   // 8.5% gross is 6.3% net short: the shorts lead, largest first, then the long.
-  expect(first).toHaveTextContent('Nov 306.3%Metals4.0Rates2.3Crypto1.1Energy1.1');
+  expect(first).toHaveTextContent('Nov 306.3%(8.5%)Metals4.0Rates2.3Crypto1.1Energy1.1');
   expect(within(first).getByText('Energy').parentElement).toHaveClass('is-positive');
   expect(first.closest('td')).not.toHaveClass('is-over-short');
   expect(second.closest('td')).toHaveClass('is-over-short');
@@ -144,6 +144,42 @@ test('a day reads net of its sides, tints when the net is over the limit, and op
   expect(screen.queryByRole('table', { name: 'Bets' })).toBeNull();
 });
 
+test('a category held both ways reads once, at its net, with a market held both ways under it once per side, the two together', () => {
+  const day = '2026-12-01';
+  const date = { day, cost: 430, pct: 3.5, longPct: 0.5, shortPct: 3.0, flatPct: 0, netPct: 2.5, side: 'SHORT', room: 680,
+    sections: [{ label: 'Crypto', side: 'SHORT', buy: 'NO', pct: 3.0 }, { label: 'Crypto', side: 'LONG', buy: 'YES', pct: 0.5 }] };
+  const groups = [{ id: 'crypto', label: 'Crypto', separate: false, cost: 430, pct: 3.5, value: null, pnl: null, pays: 900, bets: [
+    { market: 'Ethereum', marketId: 'eth', day, direction: 'MIXED', cost: 245, pct: 2.0, over: false, value: null, pnl: null, pays: 500,
+      lines: [line('E1', 'Above 1,360', 200, 184, null, 1.5), { ...line('E2', 'Above 1,480', 100, 61, null, 0.5), side: 'YES' }] },
+    { market: 'Solana', marketId: 'sol', day, direction: 'SHORT', cost: 185, pct: 1.5, over: false, value: null, pnl: null, pays: 400,
+      lines: [line('S1', 'Above 60', 400, 185, null, 1.5)] }] }];
+  render(<AnalystKalshiBook book={parsed({ dates: [date], groups })} />);
+  const cell = screen.getByRole('button', { name: 'Show Tue, Dec 1' });
+  const rows = [...cell.querySelectorAll('.analyst-book__in')].map(row => [row.textContent, row.className.replace('analyst-book__in ', '')]);
+  expect(rows).toEqual([['Crypto2.5', 'is-tier2 is-negative'], ['Ethereum1.5', 'is-tier3 is-negative'], ['Ethereum0.5', 'is-tier3 is-positive'],
+    ['Solana1.5', 'is-tier3 is-negative']]);
+  fireEvent.click(cell);
+  expect(screen.getByRole('table', { name: 'Tue, Dec 1 bets' })).toHaveTextContent('Crypto2.5%$309Ethereum1.5%$184Ethereum0.5%$61Solana1.5%$185');
+});
+
+test('a day with more lines than its square holds opens downward from an arrow; a day that fits has none', () => {
+  const tall = jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function measured() {
+    return this.classList.contains('analyst-book__square') && this.textContent.includes('Indices') ? 120 : 60;
+  });
+  const room = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(74);
+  render(<AnalystKalshiBook book={parsed()} />);
+  expect(screen.queryByRole('button', { name: 'Expand Mon, Nov 30' })).toBeNull();
+  const arrow = screen.getByRole('button', { name: 'Expand Thu, Dec 31' });
+  expect(arrow).toHaveAttribute('aria-expanded', 'false');
+  expect(arrow.closest('td')).not.toHaveClass('is-open');
+  fireEvent.click(arrow);
+  expect(arrow.closest('td')).toHaveClass('is-open');
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse Thu, Dec 31' }));
+  expect(arrow.closest('td')).not.toHaveClass('is-open');
+  tall.mockRestore();
+  room.mockRestore();
+});
+
 test('settled days stay on the calendar in grey; a report saved before the net limit reads its gross', () => {
   jest.setSystemTime(new Date('2026-12-02T18:00:00Z'));
   const past = [{ day: '2026-11-30', pct: 3.08, netPct: 3.08, side: 'SHORT', sections: [{ label: 'Metals', side: 'SHORT', buy: 'NO', pct: 3.08 }] }];
@@ -151,11 +187,31 @@ test('settled days stay on the calendar in grey; a report saved before the net l
   render(<AnalystKalshiBook book={parsed({ past, dates: [legacy], groups: [] })} />);
   const calendar = screen.getByRole('table', { name: 'Settlement calendar' });
   const [settled, open] = within(calendar).getAllByRole('button').filter(cell => /Metals/.test(cell.textContent));
-  expect(settled).toHaveTextContent('Nov 303.1%Metals3.1');
+  expect(settled).toHaveTextContent('Nov 303.1%(3.1%)Metals3.1');
   expect(settled.closest('td')).toHaveClass('is-past');
   expect(within(settled).getByText('3.1%')).toHaveClass('is-muted');
   expect(open).toHaveTextContent('44.1%Metals4.1');
   expect(screen.getByRole('table', { name: 'Fri, Dec 4 bets' })).toHaveTextContent('Metals4.1%$507');
+});
+
+test('inside the Analyst window the Account panel takes a fifth of the bets panel and the window moves right by it', () => {
+  const frame = { left: 415, right: 1313, top: 9, height: 918, width: 898, bottom: 927 };
+  const rect = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function measured() {
+    return this.classList.contains('analyst-panel') ? frame : { left: 0, right: 0, top: 0, height: 0, width: 0, bottom: 0 };
+  });
+  const width = window.innerWidth;
+  window.innerWidth = 1728;
+  const { container, unmount } = render(<div className="dashboard-workspace-window"><div className="analyst-panel"><article><AnalystKalshiBook book={parsed()} /></article></div></div>);
+  const [left, right] = container.querySelectorAll('.analyst-panel > aside.analyst-book-rail');
+  // 395 a side becomes 474 and 316; the outer edges stay where they were.
+  expect(left).toHaveStyle({ left: '8px', width: '474px' });
+  expect(right).toHaveStyle({ left: '1404px', width: '316px' });
+  const frameWindow = container.querySelector('.dashboard-workspace-window');
+  expect(frameWindow.style.getPropertyValue('--analyst-window-shift')).toBe('79px');
+  unmount();
+  expect(frameWindow.style.getPropertyValue('--analyst-window-shift')).toBe('');
+  window.innerWidth = width;
+  rect.mockRestore();
 });
 
 test('with room either side of the Analyst window the bankroll docks left and the bets right; without it they read in the report', () => {

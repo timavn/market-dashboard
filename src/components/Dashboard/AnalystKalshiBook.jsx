@@ -67,17 +67,44 @@ export function settlementCalendar(dates, now = today()) {
 const WAY_TONE = { LONG: 'is-positive', SHORT: 'is-negative' };
 /** A day's net share of the roll; a report saved before the net limit carries only the gross. */
 const netOf = entry => (isNum(entry?.netPct) ? entry.netPct : entry?.pct ?? null);
-/** A day's categories, the net side's first, largest first within a side. */
-const sectionsOf = (entry, separateLabel) => [...(entry?.sections || [])].filter(section => section.label !== separateLabel)
-  .sort((left, right) => (left.side === entry.side ? 0 : 1) - (right.side === entry.side ? 0 : 1) || (right.pct || 0) - (left.pct || 0));
+const sideFirst = side => (left, right) => (left.side === side ? 0 : 1) - (right.side === side ? 0 : 1) || (right.pct || 0) - (left.pct || 0);
+// A line's direction; a report saved before lines carried one reads it from the strike and what was bought.
+const LINE_WAY = { greater: ['LONG', 'SHORT'], greater_or_equal: ['LONG', 'SHORT'], less: ['SHORT', 'LONG'], less_or_equal: ['SHORT', 'LONG'] };
+const wayOfLine = line => (['LONG', 'SHORT'].includes(line.direction) ? line.direction : LINE_WAY[line.strikeType]?.[line.side === 'YES' ? 0 : 1] || null);
+/** One market's bet on a day as a row per side: a market held both ways reads once long and once short. */
+const partsOf = (bet) => {
+  if (bet.direction !== 'MIXED' || !bet.lines?.length) return [{ market: bet.market, side: ['LONG', 'SHORT'].includes(bet.direction) ? bet.direction : null, pct: bet.pct, cost: bet.cost }];
+  const parts = new Map();
+  bet.lines.forEach((line) => {
+    const side = wayOfLine(line);
+    const part = parts.get(side) || { market: bet.market, side, pct: 0, cost: 0 };
+    parts.set(side, { ...part, pct: part.pct + (line.pct || 0), cost: part.cost + (line.cost || 0) });
+  });
+  return [...parts.values()];
+};
 /**
- * The third tier: the markets inside one of a day's categories, read from the bets (open bets only; a settled day keeps
- * its categories but not its markets). A category's side is its lines' side, so a bet joins the category of its direction.
+ * A day's categories, each once: its net (longs less shorts, undirected bets added) in its larger side's colour, the
+ * day's net side first and the largest first; under each, its markets by side (open bets only; a settled day keeps its
+ * categories but not its markets). User-specified 2026-12-07.
  */
-const marketsOf = (groups, day, section) => (groups || []).filter(group => group.label === section.label)
-  .flatMap(group => group.bets || [])
-  .filter(bet => bet.day === day && (section.side ? bet.direction === section.side : !['LONG', 'SHORT'].includes(bet.direction)))
-  .sort((left, right) => (right.pct || 0) - (left.pct || 0));
+const categoriesOf = (entry, groups, separateLabel) => {
+  if (!entry) return [];
+  const labels = new Map();
+  (entry?.sections || []).filter(section => section.label !== separateLabel).forEach((section) => {
+    const own = labels.get(section.label) || { label: section.label, LONG: 0, SHORT: 0, flat: 0, buys: new Set() };
+    own[section.side === 'LONG' || section.side === 'SHORT' ? section.side : 'flat'] += section.pct || 0;
+    own.buys.add(section.buy || null);
+    labels.set(section.label, own);
+  });
+  return [...labels.values()].map((own) => {
+    const side = own.LONG > own.SHORT ? 'LONG' : own.SHORT > own.LONG ? 'SHORT' : null;
+    const markets = (groups || []).filter(group => group.label === own.label).flatMap(group => group.bets || [])
+      .filter(bet => bet.day === entry.day)
+      // A market held both ways keeps its two sides together, the category's side first; markets run by their lead row.
+      .map(bet => partsOf(bet).sort(sideFirst(side))).sort((left, right) => sideFirst(side)(left[0], right[0])).flat();
+    return { label: own.label, side, pct: Math.abs(own.LONG - own.SHORT) + own.flat, buy: own.buys.size === 1 ? [...own.buys][0] : null, markets };
+  }).sort(sideFirst(entry.side));
+};
 const tenth = value => (isNum(value) ? value.toFixed(1) : 'N/A');
 
 function Square({ cell, first, limits, roll, groups, selected, onSelect }) {
@@ -89,21 +116,39 @@ function Square({ cell, first, limits, roll, groups, selected, onSelect }) {
   const over = !past && isNum(entry?.netPct) && net > perDatePct + 0.05;
   const toneOf = side => (past ? 'is-muted' : WAY_TONE[side] || 'is-muted');
   const apart = entry?.separate > 0 && roll ? (entry.separate / roll) * 100 : null;
-  const body = <div className="analyst-book__square">
+  // A day with more lines than its square holds gets an arrow in its top right corner: opened, the square runs down
+  // over the days beneath it, on top of them (user-specified 2026-12-07).
+  const square = useRef(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const node = square.current;
+    if (!node || open) return undefined;
+    const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    watch?.observe(node);
+    return () => watch?.disconnect();
+  }, [open, entry, groups]);
+  const body = <div className="analyst-book__square" ref={square}>
     <span className="analyst-book__date">{label}</span>
-    {(entry || !past) && <strong className={`analyst-book__net ${toneOf(entry?.side)}`}>{share(net ?? 0)}</strong>}
+    {/* The day's net, then what it holds in all (the gross) in brackets. */}
+    {(entry || !past) && <span><strong className={`analyst-book__net ${toneOf(entry?.side)}`}>{share(net ?? 0)}</strong>
+      {entry && isNum(entry.netPct) && entry.pct > 0 && <span className="analyst-book__gross">({share(entry.pct)})</span>}</span>}
     {isNum(apart) && <span className={`analyst-book__in is-tier2 ${past ? 'is-muted' : apart > separatePct + 0.05 ? 'is-negative' : ''}`}>
       <span>{separateLabel}</span><span>{apart.toFixed(1)}</span></span>}
-    {sectionsOf(entry, separateLabel).map(section => <React.Fragment key={`${section.label}-${section.side}`}>
+    {categoriesOf(entry, groups, separateLabel).map(section => <React.Fragment key={section.label}>
       <span className={`analyst-book__in is-tier2 ${toneOf(section.side)}`}><span>{section.label}</span><span>{tenth(section.pct)}</span></span>
-      {marketsOf(groups, day, section).map(bet => <span key={bet.marketId || bet.market} className={`analyst-book__in is-tier3 ${toneOf(section.side)}`}>
+      {section.markets.map(bet => <span key={`${bet.market}-${bet.side}`} className={`analyst-book__in is-tier3 ${toneOf(bet.side)}`}>
         <span>{bet.market}</span><span>{tenth(bet.pct)}</span></span>)}
     </React.Fragment>)}
   </div>;
   // Every day is a button: one with nothing settling opens to say so. The square never grows with what it holds.
   return <td className={['analyst-book__day', past && 'is-past', cell.today && 'is-today', selected && 'is-selected',
-    over && (entry.side === 'LONG' ? 'is-over-long' : 'is-over-short')].filter(Boolean).join(' ')}>
+    over && (entry.side === 'LONG' ? 'is-over-long' : 'is-over-short'), long && open && 'is-open'].filter(Boolean).join(' ')}>
     <button type="button" className="analyst-book__pick" aria-pressed={selected} aria-label={`Show ${fullDay(day)}`} onClick={() => onSelect(day)}>{body}</button>
+    {long && <button type="button" className="analyst-book__more" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${fullDay(day)}`}
+      onClick={() => setOpen(value => !value)}>{open ? '▴' : '▾'}</button>}
   </td>;
 }
 
@@ -122,10 +167,10 @@ function DayDetail({ day, entry, limits, roll, groups, past }) {
   return <table className="analyst-book__detail" aria-label={`${fullDay(entry.day)} bets`}>
     <thead><tr><th scope="col">{fullDay(entry.day)}</th><th /><th scope="col" className={toneOf(entry.side)}>{share(netOf(entry))}</th><th /></tr></thead>
     <tbody>
-      {sectionsOf(entry, limits.separateLabel).map(section => <React.Fragment key={`${section.label}-${section.side}`}>
+      {categoriesOf(entry, groups, limits.separateLabel).map(section => <React.Fragment key={section.label}>
         <tr className={`is-tier2 ${toneOf(section.side)}`}>
-          <td>{section.label}</td><td>{SIDE[section.buy]?.[0] || WAY[section.side]?.[0] || ''}</td><td>{share(section.pct)}</td><td>{dollars(section.pct)}</td></tr>
-        {marketsOf(groups, entry.day, section).map(bet => <tr key={bet.marketId || bet.market} className={`is-tier3 ${toneOf(section.side)}`}>
+          <td>{section.label}</td><td>{SIDE[section.buy]?.[0] || ''}</td><td>{share(section.pct)}</td><td>{dollars(section.pct)}</td></tr>
+        {section.markets.map(bet => <tr key={`${bet.market}-${bet.side}`} className={`is-tier3 ${toneOf(bet.side)}`}>
           <td>{bet.market}</td><td /><td>{share(bet.pct)}</td><td>{money(bet.cost)}</td></tr>)}
       </React.Fragment>)}
       {isNum(apart) && <tr className="is-tier2 is-muted"><td>{limits.separateLabel}</td><td /><td>{share(apart)}</td><td>{money(entry.separate)}</td></tr>}
@@ -143,6 +188,10 @@ const Row = ({ className, label, title, buy, contracts, avg, mark, pnl, pays, ro
 const RAIL_MIN_WIDTH = 360;
 const RAIL_MAX_WIDTH = 480;
 const GAP = 12;
+// The calendar panel takes a fifth of the bets panel's width, and the Analyst window moves right by that much so the
+// three still fill the same span (user-specified 2026-12-07).
+const ACCOUNT_SHARE = 0.2;
+const SHIFT = '--analyst-window-shift';
 const MARGIN = 8;
 // One book docks at a time: the newest report's, when a chat holds more than one.
 const books = [];
@@ -171,10 +220,23 @@ function useRails(anchor) {
       setRails(null);
       return undefined;
     }
+    const frameWindow = host.closest('.dashboard-workspace-window');
+    let shifted = 0;
+    const shiftWindow = shift => {
+      shifted = frameWindow ? shift : 0;
+      if (shift) frameWindow?.style.setProperty(SHIFT, `${shift}px`);
+      else frameWindow?.style.removeProperty(SHIFT);
+    };
     const place = () => {
       const frame = host.getBoundingClientRect();
-      const room = Math.min(frame.left, window.innerWidth - frame.right) - GAP - MARGIN;
-      const next = room >= RAIL_MIN_WIDTH ? { host, width: Math.min(RAIL_MAX_WIDTH, Math.floor(room)), left: frame.left, right: frame.right,
+      // Measured as if the window sat centred: the shift this hook applied comes back out.
+      const left = frame.left - shifted;
+      const right = frame.right - shifted;
+      const room = Math.min(left, window.innerWidth - right) - GAP - MARGIN;
+      const width = Math.min(RAIL_MAX_WIDTH, Math.floor(room));
+      const shift = room >= RAIL_MIN_WIDTH && frameWindow ? Math.round(width * ACCOUNT_SHARE) : 0;
+      shiftWindow(shift);
+      const next = room >= RAIL_MIN_WIDTH ? { host, accountWidth: width + shift, betsWidth: width - shift, left: left + shift, right: right + shift,
         top: frame.top, height: frame.height } : null;
       setRails(current => (current && next && Object.keys(next).every(key => current[key] === next[key]) ? current : next));
     };
@@ -186,6 +248,7 @@ function useRails(anchor) {
     return () => {
       resized?.disconnect();
       window.removeEventListener('resize', place);
+      shiftWindow(0);
     };
   }, [anchor, newest]);
   return rails;
@@ -282,12 +345,12 @@ export default function AnalystKalshiBook({ book }) {
   </table></div> : <p className="analyst-book__foot analyst-book__empty">No open bets.</p>;
   if (!rails) return <section ref={anchor} className="analyst-book" aria-label="Account">{figures}{settling}{ledger}</section>;
   const rail = (side, left) => ({ className: `analyst-book-rail analyst-book-rail--${side}`,
-    style: { left, top: rails.top, width: rails.width, maxHeight: rails.height, ...(side === 'account' ? { height: rails.height } : {}) } });
+    style: { left, top: rails.top, width: side === 'account' ? rails.accountWidth : rails.betsWidth, maxHeight: rails.height, ...(side === 'account' ? { height: rails.height } : {}) } });
   // The anchor holds the book's place in the report and hides the Bankroll heading above it.
   return <>
     <span ref={anchor} className="analyst-book-anchor" hidden />
     {createPortal(<>
-      <aside {...rail('account', rails.left - GAP - rails.width)} aria-label="Account">
+      <aside {...rail('account', rails.left - GAP - rails.accountWidth)} aria-label="Account">
         <div className="analyst-prediction-report analyst-book">{figures}{settling}</div>
       </aside>
       <aside {...rail('bets', rails.right + GAP)} aria-label="Open bets">

@@ -512,21 +512,36 @@ test('the Z column joins Tick, Trade and Trend on top, each over one volume wind
     <tbody><Row node={rowNode}>{rowNode.children.map((node, index) => <Cell key={index} node={node}>{values[index]}</Cell>)}</Row></tbody>
   </Table>);
   expect(container.querySelector('.analyst-table-frame')).toHaveClass('has-z');
-  expect(container.querySelectorAll('col')).toHaveLength(8);
-  const [top, under] = container.querySelectorAll('tbody tr');
-  // Market and the cells after Trend run the full height; Z, Tick, Trade and Trend take the top half.
-  expect([...top.children].map(cell => [cell.className, cell.rowSpan])).toEqual([['', 2], ['analyst-prediction-z-cell', 1],
+  expect(container.querySelector('.analyst-table-frame')).toHaveClass('has-row-labels');
+  // A label column after Market names each row.
+  expect(container.querySelectorAll('col')).toHaveLength(9);
+  expect([...container.querySelectorAll('th')].map(th => th.textContent)).toEqual(['Market', '', 'Z', 'Tick', 'Trade', 'Trend', 'Price and Risk Range', 'Structure', 'Status']);
+  const [top, keys, under] = container.querySelectorAll('tbody tr');
+  expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
+  // Market and the cells after Trend run the full height; Signal, Z, Tick, Trade and Trend take the top row.
+  expect([...top.children].map(cell => [cell.className, cell.rowSpan])).toEqual([['', 3], ['analyst-prediction-row-label', 1], ['analyst-prediction-z-cell', 1],
     ['analyst-prediction-bias-cell', 1], ['analyst-prediction-bias-cell', 1], ['analyst-prediction-bias-cell', 1],
-    ['analyst-prediction-range-cell', 2], ['analyst-prediction-structure-cell', 2], ['analyst-prediction-as-of-cell', 2]]);
-  const z = top.children[1];
+    ['analyst-prediction-range-cell', 3], ['analyst-prediction-structure-cell', 3], ['analyst-prediction-as-of-cell', 3]]);
+  expect(top.children[1]).toHaveTextContent(/^Signal$/);
+  const z = top.children[2];
   expect(z).toHaveTextContent(/^−2\.3$/);
   expect(z).toHaveAttribute('title', 'Z-score -2.3 vs. the prior 20 daily closes');
   expect(z.querySelector('.analyst-prediction-z--stretched')).toHaveTextContent('−2.3');
-  // One volume window to a cell, under Z, Tick, Trade and Trend.
+  // The window keys, then one volume reading to a cell, under Z, Tick, Trade and Trend.
+  expect([...keys.children].map(cell => cell.textContent)).toEqual(['', '1D', '15D', '30D', '90D']);
   expect([...under.children].map(cell => [cell.className, cell.colSpan, cell.textContent])).toEqual([
-    ['analyst-prediction-volume-cell is-window', 1, '1D−36%'], ['analyst-prediction-volume-cell is-window', 1, '15D−31%'],
-    ['analyst-prediction-volume-cell is-window', 1, '30D−30%'], ['analyst-prediction-volume-cell is-window', 1, '90D−33%']]);
-  expect(under.children[0]).toHaveAttribute('title', 'USO volume on 2026-10-27 vs the prior session and its 15-, 30- and 90-day averages');
+    ['analyst-prediction-row-label', 1, 'Volume'],
+    ['analyst-prediction-volume-cell is-window', 1, '−36%'], ['analyst-prediction-volume-cell is-window', 1, '−31%'],
+    ['analyst-prediction-volume-cell is-window', 1, '−30%'], ['analyst-prediction-volume-cell is-window', 1, '−33%']]);
+  expect(under.children[1]).toHaveAttribute('title', 'USO volume on 2026-10-27 vs the prior session and its 15-, 30- and 90-day averages');
+  // With price changes on the board, a Price row sits between the keys and Volume.
+  const pricedNode = { tagName: 'tr', children: values.map((value, index) => ({ tagName: 'td', children: [text(index === 5 ? 'VOL(-36;-31;-30;-33;2026-10-27;USO;;+0.3;-2.1;;+11.0)' : value)] })) };
+  const priced = render(<table><tbody><Row node={pricedNode}>{pricedNode.children.map((node, index) => <Cell key={index} node={node}>x</Cell>)}</Row></tbody></table>).container;
+  expect([...priced.querySelectorAll('tbody tr')].map(row => [...row.children].filter(cell => !cell.rowSpan || cell.rowSpan === 1).map(cell => cell.textContent)).slice(1)).toEqual([
+    ['', '1D', '15D', '30D', '90D'], ['Price', '+0.3%', '−2.1%', 'N/A', '+11.0%'], ['Volume', '−36%', '−31%', '−30%', '−33%']]);
+  expect(priced.querySelector('tbody tr td').rowSpan).toBe(4);
+  expect([...priced.querySelectorAll('.analyst-prediction-volume__price')].map(price => price.className.replace('analyst-prediction-volume__price', '').trim()))
+    .toEqual(['is-on', 'is-against', '', 'is-on']);
   expect(container).not.toHaveTextContent(/Z\(|VOL\(/);
 });
 
@@ -708,7 +723,7 @@ describe('Kalshi lines open from the board rows', () => {
     expect([...boardLines(`${markdown}\n\n${fence}analyst-lines\n${JSON.stringify({ markets: [cpi] })}\n${fence}`).markets.keys()]).toEqual(['WTI', 'CPI YoY']);
   });
 
-  it('stacks book over curve in the market cell and opens each under the row; the lines block keeps only unlisted markets', () => {
+  it('keeps the setup shading on the market cell and draws no order book or curve, on the row or from the lines block', () => {
     ReactMarkdown.renderSpy.mockClear();
     render(<AnalystPredictionReport markdown="## Oil" />);
     const { td: Cell, tr: Row, table: Table, pre: Pre } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
@@ -723,28 +738,14 @@ describe('Kalshi lines open from the board rows', () => {
       <thead><Row node={headNode}>{headers.map(value => <th key={value}>{value}</th>)}</Row></thead>
       <tbody><Row node={rowNode}>{rowNode.children.map((node, index) => <Cell key={index} node={node}>{values[index]}</Cell>)}</Row></tbody>
     </Table></BoardLinesContext.Provider>);
-    expect(container.querySelector('.analyst-table-frame')).toHaveClass('has-lines');
     const cell = container.querySelector('td.analyst-board-market');
     expect(cell).toHaveClass('is-shade-short');
-    // The switch reads Book | Curve; the name follows it in the DOM (CSS sets it above).
-    expect(cell).toHaveTextContent(/^BookCurveWTI$/);
-    expect([...cell.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['WTI order book', 'WTI settlement curve']);
+    expect(cell).toHaveTextContent(/^WTI$/);
+    expect(container.querySelectorAll('button')).toHaveLength(0);
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
-    fireEvent.click(within(cell).getByRole('button', { name: 'WTI settlement curve' }));
-    const detail = container.querySelector('tr.analyst-board-detail--curve > td');
-    expect(detail.colSpan).toBe(4);
-    expect(within(detail).getByRole('figure', { name: 'WTI settlement curve' })).toBeInTheDocument();
-    fireEvent.click(within(cell).getByRole('button', { name: 'WTI order book' }));
-    expect(screen.getByRole('table', { name: 'WTI Kalshi lines' })).toBeInTheDocument();
-    // Book first, then the curve.
-    expect([...container.querySelector('.analyst-table-frame > table > tbody').children].map(row => row.className))
-      .toEqual(['', 'analyst-board-detail', 'analyst-board-detail analyst-board-detail--curve']);
 
     const code = { tagName: 'code', properties: { className: ['language-analyst-lines'] }, children: [text(JSON.stringify({ markets: [wti, brent] }))] };
-    const { container: lines } = render(<BoardLinesContext.Provider value={board}><Pre node={{ children: [code] }} /></BoardLinesContext.Provider>);
-    expect([...lines.querySelectorAll('.analyst-lines__name')].map(name => name.textContent)).toEqual(['Brent']);
-    const { container: none } = render(<BoardLinesContext.Provider value={{ markets: new Map([['WTI', wti], ['Brent', brent]]) }}>
-      <Pre node={{ children: [code] }} /></BoardLinesContext.Provider>);
+    const { container: none } = render(<BoardLinesContext.Provider value={board}><Pre node={{ children: [code] }} /></BoardLinesContext.Provider>);
     expect(none).toBeEmptyDOMElement();
   });
 });

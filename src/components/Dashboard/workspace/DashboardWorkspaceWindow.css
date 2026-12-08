@@ -58,6 +58,13 @@
   --analyst-inbox-width: 380px;
 }
 
+/* While a review's Account and bets panels dock beside it, the window sits right of centre by the width the
+   wider Account panel takes from the bets panel (user-specified 2026-12-07). Twice the shift on the left edge
+   moves a window centred by auto margins once. */
+.dashboard-shell.dashboard-shell--modern-grid .dashboard-workspace-window--analyst {
+  left: calc(var(--dashboard-window-edge) + 2 * var(--analyst-window-shift, 0px)) !important;
+}
+
 /* A Predictive Markets board with Structure needs about 845px of table; the window grows to fit it, never shrinks. */
 /* A Predictive Markets Review takes that width from its first loading frame, so the window and its Sources
    menu never jump when the board arrives (user-specified 2026-11-19). */

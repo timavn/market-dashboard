@@ -167,9 +167,19 @@
 .analyst-prediction-report .is-range-board.has-structure.has-z col:nth-child(6) { width: 29.9%; }
 .analyst-prediction-report .is-range-board.has-structure.has-z col:nth-child(7) { width: 17%; }
 .analyst-prediction-report .is-range-board.has-structure.has-z col:nth-child(8) { width: 17.7%; }
+/* With the row-label column after Market (2026-12-07): its width comes out of Market, the range and Status. */
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(1) { width: 11.4%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(2) { width: 6.2%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(3) { width: 5.2%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(4) { width: 6.2%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(5),
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(6) { width: 5.9%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(7) { width: 26.5%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(8) { width: 17%; }
+.analyst-prediction-report .is-range-board.has-structure.has-z.has-row-labels col:nth-child(9) { width: 15.7%; }
 /* Column labels read centered; Market stays left-aligned with its rows. */
 .analyst-panel-v2 .analyst-prediction-report .is-range-board th:not(:first-child) { text-align: center; }
-/* Boards with Structure center the Market column too: heading, name and the book and curve buttons under it (2026-11-16). */
+/* Boards with Structure center the Market column too: heading and name (2026-11-16). */
 .analyst-panel-v2 .analyst-prediction-report .is-range-board.has-structure :is(th, td):first-child { text-align: center; }
 /* Structure: today's moves, then each run count with its sessions oldest to today, then the all-time high, all centered. */
 .analyst-panel-v2 .analyst-prediction-report td.analyst-prediction-structure-cell { text-align: center; }
@@ -235,6 +245,12 @@
 /* One window to a cell, centered under its column: the rule between windows stays, the first cell's left edge doesn't. */
 .analyst-panel-v2 .analyst-prediction-report .is-range-board td.analyst-prediction-volume-cell.is-window { text-align: center; }
 .analyst-prediction-volume__key { color: var(--dashboard-muted-text, #667085); }
+/* The labelled board: a narrow column after Market names each row, and every window reading has its own cell. */
+.analyst-panel-v2 .analyst-prediction-report .is-range-board :is(td, th).analyst-prediction-row-label { padding: 0 5px; text-align: left; vertical-align: middle;
+  font-size: 9px; font-weight: 500; line-height: 13px; color: var(--dashboard-muted-text, #667085); white-space: nowrap; }
+.analyst-panel-v2 .analyst-prediction-report .is-range-board tr.analyst-prediction-volume-row.is-keys td { background: var(--analyst-surface-muted, #f4f6f8); font-size: 9px; line-height: 12px; }
+.analyst-panel-v2 .analyst-prediction-report .is-range-board.has-row-labels td.analyst-prediction-volume-cell.is-window { line-height: 14px; font-variant-numeric: tabular-nums; }
+.analyst-prediction-report .is-range-board.has-row-labels .analyst-prediction-volume__window { padding: 0; border-left: 0; }
 .analyst-prediction-volume__value, .analyst-prediction-volume__price { color: var(--analyst-ink, #172033); white-space: nowrap; }
 .analyst-prediction-volume__price.is-on { color: var(--dashboard-positive, #059669); }
 .analyst-prediction-volume__price.is-against { color: var(--dashboard-negative, #dc2626); }
@@ -248,20 +264,16 @@
 /* One-line price-in-range bar (AnalystPredictionRangeBar). */
 .analyst-range-bar {
   display: grid;
-  grid-template-columns: auto minmax(24px, 1fr) auto auto;
+  grid-template-columns: auto minmax(24px, 1fr) auto;
   grid-template-rows: 13px 12px 14px 13px;
   column-gap: 5px;
   align-items: center;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.analyst-range-bar__end, .analyst-range-bar__position { grid-row: 2; color: var(--dashboard-muted-text, #667085); }
+.analyst-range-bar__end { grid-row: 2; color: var(--dashboard-muted-text, #667085); }
 .analyst-range-bar__end--low { grid-column: 1; }
 .analyst-range-bar__end--high { grid-column: 3; }
-.analyst-range-bar__position { grid-column: 4; min-width: 26px; text-align: right; }
-.analyst-range-bar__position.is-top { color: var(--dashboard-positive, #059669); }
-.analyst-range-bar__position.is-bottom { color: var(--dashboard-negative, #dc2626); }
-.analyst-range-bar__position.is-middle { color: var(--analyst-ink, #172033); }
 .analyst-range-bar__price { grid-row: 1; line-height: 13px; font-weight: 500; }
 .analyst-range-bar__price--below { grid-column: 1; color: var(--dashboard-negative, #dc2626); }
 .analyst-range-bar__price--above { grid-column: 3; justify-self: end; color: var(--dashboard-positive, #059669); }
@@ -423,9 +435,8 @@ table[aria-label="Correlation with the US Dollar"] .analyst-drivers__name-col { 
 /* CPI nowcast values (not headings): Low red, Base as is, High green. */
 .analyst-panel-v2 .analyst-prediction-report .is-nowcast td:nth-child(4):not(.is-na) { color: var(--dashboard-negative, #dc2626); }
 .analyst-panel-v2 .analyst-prediction-report .is-nowcast td:nth-child(6):not(.is-na) { color: var(--dashboard-positive, #059669); }
-/* CPI and GDP rows are one line tall: every cell centred both ways, the market's name beside its Book | Curve switch. */
+/* CPI and GDP rows are one line tall: every cell centred both ways. */
 .analyst-panel-v2 .analyst-prediction-report .is-nowcast :is(th, td) { text-align: center; vertical-align: middle; }
-.analyst-prediction-report .is-nowcast col:nth-child(1) { width: 22%; }
 .analyst-prediction-report .is-nowcast .analyst-board-market__body { flex-direction: row; justify-content: center; gap: 8px; }
 .analyst-prediction-report .is-nowcast .analyst-board-market__name { order: -1; white-space: nowrap; }
 
@@ -527,7 +538,6 @@ table[aria-label="Correlation with the US Dollar"] .analyst-drivers__name-col { 
 .analyst-panel-v2 .analyst-prediction-report .analyst-table-frame td.analyst-board-market.is-shade-short { background: #fde8e8; }
 .analyst-panel-v2 .analyst-prediction-report .analyst-table-frame td.analyst-board-market.is-shade-long { background: #e3f5ec; }
 /* The market column widens for the buttons; boards with Structure and Z set every table's widths above. */
-.analyst-prediction-report .is-range-board.has-lines:not(.has-structure.has-z) col:nth-child(1) { width: 15%; }
 .analyst-panel-v2 .analyst-prediction-report .analyst-table-frame td.analyst-board-market { padding-left: 4px; padding-right: 4px; }
 .analyst-board-market__name { overflow-wrap: normal; word-break: normal; hyphens: none; }
 /* Opened under its board row, full width; the book scrolls sideways inside it when the panel is narrow. */
@@ -617,12 +627,12 @@ line.analyst-curve__tie { stroke: var(--level); stroke-width: 1; stroke-dasharra
 
 /* Bankroll: the room left, a calendar of uniform squares for what settles each day, and the bets by category, market and line. */
 .analyst-book { margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
-.analyst-book__figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 10px;
+.analyst-book__figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 6px;
   border-top: 1px solid var(--analyst-border, #dbe1e8); border-left: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-book__figure { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; padding: 4px 8px; white-space: nowrap; overflow: hidden;
+.analyst-book__figure { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; padding: 1px 6px; line-height: 14px; white-space: nowrap; overflow: hidden;
   border-right: 1px solid var(--analyst-border, #dbe1e8); border-bottom: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-book__figure dt { font-size: 11px; color: var(--dashboard-muted-text, #667085); }
-.analyst-book__figure dd { margin: 0; font-size: 12px; font-weight: 400; color: var(--analyst-ink, #172033); }
+.analyst-book__figure dt { font-size: 10px; line-height: 14px; color: var(--dashboard-muted-text, #667085); }
+.analyst-book__figure dd { margin: 0; font-size: 11px; line-height: 14px; font-weight: 400; color: var(--analyst-ink, #172033); }
 .analyst-book__foot { font-size: 12px; color: var(--dashboard-muted-text, #667085); margin: 0 0 8px; }
 .analyst-book__empty { padding: 8px 0; }
 .analyst-book__scroll { overflow-x: auto; }
@@ -630,28 +640,40 @@ line.analyst-curve__tie { stroke: var(--level); stroke-width: 1; stroke-dasharra
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar th { padding: 3px 8px; font-size: 11px; font-weight: 400; text-align: left; color: var(--dashboard-muted-text, #667085);
   background: #f8fafc; border: 1px solid var(--analyst-border, #dbe1e8); }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar td.analyst-book__day { padding: 0; vertical-align: top; overflow: visible; border: 1px solid var(--analyst-border, #dbe1e8); }
-.analyst-book__square { display: flex; flex-direction: column; flex: 1; min-width: 0; box-sizing: border-box; min-height: 74px; padding: 3px 5px 4px;
-  overflow: hidden; font-size: 11px; line-height: 14px; white-space: nowrap; text-align: left; color: var(--analyst-ink, #172033); }
+.analyst-book__square { display: flex; flex-direction: column; flex: 1; min-width: 0; box-sizing: border-box; min-height: 74px; padding: 2px 5px 2px;
+  overflow: hidden; font-size: 11px; line-height: 12px; white-space: nowrap; text-align: left; color: var(--analyst-ink, #172033); }
 .analyst-book__pick { display: flex; align-items: flex-start; width: 100%; height: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .analyst-book__pick:focus-visible { outline: 2px solid var(--dashboard-accent, #2563eb); outline-offset: -2px; }
 .analyst-book__day.is-selected { box-shadow: inset 0 0 0 1px var(--dashboard-accent, #2563eb); }
-.analyst-book__day.is-over-short { background: #fde8e8; }
-.analyst-book__day.is-over-long { background: #e3f5ec; }
-.analyst-book__date { margin-bottom: 2px; font-size: 10px; line-height: 12px; color: var(--dashboard-muted-text, #667085); }
+/* A day over its limit keeps its white background and takes a red outline, drawn like the selected day's blue one
+   (user-specified 2026-12-07); picked, it shows the blue inside the red. */
+.analyst-book__day:is(.is-over-short, .is-over-long) { box-shadow: inset 0 0 0 1px var(--dashboard-negative, #dc2626); }
+.analyst-book__day.is-selected:is(.is-over-short, .is-over-long) { box-shadow: inset 0 0 0 1px var(--dashboard-negative, #dc2626), inset 0 0 0 2px var(--dashboard-accent, #2563eb); }
+.analyst-book__date { margin-bottom: 0; font-size: 10px; line-height: 11px; color: var(--dashboard-muted-text, #667085); }
 .analyst-book__day.is-past .analyst-book__date { color: #b6bdc8; }
 .analyst-book__day.is-today .analyst-book__date { color: var(--analyst-ink, #172033); font-weight: 600; }
 .analyst-book__net { font-size: 12px; font-weight: 600; }
 .analyst-book__net.is-muted { font-weight: 400; }
-.analyst-book__in { display: flex; justify-content: space-between; gap: 4px; font-size: 10px; line-height: 13px; }
+.analyst-book__gross { margin-left: 1.5px; font-size: 12px; font-weight: 400; color: var(--analyst-ink, #172033); }
+.analyst-book__in { display: flex; justify-content: space-between; gap: 4px; font-size: 10px; line-height: 11px; }
 /* Three tiers, indented like a scope: the day's net, its categories one character in, their markets two. */
 .analyst-book__in.is-tier2 { padding-left: 1ch; }
 .analyst-book__in.is-tier3 { padding-left: 2ch; }
+/* The numbers step in like the names: a category's sits one space left of its markets'. */
+.analyst-book__in.is-tier2 > span:last-child { padding-right: 1ch; }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__detail tr.is-tier2 td:first-child { padding-left: calc(10px + 1ch); }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__detail tr.is-tier3 td:first-child { padding-left: calc(10px + 2ch); }
 /* Static squares: a cell keeps its size whatever it holds; what does not fit is cut, and the detail lists it all. */
 .analyst-panel-v2 .analyst-prediction-report table.analyst-book__calendar td.analyst-book__day { position: relative; height: 74px; }
 .analyst-book__day .analyst-book__pick { position: absolute; inset: 0; overflow: hidden; }
 .analyst-book__day .analyst-book__square { min-height: 0; height: 100%; overflow: hidden; }
+/* A day with more lines than fit: the arrow in its top right corner runs the square down over the days beneath. */
+.analyst-book__more { position: absolute; top: 0; right: 0; z-index: 6; width: 14px; height: 13px; padding: 0; border: 0; background: none;
+  font-size: 9px; line-height: 13px; color: var(--dashboard-muted-text, #667085); cursor: pointer; }
+.analyst-book__more:hover { color: var(--analyst-ink, #172033); }
+.analyst-book__day.is-open .analyst-book__pick { bottom: auto; height: auto; min-height: 100%; overflow: visible; z-index: 5; background: #fff;
+  outline: 1px solid var(--dashboard-window-border, #85909c); box-shadow: var(--dashboard-window-shadow, 0 10px 30px rgb(46 54 64 / 16%)); }
+.analyst-book__day.is-open .analyst-book__square { height: auto; overflow: visible; }
 .analyst-book__detail-box { flex: none; height: 132px; margin: 0 0 10px; overflow-y: auto; }
 .analyst-panel-v2 .analyst-prediction-report .analyst-book__detail-box table.analyst-book__detail { margin: 0; }
 .analyst-book__in span:first-child { overflow: hidden; text-overflow: ellipsis; }
@@ -695,7 +717,7 @@ line.analyst-curve__tie { stroke: var(--level); stroke-width: 1; stroke-dasharra
 .analyst-book-rail--account .analyst-book__months { flex: 1; min-height: 0; margin: 0 0 10px; }
 .analyst-panel-v2 .analyst-book-rail--account table.analyst-book__calendar { height: 100%; margin: 0; }
 .analyst-book-rail--account .analyst-book__detail { flex: none; }
-.analyst-book-rail .analyst-book__square { padding: 3px 4px 4px; }
+.analyst-book-rail .analyst-book__square { padding: 2px 4px 2px; }
 .analyst-panel-v2 .analyst-book-rail table.analyst-book__calendar th { padding: 3px 4px; }
 .analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger { min-width: 0; }
 .analyst-panel-v2 .analyst-book-rail table.analyst-book__ledger :is(th, td) { padding: 4px 3px; }
