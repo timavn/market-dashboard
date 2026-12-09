@@ -14,7 +14,9 @@ export function parsePredictionDrivers(text) {
     const correlations = Array.isArray(value.correlations?.rows)
       ? { rows: value.correlations.rows.filter(row => row && typeof row.market === 'string'), asOf: value.correlations.asOf || null }
       : null;
-    return cells.length || volatility.length || correlations?.rows.length ? { cells, volatility, correlations } : null;
+    // Boards since 2026-12-08 also carry each market's expected moves.
+    const moves = Array.isArray(value.moves) ? value.moves.filter(row => row && typeof row.market === 'string') : [];
+    return cells.length || volatility.length || correlations?.rows.length || moves.length ? { cells, volatility, correlations, moves } : null;
   } catch {
     return null;
   }
@@ -89,6 +91,38 @@ function VolatilityTable({ rows }) {
   </table>;
 }
 
+// A premium (+) or discount (−) of one reading over another. It carries no colour: neither side is good or bad by itself.
+function Premium({ value }) {
+  const number = Number(value);
+  if (value === null || value === undefined || !Number.isFinite(number)) return <span className="is-muted">N/A</span>;
+  return <span className="analyst-driver__value">{`${number > 0 ? '+' : number < 0 ? '−' : ''}${Math.abs(number).toFixed(0)}%`}</span>;
+}
+
+const stacked = text => (text ? String(text).split(' · ').map(part => <span key={part} className="analyst-driver__stack">{part}</span>)
+  : <span className="is-muted">N/A</span>);
+
+// One-sigma moves to each Kalshi close: Kalshi's own ladder, the options market and the last month's realized
+// volatility over the same horizon, then the market's implied volatility against its realized volatility.
+function MovesTable({ rows }) {
+  return <table className="analyst-drivers__table" aria-label="Expected move">
+    <thead><tr><th>Expected move (1σ)</th><th>Close</th><th>Kalshi</th><th>Options</th><th>Realized</th>
+      <th className="is-number" title="Kalshi's move over the options market's">Kalshi / options</th>
+      <th className="is-number" title="Annualized implied volatility (the market's volatility index)">Implied vol</th>
+      <th className="is-number" title="Annualized volatility of the last 21 daily changes">Realized vol</th>
+      <th className="is-number" title="Implied volatility over realized: a premium (+) or discount (−)">Implied / realized</th></tr></thead>
+    <tbody>{rows.map((row, index) => <tr key={`${row.market}-${row.event || index}`}>
+      <td>{row.repeat ? <span className="is-muted">{row.market}</span> : row.market}
+        {row.gauge && <span className="analyst-driver__muted"> {row.gauge}</span>}</td>
+      <td>{row.event ? <>{row.event}{row.left && <span className="analyst-driver__muted"> {row.left}</span>}</> : <span className="is-muted">N/A</span>}</td>
+      <td>{stacked(row.kalshi)}</td><td>{stacked(row.options)}</td><td>{stacked(row.history)}</td>
+      <td className="is-number"><Premium value={row.vsOptions} /></td>
+      <td className="is-number">{row.repeat ? null : row.implied || <span className="is-muted">N/A</span>}</td>
+      <td className="is-number">{row.repeat ? null : row.realized || <span className="is-muted">N/A</span>}</td>
+      <td className="is-number">{row.repeat ? null : <Premium value={row.premium} />}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
 // Same heat rules as the dashboard USD correlation table: neutral up to |0.50|, colored beyond, outlined from |0.75|.
 export function correlationHeatClass(text) {
   const value = Number(String(text).replace('+', ''));
@@ -114,7 +148,7 @@ function CorrelationTable({ correlations }) {
 }
 
 export default function AnalystPredictionDrivers({ drivers }) {
-  const { cells = [], volatility = [], correlations = null } = drivers;
+  const { cells = [], volatility = [], correlations = null, moves = [] } = drivers;
   if (cells.length) {
     // Earlier saved layout: cells on the left, volatility on the right.
     return <div className="analyst-drivers has-volatility">
@@ -130,5 +164,6 @@ export default function AnalystPredictionDrivers({ drivers }) {
       && <div className="analyst-drivers__asof">vs USD as of {correlations.asOf}</div>}
     {volatility.length > 0 && <VolatilityTable rows={volatility} />}
     {correlations?.rows.length > 0 && <CorrelationTable correlations={correlations} />}
+    {moves.length > 0 && <MovesTable rows={moves} />}
   </div>;
 }

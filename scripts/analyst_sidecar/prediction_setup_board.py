@@ -217,6 +217,42 @@ def _sizing_block(members: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"markets": markets} if markets else None
 
 
+def _move_text(value: Any, unit: str, centre: Any = None) -> str:
+    """A one-sigma move: ±1.2% with its size in price units, or ±6.4 bp for yields."""
+    if not isinstance(value, (int, float)):
+        return NA
+    if unit == "bp":
+        return f"±{value:.1f} bp"
+    if not isinstance(centre, (int, float)):
+        return f"±{value:.1f}%"
+    move = centre * value / 100
+    return f"±{value:.1f}% · ±{move:,.0f}" if move >= 10 else f"±{value:.1f}% · ±{move:.2f}"
+
+
+def _moves_rows(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each market's expected move to its Kalshi closes: Kalshi's own, options over the same horizon, realized."""
+    rows = []
+    for row in members:
+        reading = row.get("expectedMove") or {}
+        unit = reading.get("unit") or "%"
+        level = lambda value: (f"{value:.0f} bp" if unit == "bp" else f"{value:.1f}%") if isinstance(value, (int, float)) else NA
+        head = {"market": row.get("label"), "implied": level(reading.get("implied")), "realized": level(reading.get("realized")),
+                "premium": reading.get("premiumPct"), "gauge": reading.get("gauge")}
+        events = reading.get("events") or []
+        if not events and not isinstance(reading.get("premiumPct"), (int, float)):
+            continue
+        for index, event in enumerate(events or [{}]):
+            hours = event.get("hours")
+            left = (f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.0f}d") if isinstance(hours, (int, float)) else None
+            rows.append({**(head if index == 0 else {"market": row.get("label"), "repeat": True}),
+                         "event": str(event.get("duration") or "").capitalize() or None, "left": left,
+                         "kalshi": _move_text(event.get("kalshi"), unit, event.get("centre")) if event else None,
+                         "options": _move_text(event.get("options"), unit, event.get("centre")) if event else None,
+                         "history": _move_text(event.get("realized"), unit, event.get("centre")) if event else None,
+                         "vsOptions": event.get("vsOptionsPct"), "vsHistory": event.get("vsRealizedPct")})
+    return rows
+
+
 def _driver_block(board: dict[str, Any], members: list[dict[str, Any]], section_label: str) -> dict[str, Any]:
     """Section-wide tables above the market table: volatility, then correlation with the US Dollar."""
     as_of = board.get("asOf")
@@ -250,6 +286,8 @@ def _driver_block(board: dict[str, Any], members: list[dict[str, Any]], section_
             dates.add(_short_date(corr.get("calculationDate")))
     clean = lambda item: {key: value for key, value in item.items() if value not in (None, "")}
     block = {"volatility": [clean(item) for item in volatility]}
+    if moves := _moves_rows(members):
+        block["moves"] = [clean(item) for item in moves]
     if correlations:
         block["correlations"] = {"rows": correlations,
                                  **({"asOf": f"{dates.pop()} close"} if len(dates) == 1 and DASH not in dates else {})}
@@ -793,7 +831,7 @@ def render_setup_board(board: dict[str, Any]) -> str:
                 lines += _fenced("analyst-research", block)
             continue
         drivers = _driver_block(board, members, label)
-        if drivers["volatility"] or drivers.get("correlations"):
+        if drivers["volatility"] or drivers.get("correlations") or drivers.get("moves"):
             lines += ["```analyst-drivers", json.dumps(drivers, ensure_ascii=False, separators=(",", ":")), "```", ""]
         table = []
         dollar = _dollar_row(board.get("usd"))

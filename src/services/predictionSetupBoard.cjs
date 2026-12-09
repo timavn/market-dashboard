@@ -7,6 +7,7 @@ const { PRODUCTS: MORNING_PRODUCTS, PROXY_TICKERS, buildMorningResearch } = requ
 const { emailPublishedAt } = require('../utils/researchPublicationTime.cjs');
 const { brokenAlphaCodeLine } = require('./analyst/alphaCodeWatch.cjs');
 const { allocateLines, fitLadder, kalshiAccountValue, kalshiLine, scoreConviction, sizedMarket } = require('./predictionSizing.cjs');
+const { realizedVolReading } = require('./predictionExpectedMove.cjs');
 const { applyLineMonitor, bookCandidates, eventOf, heldDirection, heldPositions, ladderLines, marketIdForTicker, offPrice } = require('./predictionLineMonitor.cjs');
 const { bankroll, settleDay, ticketRoom, trackRollHigh } = require('./predictionBankroll.cjs');
 
@@ -614,7 +615,9 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
       ...(volumeHistory ? { volume: volumeFor(market.volume, trend) } : {}),
       // Saved boards from before price history keep their original shape.
       ...(priceHistory ? { zScore: zScoreReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]),
-        priceChange: priceChangeReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]) } : {}),
+        priceChange: priceChangeReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]),
+        // The last month's realized volatility of the market's own price, for the implied premium and expected moves.
+        realizedVol: realizedVolReading(price, priceHistory[market.price.symbol], market.group) } : {}),
     };
   });
   const usd = usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedgai, marketDate });

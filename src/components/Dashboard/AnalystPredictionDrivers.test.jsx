@@ -5,7 +5,7 @@ import AnalystPredictionDrivers, { parsePredictionDrivers } from './AnalystPredi
 
 test('parses only well-formed driver blocks', () => {
   expect(parsePredictionDrivers('{"volatility":[],"correlations":{"rows":[{"market":"Gold","d15":"-0.75","d30":"-0.91","d90":"-0.76"}],"asOf":"Oct 12 close"}}'))
-    .toEqual({ cells: [], volatility: [], correlations: { rows: [{ market: 'Gold', d15: '-0.75', d30: '-0.91', d90: '-0.76' }], asOf: 'Oct 12 close' } });
+    .toEqual({ cells: [], volatility: [], correlations: { rows: [{ market: 'Gold', d15: '-0.75', d30: '-0.91', d90: '-0.76' }], asOf: 'Oct 12 close' }, moves: [] });
   expect(parsePredictionDrivers('not json')).toBeNull();
   expect(parsePredictionDrivers('{"rows":[]}')).toBeNull();
 });
@@ -70,4 +70,23 @@ test('each regime shows its band on the metric\'s scale', () => {
   const [vix, ovx] = within(screen.getByRole('table', { name: 'Volatility' })).getAllByRole('row').slice(1);
   expect(vix.cells[5].textContent).toBe('Moderate19–29');
   expect(ovx.cells[5].textContent).toBe('High≥ 55');
+});
+
+test('lists each market\'s expected move to its Kalshi closes with the implied premium once per market', () => {
+  render(<AnalystPredictionDrivers drivers={parsePredictionDrivers(JSON.stringify({ volatility: [], moves: [
+    { market: 'Gold', gauge: 'GVZ', implied: '30.3%', realized: '24.1%', premium: 25.6, event: 'Daily', left: '7h',
+      kalshi: '±1.0% · ±37', options: '±1.0% · ±39', history: '±0.8% · ±31', vsOptions: -4.2 },
+    { market: 'Gold', repeat: true, event: 'Weekly', left: '4d', kalshi: '±3.8% · ±143', options: '±4.1% · ±154', vsOptions: -7 },
+    { market: 'Copper', implied: 'N/A', realized: '28.0%', event: 'Daily', left: '7h', kalshi: '±0.9% · ±0.05' }] }))} />);
+  const table = screen.getByRole('table', { name: 'Expected move' });
+  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent))
+    .toEqual(['Expected move (1σ)', 'Close', 'Kalshi', 'Options', 'Realized', 'Kalshi / options', 'Implied vol', 'Realized vol', 'Implied / realized']);
+  const [gold, weekly, copper] = within(table).getAllByRole('row').slice(1);
+  expect(gold).toHaveTextContent('Gold GVZ');
+  expect(gold).toHaveTextContent('±1.0%');
+  expect(gold).toHaveTextContent('−4%');
+  expect(gold).toHaveTextContent('+26%');
+  expect(weekly).toHaveTextContent('Weekly 4d');
+  expect(weekly).not.toHaveTextContent('30.3%');
+  expect(within(copper).getAllByText('N/A').length).toBeGreaterThan(1);
 });

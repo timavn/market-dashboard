@@ -1,5 +1,6 @@
 const UNIVERSE = require('../constants/predictionMarketUniverse.json');
 const { fee, kalshiAccountValue, kalshiLine, fitLadder, SIZING } = require('./predictionSizing.cjs');
+const { expectedMoveReading } = require('./predictionExpectedMove.cjs');
 const { bankroll, settleDay, trackSettlementDays } = require('./predictionBankroll.cjs');
 
 // Kalshi line monitor: every rule is an ordered list of conditions, first match wins.
@@ -410,6 +411,16 @@ function applyLineMonitor(board, { balance, positions, marketsByEvent, now = new
     const markets = event ? marketsByEvent.get(event) : null;
     // Each line is checked against the market's bet: what that many dollars buys through the order book.
     const bet = orderbooks?.size ? betDollars(row, account) : null;
+    // Kalshi's one-sigma move to each event's close, beside options and realized volatility over the same horizon.
+    const fitted = (duration, ticker) => {
+      const listed = ticker ? marketsByEvent.get(ticker) : null;
+      if (!Array.isArray(listed)) return null;
+      return { duration, event: ticker, ladder: fitLadder(quotedLines(listed).filter((line) => midOf(line) !== null), SIZING),
+        closeTime: listed.map((market) => market.close_time).filter(Boolean).sort()[0] || null };
+    };
+    const expectedMove = 'setup' in row
+      ? expectedMoveReading(row, [fitted(row.cadence || 'daily', event), fitted('weekly', row.weeklyEvent?.eventTicker)].filter(Boolean), now) : null;
+    if (expectedMove) row.expectedMove = expectedMove;
     let ladder = ladderLines(markets, { books: orderbooks, bet });
     // A shaded row lists its lines for its side; any other row shows its ladder.
     const lines = shaded.setup?.side ? setupLines(shaded, markets, { held: own, books: orderbooks, bet }) : null;

@@ -10,6 +10,13 @@ function normalizeIbkrPosition(raw, marketQuote = null) {
   const quantity = Number.isFinite(quantityValue) ? quantityValue : null;
   const avgCost = Number.isFinite(avgCostValue) ? avgCostValue : null;
   const isPredictionMarket = isPredictionMarketContract(raw);
+  // An option is quoted per share and held per contract (100 shares for US equity options). IBKR's average cost
+  // is already per contract, so only the mark needs the multiplier.
+  const multiplierValue = Number(raw.multiplier);
+  const multiplier =
+    ['OPT', 'FOP'].includes(String(raw.secType || '').toUpperCase()) && Number.isFinite(multiplierValue) && multiplierValue > 0
+      ? multiplierValue
+      : 1;
   const marketQuoteValue =
     marketQuote?.mark == null || marketQuote?.mark === ''
       ? null
@@ -23,13 +30,13 @@ function normalizeIbkrPosition(raw, marketQuote = null) {
     mark != null
       ? mark
       : rawMarketValue != null && quantity != null && quantity !== 0
-        ? Math.abs(rawMarketValue / quantity)
+        ? Math.abs(rawMarketValue / quantity / multiplier)
         : null;
   const marketValue =
     rawMarketValue != null
       ? rawMarketValue
       : derivedMark != null
-        ? quantity != null ? quantity * derivedMark : null
+        ? quantity != null ? quantity * derivedMark * multiplier : null
         : null;
   const costBasis = quantity != null && avgCost != null ? quantity * avgCost : null;
   const gainLoss =
@@ -83,7 +90,7 @@ function normalizeIbkrPosition(raw, marketQuote = null) {
   }
   const dayGainLoss =
     dayPriceChange != null && quantity != null
-      ? quantity * dayPriceChange
+      ? quantity * dayPriceChange * multiplier
       : null;
   const comparisonClose =
     priceState === 'live' ? referenceClose : previousClose;
@@ -93,7 +100,7 @@ function normalizeIbkrPosition(raw, marketQuote = null) {
     && quantity !== 0
     && comparisonClose != null
     && comparisonClose !== 0
-      ? (dayGainLoss / Math.abs(quantity * comparisonClose)) * 100
+      ? (dayGainLoss / Math.abs(quantity * comparisonClose * multiplier)) * 100
       : null;
   const warning =
     marketQuote?.warning ||

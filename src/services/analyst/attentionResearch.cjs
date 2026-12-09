@@ -496,12 +496,23 @@ function accountState(book, symbol) {
   const quantity = (book.positions || []).filter(position => symbolOf(position.symbol) === symbol).reduce((sum, position) => sum + position.quantity, 0);
   return { holdingsVerified: true, holdingsVerifiedAt: book.fetchedAt || book.asOf, quantity, currentHolding: null, account: book.account };
 }
+// A product that adds a position the book does not hold is a blue Action to open it (user-specified 2026-12-08:
+// "if I don't have that long, make that an alert too", for every product). An add to a position book (Investing
+// Ideas, ETF Pro, Go-Anywhere) stands a week, the way a one-time trim does. A Real-Time Alert is a call for that
+// day's price, and Signal Strength adds several names a day to a screen, not a book: both stand for their market date only.
+const ADD_WINDOW_DAYS = 7;
+const daysSince = (date, today) => Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${String(date).slice(0, 10)}T00:00:00Z`)) / 86400000);
+const addIsCurrent = (date, today, window = ADD_WINDOW_DAYS) => { const age = daysSince(date, today); return age >= 0 && age <= window; };
+const openVerb = side => (side === 'Long' ? 'buy' : 'short');
 const shortDate = value => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${String(value).slice(0, 10)}T12:00:00Z`));
 function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
   const awaiting = awaitingHoldingsCheck(context);
   // The latest instruction per security and product decides; a later re-add
   // from the same product supersedes its earlier removal.
   const latest = new Map();
+  const instructions = [];
+  // An add from an earlier day stands only while it is still the product's last word on the security.
+  const lastWord = new Map();
   for (const event of context.events || []) {
     // Signal Strength, ETF Pro and Real-Time Alerts are standing stances in the stance book.
     if (STANCE_PRODUCTS.has(event.productKey) || retiredStanceEvent(event)) continue;
@@ -509,12 +520,19 @@ function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
     // A generic alert headline cannot establish full versus partial action.
     // Require its exact report body/subject or an explicit partial typed action.
     if (!instruction || (instruction.exit && !instruction.evidence.report)) continue;
-    const { symbol, actionKey } = instruction;
+    instructions.push(instruction);
+    const slot = `${instruction.symbol}\u0000${event.productKey}`;
+    if (!(time(lastWord.get(slot)) >= time(event.publishedAt))) lastWord.set(slot, event.publishedAt);
+  }
+  for (const instruction of instructions) {
+    const { symbol, actionKey, event } = instruction;
     const conditionId = `attention:portfolio:${hash([symbol, 'source-action', event.productKey, actionKey]).slice(0, 28)}`;
     const existing = (context.previousAttention || []).find(item => item.id === conditionId && !['resolved', 'superseded'].includes(item.state));
     const date = String(event.marketDate || event.publishedAt).slice(0, 10);
-    if (date !== context.marketDate && !existing && !awaiting.has(`${date}\u0000${symbol}`)) continue;
     const slot = `${symbol}\u0000${event.productKey}`;
+    const standingAdd = instruction.change?.action === 'OPEN' && context.marketDate && addIsCurrent(date, context.marketDate)
+      && time(lastWord.get(slot)) === time(event.publishedAt);
+    if (date !== context.marketDate && !existing && !standingAdd && !awaiting.has(`${date}\u0000${symbol}`)) continue;
     const previous = latest.get(slot);
     if (!previous || time(previous.event.publishedAt) < time(event.publishedAt)) latest.set(slot, instruction);
   }
@@ -528,18 +546,21 @@ function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
     if (!scoped && conflicts.some(item => item.symbol === symbol && item.severity === ACTION_REQUIRED)) continue;
     const state = scoped ? accountState(accountBook, symbol) : holdingState(context.holdings, symbol, true, now);
     // An account that follows the product mirrors its adds too: a blue Action to open the position
-    // until that account's statement shows it held on the published side.
-    if (scoped && change?.action === 'OPEN' && change.side && Math.sign(state.quantity) !== (change.side === 'Long' ? 1 : -1)) {
+    // until that account's statement shows it held on the published side. Every other product's add
+    // is checked against the live book: not held at all is the same blue Action (held the other way
+    // is the red card below).
+    if (change?.action === 'OPEN' && change.side && (scoped ? Math.sign(state.quantity) !== (change.side === 'Long' ? 1 : -1) : !state.quantity)) {
       const product = event.productLabel || 'The source';
-      const openRows = [row('Action', `${product} added ${symbol} (${change.side}) → buy ${change.side}`), row('Account', scoped),
-        row('Account position', state.quantity ? `${state.quantity > 0 ? 'Long' : 'Short'} (as of ${shortDate(accountBook.asOf)})` : `Not held (as of ${shortDate(accountBook.asOf)})`)];
+      const openRows = scoped ? [row('Action', `${product} added ${symbol} (${change.side}) → buy ${change.side}`), row('Account', scoped),
+        row('Account position', state.quantity ? `${state.quantity > 0 ? 'Long' : 'Short'} (as of ${shortDate(accountBook.asOf)})` : `Not held (as of ${shortDate(accountBook.asOf)})`)]
+        : [row('Action', `${product} added ${symbol} (${change.side}), not held → ${openVerb(change.side)}`), ...positionRows(state)];
       const range = publishedRange(event);
       if (range) openRows.push(row('Published range', range));
       openRows.push(...durationRows(context, symbol, now));
       const citation = { id: evidence.report?.citationId || `cite_${hash(event.sourceMessageId).slice(0, 24)}`, title: evidence.report?.title || event.productLabel,
         product: event.productKey, publicationDate: event.marketDate, sourceUri: event.sourceUrl || `gmail://message/${event.sourceMessageId}`,
         excerpt: evidence.report?.bodyText || event.excerpt, ...emailClip(event.sourceMessageId, symbol) };
-      output.push(finding({ key: [symbol, 'source-action', event.productKey, actionKey], material: [actionKey, change.side, range, accountBook.asOf],
+      output.push(finding({ key: [symbol, 'source-action', event.productKey, actionKey], material: [actionKey, change.side, range, scoped ? accountBook.asOf : String(event.marketDate || event.publishedAt).slice(0, 10)],
         symbol, kind: 'opportunity', priority: 1, action: 'add', publishedAt: event.publishedAt, rows: openRows,
         sourceLinks: [{ label: event.productLabel || 'Source', citation }], state: { ...state, event } }));
       continue;
@@ -939,6 +960,53 @@ function stanceFindings(context, now, verified) {
   }
   return output;
 }
+// Signal Strength, ETF Pro and Real-Time Alerts are read from the stance book, so their adds are too: a name one of
+// them newly lists or signals that the live book does not hold is the same blue Action as any other product's add.
+// A name held the other way is already the red stance card; a pasted or uploaded list is a listing, not an add.
+function stanceAddFindings(context, now, verified) {
+  if (!verified || !context.marketDate) return [];
+  const book = context.stanceBook;
+  const output = [];
+  for (const [symbol, slots] of Object.entries(book?.tickers || {})) {
+    for (const [slot, entry] of Object.entries(slots)) {
+      const side = { LONG: 'Long', SHORT: 'Short' }[entry.stance];
+      const product = STANCE_PRODUCT_NAMES[entry.product];
+      if (!side || !product || entry.manual) continue;
+      if (entry.roster && book.rosters?.[slot] && (entry.seen || entry.date) < book.rosters[slot]) continue; // Dropped off its list.
+      const alert = slot === 'real-time-alert';
+      const added = alert ? entry.date : entry.since || entry.date;
+      if (!addIsCurrent(added, context.marketDate, entry.product === 'etf-pro' ? ADD_WINDOW_DAYS : 0)) continue;
+      const state = holdingState(context.holdings, symbol, true, now);
+      if (state.quantity) continue;
+      const said = alert ? `${product} ${entry.label} signal on ${symbol}` : `${product} added ${symbol} (${side})`;
+      const rows = [row('Action', `${said}, not held → ${openVerb(side)}`), ...positionRows(state), ...durationRows(context, symbol, now)];
+      const citation = { id: `cite_${hash([entry.sourceUri, slot, added, entry.stance]).slice(0, 24)}`, title: `${product}: ${symbol} ${entry.label}`, product: entry.product,
+        publicationDate: entry.date, sourceUri: entry.sourceUri, excerpt: entry.headline || `${symbol} ${entry.label}`, ...emailClip(entry.sourceMessageId, symbol) };
+      output.push(finding({ key: [symbol, 'stance-add', slot, side], material: [side, added], symbol, kind: 'opportunity', priority: 1, action: 'add',
+        publishedAt: alert ? entry.at : `${added}T12:00:00Z`, rows, sourceLinks: [{ label: product, citation }], state }));
+    }
+  }
+  return output;
+}
+// Several products adding the same name the same way make one card: the first (a list add before an alert) leads,
+// the others follow as "Also" with their own sources. An account's own add card (Roth IRA) stays apart.
+function oneAddPerSecurity(findings) {
+  const leads = new Map();
+  const output = [];
+  for (const item of findings) {
+    const lead = item.presentation.rows[0];
+    const side = item.action === 'add' && !item.account && lead?.label === 'Action' ? lead.text.match(/, not held → (buy|short)$/)?.[1] : null;
+    const first = side && leads.get(`${item.symbol}\u0000${side}`);
+    if (!side || !first) { if (side) leads.set(`${item.symbol}\u0000${side}`, item); output.push(item); continue; }
+    const rows = first.presentation.rows;
+    const also = rows.find(entry => entry.label === 'Also');
+    const said = lead.text.replace(/, not held → (?:buy|short)$/, '');
+    if (also) also.text += `\n${said}`; else rows.splice(1, 0, row('Also', said));
+    first.presentation.sourceLinks.push(...item.presentation.sourceLinks.filter(link => !first.presentation.sourceLinks.some(kept => kept.citation.id === link.citation.id)));
+    first.fingerprint = hash([first.fingerprint, said]);
+  }
+  return output;
+}
 // Where a held position stands in its published range, one condition → action line each.
 const rangeFigure = value => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Past either end still reads as that end's third, with the true percentage (127%, -20%).
@@ -1017,7 +1085,8 @@ function evaluateResearchAttention(context = {}, now = new Date()) {
   if (!verified) diagnostics.push({ component: 'holdings', status: 'unavailable' });
   const portfolio = portfolioFindings(context, now, verified);
   const stances = stanceFindings(context, now, verified);
-  const actions = [...stances, ...sourceActionFindings(context, now, verified, portfolio, sentenceMemo), ...pendingCheckFindings(context, now, verified)];
+  const actions = [...stances, ...oneAddPerSecurity([...sourceActionFindings(context, now, verified, portfolio, sentenceMemo), ...stanceAddFindings(context, now, verified)]),
+    ...pendingCheckFindings(context, now, verified)];
   const opportunities = opportunityFindings(context, now, verified, [...portfolio, ...stances], sentenceMemo);
   const accounts = accountFindings(context, now, verified, portfolio, stances);
   const alphaCodes = [...alphaCodeFindings(context, now, verified), ...alphaCodePrintFindings(context, now, verified),

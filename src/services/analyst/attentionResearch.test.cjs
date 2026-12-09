@@ -852,3 +852,53 @@ test('a Market Structure card opens its email and carries the published tile ima
   const { citation } = evaluateResearchAttention(ctx, NOW).findings[0].presentation.sourceLinks[0];
   assert.deepEqual([citation.sourceMessageId, citation.clipTicker, citation.sourceImageUrl], ['1a1c0131a287c21e', 'SPX', '/api/hedgeye/market-structure/2026-09-22/charts/abc']);
 });
+test('a product add on a name the book does not hold is a blue Action to open it, for a week', () => {
+  const ctx = context(); ctx.holdings.positions = [{ symbol: 'AFRM', quantity: -5 }, { symbol: 'LOW', quantity: 10 }];
+  // One posting removes a held Short and adds two Longs, one already held.
+  ctx.events = [changeEvent('AFRM', 'REMOVE', 'SHORT'), changeEvent('HD', 'ADD', 'LONG'), changeEvent('LOW', 'ADD', 'LONG'), changeEvent('WING', 'ADD', 'SHORT')];
+  const findings = evaluateResearchAttention(ctx, NOW).findings;
+  assert.deepEqual(findings.map(item => [item.symbol, item.kind, item.severity]).sort(), [['AFRM', 'portfolio', 'action-required'], ['HD', 'opportunity', undefined], ['WING', 'opportunity', undefined]]);
+  const rows = symbol => findings.find(item => item.symbol === symbol).presentation.rows;
+  assert.deepEqual(rows('HD').slice(0, 2), [{ label: 'Action', text: 'Investing Ideas added HD (Long), not held → buy' }, { label: 'Current position', text: 'Not held' }]);
+  assert.equal(rows('WING')[0].text, 'Investing Ideas added WING (Short), not held → short');
+  assert.equal(findings.find(item => item.symbol === 'HD').presentation.sourceLinks[0].label, 'Investing Ideas');
+  // Bought: the card goes. Holdings unreadable: nothing is claimed.
+  ctx.holdings.positions.push({ symbol: 'HD', quantity: 3 });
+  assert.equal(evaluateResearchAttention(ctx, NOW).findings.some(item => item.symbol === 'HD'), false);
+  ctx.holdings.positions.pop(); ctx.holdings.liveVerified = false;
+  assert.equal(evaluateResearchAttention(ctx, NOW).findings.some(item => item.symbol === 'HD'), false);
+  // Holdings read again days later: the add still stands inside the week, then lapses; a later removal ends it at once.
+  const on = date => { const at = new Date(`${date}T16:00:00Z`); Object.assign(ctx, { marketDate: date }); Object.assign(ctx.holdings, { liveVerified: true, asOf: at.toISOString() }); return evaluateResearchAttention(ctx, at).findings.filter(item => item.kind === 'opportunity').map(item => item.symbol).sort(); };
+  assert.deepEqual(on('2026-09-29'), ['HD', 'WING']);
+  assert.deepEqual(on('2026-09-30'), []);
+  ctx.events.push(changeEvent('HD', 'REMOVE', 'LONG', { marketDate: '2026-09-24', publishedAt: '2026-09-24T12:00:00Z' }));
+  assert.deepEqual(on('2026-09-25'), ['WING']);
+});
+test('Signal Strength, ETF Pro and Real-Time Alert adds on names not held are blue Actions too', () => {
+  const ctx = context(); ctx.holdings.positions = [{ symbol: 'XLU', quantity: 10 }];
+  const etfPro = { productKey: 'etf-pro', productLabel: 'ETF Pro' };
+  const alert = { productKey: 'real-time-alert', productLabel: 'Real-Time Alert' };
+  ctx.events = [changeEvent('XLE', 'ADD', 'SHORT', etfPro), changeEvent('XLU', 'ADD', 'LONG', etfPro), changeEvent('TSLA', 'BUY', undefined, alert), changeEvent('NKE', 'SHORT', undefined, alert),
+    changeEvent('MPC', 'SELL', undefined, alert),
+    { ...changeEvent('CELH', undefined, undefined, { productKey: 'signal-strength', productLabel: 'Signal Strength', eventType: 'signal_strength_added', excerpt: 'CELH' }) },
+    // A name listed for months is not an add.
+    { ...changeEvent('COST', undefined, undefined, { productKey: 'signal-strength', productLabel: 'Signal Strength', eventType: 'signal_strength_membership', excerpt: JSON.stringify({ ticker: 'COST', entryDate: '2026-06-01' }) }) }];
+  const findings = evaluateResearchAttention(ctx, NOW).findings;
+  assert.deepEqual(Object.fromEntries(findings.map(item => [item.symbol, item.presentation.rows[0].text])), {
+    XLE: 'ETF Pro added XLE (Short), not held → short', TSLA: 'Real-Time Alert Buy signal on TSLA, not held → buy',
+    NKE: 'Real-Time Alert Short signal on NKE, not held → short', CELH: 'Signal Strength added CELH (Long), not held → buy' });
+  for (const item of findings) { assert.equal(item.kind, 'opportunity'); assert.equal(item.severity, undefined); assert.equal(item.presentation.rows[1].text, 'Not held'); }
+  // The next day an ETF Pro add still stands; a Real-Time Alert and a Signal Strength add were for their own day.
+  const later = new Date('2026-09-23T16:00:00Z');
+  Object.assign(ctx, { marketDate: '2026-09-23' }); ctx.holdings.asOf = later.toISOString();
+  assert.deepEqual(evaluateResearchAttention(ctx, later).findings.map(item => item.symbol).sort(), ['XLE']);
+});
+test('two products adding the same name the same way make one card', () => {
+  const ctx = context();
+  ctx.events = [changeEvent('HD', 'ADD', 'LONG'), changeEvent('HD', 'BUY', undefined, { productKey: 'real-time-alert', productLabel: 'Real-Time Alert', sourceMessageId: 'msgHD00000002', sourceUrl: `${url}9` })];
+  const findings = evaluateResearchAttention(ctx, NOW).findings;
+  assert.equal(findings.length, 1);
+  assert.deepEqual(findings[0].presentation.rows.slice(0, 3), [{ label: 'Action', text: 'Investing Ideas added HD (Long), not held → buy' },
+    { label: 'Also', text: 'Real-Time Alert Buy signal on HD' }, { label: 'Current position', text: 'Not held' }]);
+  assert.deepEqual(findings[0].presentation.sourceLinks.map(link => link.label), ['Investing Ideas', 'Real-Time Alert']);
+});

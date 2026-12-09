@@ -329,6 +329,21 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertIn("```analyst-research\n" + json.dumps(block, ensure_ascii=False, separators=(",", ":")), cpi)
         self.assertNotIn("US Dollar", json.dumps(block))
 
+    def test_expected_moves_list_kalshi_options_and_realized_per_event(self):
+        from prediction_setup_board import _moves_rows
+        rows = _moves_rows([
+            {"label": "Gold", "expectedMove": {"unit": "%", "gauge": "GVZ", "implied": 30.26, "realized": 24.1, "premiumPct": 25.6, "events": [
+                {"duration": "daily", "hours": 7.2, "centre": 3764, "kalshi": 0.98, "options": 1.04, "realized": 0.83, "vsOptionsPct": -5.8, "vsRealizedPct": 18.1},
+                {"duration": "weekly", "hours": 103, "centre": 3762, "kalshi": 3.81, "options": 4.1, "realized": 3.3, "vsOptionsPct": -7.1}]}},
+            {"label": "UST 10Y", "expectedMove": {"unit": "bp", "gauge": "MOVE", "implied": 90.4, "realized": 71.0, "premiumPct": 27.3, "events": []}},
+            {"label": "Copper"}])
+        self.assertEqual([row["market"] for row in rows], ["Gold", "Gold", "UST 10Y"])
+        self.assertEqual(rows[0]["kalshi"], "±1.0% · ±37")
+        self.assertEqual((rows[0]["event"], rows[0]["left"], rows[0]["implied"], rows[0]["premium"]), ("Daily", "7h", "30.3%", 25.6))
+        self.assertTrue(rows[1]["repeat"])
+        self.assertEqual((rows[1]["left"], rows[1].get("implied")), ("4d", None))
+        self.assertEqual((rows[2]["implied"], rows[2]["realized"], rows[2]["kalshi"]), ("90 bp", "71 bp", None))
+
     def test_boards_without_morning_research_keep_their_layout(self):
         report = render_setup_board(board())
         self.assertNotIn("Alpha Code", report)
