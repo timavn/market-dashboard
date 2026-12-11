@@ -41,7 +41,6 @@
 .global-quads-grid .global-quads-reading--2 { color: #18350d; }
 .global-quads-grid .global-quads-reading--3 { color: #332900; }
 .global-quads-grid .global-quads-reading--missing { color: #667085; background: #fff; }
-.global-quads-reading:focus-visible { outline: 2px solid #263345; outline-offset: -2px; }
 .global-quads-date, .global-quads-empty { color: #667085; font-size: 11px; }
 .global-quads-date { display: block; margin: 0; }
 .global-quads-empty { margin: 0; text-align: center; padding: 32px 12px; }

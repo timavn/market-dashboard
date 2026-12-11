@@ -41,6 +41,7 @@ import { formatAnalystReportDate } from '../../utils/analystReportDates';
 import AnalystReportLink from './AnalystReportLink';
 import AnalystDailyReview, { parseDailyReview } from './AnalystDailyReview';
 import AnalystPortfolioAudit, { parsePortfolioAudit } from './AnalystPortfolioAudit';
+import AnalystOptionsReview, { parseOptionsReview } from './AnalystOptionsReview';
 
 const STREAM_COMMIT_INTERVAL_MS = 150;
 const REVIEW_POLL_INTERVAL_MS = 1_000;
@@ -51,6 +52,7 @@ const REVIEW_ACTIONS = [
   { id: 'prediction-markets-review', label: 'Predictive Markets Review', message: 'Run Predictive Markets Review' },
   { id: 'daily-review', label: 'Daily Review', message: 'Run Daily Review' },
   { id: 'portfolio-audit', label: 'Portfolio Audit', message: 'Run Portfolio Audit' },
+  { id: 'options-review', label: 'Options Review', message: 'Run Options Review' },
 ];
 const ACTIVE_STATES = new Set(['queued', 'running', 'starting']);
 
@@ -413,6 +415,12 @@ const Message = memo(function Message({ message, onCitation, inboxFindings, revi
     if (sheet) return <AnalystPortfolioAudit messageId={message.id} sheet={sheet} />;
     if (!message.text?.trim()) return null;
   }
+  if (reviewKind === 'options-review' && message.role === 'assistant' && !message.streaming) {
+    // One block in the saved report, like the Portfolio Audit; a failed run keeps its own words below.
+    const board = parseOptionsReview(message.text);
+    if (board) return <AnalystOptionsReview messageId={message.id} board={board} />;
+    if (!message.text?.trim()) return null;
+  }
   if (message.reviewBodyIncluded === false && !message.portfolioBrief) return <article data-message-id={message.id}
     className="analyst-captured-report-placeholder portfolio-brief-centered" aria-busy="true">
     <p>{formatAnalystReportDate(message.created_at)}</p>
@@ -741,6 +749,7 @@ export default function AnalystConversationPanel({ onClose }) {
     'prediction-markets-review': serviceStatus?.readiness?.predictionMarketsReview?.ready !== false,
     'daily-review': serviceStatus?.readiness?.dailyReview?.ready !== false,
     'portfolio-audit': serviceStatus?.readiness?.portfolioAudit?.ready !== false,
+    'options-review': serviceStatus?.readiness?.optionsReview?.ready !== false,
   }), [serviceStatus]);
 
   const sortedEntities = useMemo(() => Object.values(state.entities)

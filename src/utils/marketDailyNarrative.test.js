@@ -140,22 +140,9 @@ test('keeps all three winners and losers, with complete security names and rank 
   expect(result.groups[1].narrative).toContain('largest decline');
 });
 
-test('outliers distinguish same-time activity and price divergence without inferring a cause', () => {
-  const result = detail('outliers');
-  expect(result.groups[0].rows[0].detail).toContain('Comparison through Sep 24 10:30 ET');
-  expect(result.groups[0].rows[0].value).toBe('3.2× usual');
-  expect(result.groups[2].rows[0].value).toBe('-1.75% → +4.03%');
-  expect(result.groups[2].rows[0].valueParts).toEqual([
-    { text: '-1.75%', tone: 'negative' }, { text: ' → ', tone: 'neutral' }, { text: '+4.03%', tone: 'positive' },
-  ]);
-  expect(result.groups[2].narrative).toContain('crossed the prior close');
-  expect(result.groups[3].narrative).toContain('moving opposite Industrials ETF');
-  expect(result.groups[1].narrative).not.toMatch(/buy|sell|catalyst|Hedgeye/);
-});
-
-test.each(['breadth', 'leadership', 'themes', 'factors', 'movers', 'outliers'])('unavailable %s retains compact rows without invented narrative', section => {
+test.each(['breadth', 'leadership', 'themes', 'factors', 'movers'])('unavailable %s retains compact rows without invented narrative', section => {
   const result = detail(section, null, null);
-  expect(result.groups).toHaveLength(section === 'outliers' ? 4 : 2);
+  expect(result.groups).toHaveLength(2);
   expect(result.groups.every(group => group.narrative === '')).toBe(true);
   expect(result.groups.every(group => group.description.length > 20)).toBe(true);
   expect(result.status).toBe('UNAVAILABLE');
@@ -250,48 +237,6 @@ test('formats dates and times consistently and does not synthesize a market date
 });
 
 
-test('expanded outliers include every verified security in research and retain each category baseline', () => {
-  const data = daily({ outlierDetails: {
-    relativeVolume: [quote('AAA', 8.15, { ratio: 3.2 }), quote('GGG', -2, { ratio: 2.4 })],
-    unusualGain: [quote('BBB', 5.84, { sessions: 40 })],
-    reversal: [quote('CCC', 4.03, { gapPercent: -1.75 }), quote('HHH', -2, { gapPercent: 1 })],
-    againstSector: [quote('FFF', -4.66, { sectorChangePercent: 1.21, sectorName: 'Industrials ETF' })],
-  } });
-  const result = detail('outliers', data);
-  expect(result.groups.map(group => group.rows.length)).toEqual([2, 1, 2, 1]);
-  expect(result.tickers).toEqual(['AAA', 'GGG', 'BBB', 'CCC', 'HHH', 'FFF']);
-  expect(result.groups[0].narrative).toContain('AAA and GGG recorded');
-  expect(result.groups[2].rows[1]).toMatchObject({ ticker: 'HHH', value: '+1.00% → -2.00%', changePercent: -2 });
-  expect(result.groups[3].rows[0]).toMatchObject({ ticker: 'FFF', value: '-4.66% / +1.21%', changePercent: -4.66 });
-  expect(result.sources).toContainEqual({ label: 'Yahoo Finance', url: 'https://finance.yahoo.com/quote/GGG' });
-  expect(result.methodology).toContain('a security can qualify in more than one category');
-});
-
-test('empty expanded categories never revive headline rows or invent additional qualifiers', () => {
-  const result = detail('outliers', daily({ outlierDetails: { relativeVolume: [], unusualGain: [], reversal: [], againstSector: [] } }));
-  expect(result.tickers).toEqual([]);
-  expect(result.groups.every(group => group.rows.length === 1 && !group.rows[0].ticker && !group.narrative)).toBe(true);
-});
-
-test('expanded outliers retain expired verified observations and withhold unproven or nonqualifying readings', () => {
-  const result = detail('outliers', daily({ outlierDetails: {
-    relativeVolume: [quote('AAA', 1, { ratio: 3, expiresAt: '2026-09-24T14:44:00Z' }), quote('BBB', 2, { ratio: 3, sourceUrl: null }), quote('CCC', 2, { ratio: 1.9 })],
-    unusualGain: [quote('DDD', 2, { sessions: 20 })],
-    reversal: [quote('EEE', 2, { gapPercent: 1 })],
-    againstSector: [quote('FFF', 2, { sectorChangePercent: 1 })],
-  } }));
-  expect(result.tickers).toEqual(['AAA']);
-  expect(result.groups[0].rows[0]).toMatchObject({ retained: true, value: '3.0× usual' });
-  expect(result.groups.slice(1).every(group => !group.narrative)).toBe(true);
-});
-
-test.each([{ offline: true }, { stale: true }, { mock: true }, { seeded: true }, { cacheOnly: true }])('rejects contaminated expanded outlier evidence: %p', flags => {
-  const result = detail('outliers', daily({ outlierDetails: { relativeVolume: [quote('AAA', 2, { ratio: 3, ...flags })] } }));
-  expect(result.status).toBe('UNAVAILABLE');
-  expect(result.tickers).toEqual([]);
-});
-
-
 test('expanded breadth shows meaningful move counts and the middle return range only for complete valid evidence', () => {
   const data = daily();
   Object.assign(data.breadth, { upOnePercent: 70, downOnePercent: 55, lowerQuartileReturn: -0.8, upperQuartileReturn: 1.1 });
@@ -375,7 +320,7 @@ test('factor details show each independently verified ETF return while withholdi
 });
 
 
-test.each(['breadth', 'leadership', 'movers', 'outliers'])('expired verified %s stays readable with its original observation', section => {
+test.each(['breadth', 'leadership', 'movers'])('expired verified %s stays readable with its original observation', section => {
   const source = daily({ expiresAt: '2026-09-24T14:44:59Z' });
   const result = detail(section, source);
   expect(result.status).toBe('DELAYED');
@@ -383,4 +328,17 @@ test.each(['breadth', 'leadership', 'movers', 'outliers'])('expired verified %s 
   expect(result.groups.some(group => group.rows.some(row => row.value !== '—'))).toBe(true);
   expect(result.groups.flatMap(group => group.rows).filter(row => row.value !== '—')
     .every(row => row.retained && row.detail.includes('DELAYED') && row.asOf === AS_OF)).toBe(true);
+});
+
+test('the Outliers window is gone, and Rates and Currency stay empty tables without readings', () => {
+  expect(buildMarketDailyDetail('outliers', daily(), rotation(), NOW)).toBeNull();
+  ['rates', 'currency'].forEach(section => {
+    const result = buildMarketDailyDetail(section, daily(), rotation(), NOW, null);
+    expect(result.status).toBe('UNAVAILABLE');
+    expect(result.groups).toHaveLength(4);
+    result.groups.forEach(group => group.rows.forEach(row => {
+      expect(row.value).toBe('—');
+      row.cells.forEach(item => expect(item).toEqual({ text: '—', tone: 'neutral' }));
+    }));
+  });
 });

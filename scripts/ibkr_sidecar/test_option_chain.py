@@ -1,0 +1,186 @@
+import asyncio
+import sys
+import unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import option_chain
+from option_chain import (
+    is_monthly, nearest_strikes, option_quote, pick_chain, pick_terms, read_option_board, underlying_price,
+)
+
+TODAY = date(2026, 12, 10)
+
+
+def picked(listed):
+    return [(term["id"], term["expiry"], term["daysToExpiry"]) for term in pick_terms(listed, TODAY)]
+
+
+class ExpiryTests(unittest.TestCase):
+    def test_three_expiries_three_weeks_three_months_and_a_monthly_between(self):
+        listed = ["20261211", "20261218", "20261231", "20270108", "20270115", "20270129", "20270219", "20270319", "20270416"]
+        # The weekly three weeks out; the monthly nearest three months; between them the monthly nearest the midpoint.
+        self.assertEqual(picked(listed), [("short", "2026-12-31", 21), ("mid", "2027-02-19", 71), ("long", "2027-03-19", 99)])
+        terms = pick_terms(listed, TODAY)
+        self.assertEqual([term["monthly"] for term in terms], [False, True, True])
+        self.assertEqual([term["targetDays"] for term in terms], [21, 60, 91])
+        self.assertTrue(is_monthly(date(2027, 1, 15)))
+        self.assertFalse(is_monthly(date(2027, 1, 8)))
+
+    def test_a_monthly_only_chain_leaves_the_middle_empty_rather_than_repeat_an_expiry(self):
+        # Eight days is not three weeks: the short line moves out to the next monthly.
+        self.assertEqual(picked(["20261218", "20270115", "20270319"]),
+                         [("short", "2027-01-15", 36), ("mid", None, None), ("long", "2027-03-19", 99)])
+        self.assertEqual(picked(["20261218", "20270115", "20270219"]),
+                         [("short", "2027-01-15", 36), ("mid", None, None), ("long", "2027-02-19", 71)])
+
+    def test_nothing_in_reach_is_empty_not_stretched(self):
+        self.assertEqual(picked(["20261214", "20271217"]), [("short", None, None), ("mid", None, None), ("long", None, None)])
+        self.assertEqual(picked(["20261201", "bad"]), [("short", None, None), ("mid", None, None), ("long", None, None)])
+        # Only weeklies between: the nearest one to the midpoint stands in.
+        self.assertEqual(picked(["20261231", "20270122", "20270319"])[1], ("mid", "2027-01-22", 43))
+
+
+class StrikeAndChainTests(unittest.TestCase):
+    def test_strikes_come_nearest_first_with_the_lower_one_on_a_tie(self):
+        self.assertEqual(nearest_strikes([80, 81, 81.5, 82, 90], 81.45, 3), [81.5, 81, 82])
+        self.assertEqual(nearest_strikes([80, 82], 81, 2), [80, 82])
+
+    def test_chain_prefers_the_symbols_own_smart_listing(self):
+        chain = lambda exchange, cls, mult="100": SimpleNamespace(
+            exchange=exchange, tradingClass=cls, multiplier=mult, expirations={"20270115"}, strikes={81.0})
+        chains = [chain("AMEX", "TLT"), chain("SMART", "TLT"), chain("SMART", "2TLT", "10")]
+        self.assertEqual(pick_chain(chains, "TLT").exchange, "SMART")
+        self.assertEqual(pick_chain([chain("AMEX", "TLT")], "TLT").exchange, "AMEX")
+        self.assertIsNone(pick_chain([chain("SMART", "TLT", "10")], "TLT"))
+
+
+class QuoteTests(unittest.TestCase):
+    def test_underlying_price_prefers_last_then_mid_then_close(self):
+        self.assertEqual(underlying_price({"last": 81.45, "bid": 81.4, "ask": 81.5, "close": 81})["basis"], "last")
+        mid = underlying_price({"last": None, "bid": 91.5, "ask": 91.51, "close": 91})
+        self.assertEqual((round(mid["value"], 3), mid["basis"]), (91.505, "mid"))
+        self.assertEqual(underlying_price({"close": 8.62})["basis"], "close")
+        self.assertIsNone(underlying_price({})["value"])
+
+    def test_option_quote_keeps_missing_sides_empty_and_reads_model_volatility(self):
+        contract = SimpleNamespace(right="C", strike=81.0, lastTradeDateOrContractMonth="20270115", conId=7, localSymbol="TLT C")
+        ticker = SimpleNamespace(bid=float("nan"), ask=-1.0, last=1.4, marketDataType=1,
+                                 modelGreeks=SimpleNamespace(impliedVol=0.1095, delta=0.55), bidGreeks=None, askGreeks=None,
+                                 time=datetime(2026, 12, 10, 18, 54, tzinfo=timezone.utc))
+        quote = option_quote(ticker, contract)
+        self.assertIsNone(quote["bid"])
+        self.assertIsNone(quote["ask"])
+        self.assertEqual((quote["impliedVol"], quote["impliedVolSource"], quote["delta"], quote["dataType"]),
+                         (0.1095, "model", 0.55, "live"))
+
+    def test_option_quote_averages_bid_and_ask_volatility_without_a_model_value(self):
+        contract = SimpleNamespace(right="P", strike=8.0, lastTradeDateOrContractMonth="20270115", conId=8, localSymbol="BSOL P")
+        ticker = SimpleNamespace(bid=0.65, ask=0.75, last=None, marketDataType=3, modelGreeks=None, time=None,
+                                 bidGreeks=SimpleNamespace(impliedVol=0.7), askGreeks=SimpleNamespace(impliedVol=0.9))
+        quote = option_quote(ticker, contract)
+        self.assertEqual((round(quote["impliedVol"], 3), quote["impliedVolSource"], quote["dataType"]), (0.8, "bid-ask", "delayed"))
+
+
+class FakeManager:
+    """The broker boundary read_symbol uses, with a chain whose nearest strike belongs to a weekly only."""
+
+    def __init__(self, *, listed_strikes=(81.0,), chains=None):
+        self._forced_quote_snapshot_semaphore = asyncio.Semaphore(4)
+        self.listed = set(listed_strikes)
+        self.qualified = []
+        chain = SimpleNamespace(exchange="SMART", tradingClass="TLT", multiplier="100",
+                                expirations={"20261218", "20261231", "20270115", "20270219", "20270319"},
+                                strikes={80.0, 81.0, 81.5, 82.0})
+        outer = self
+
+        class Broker:
+            async def reqSecDefOptParamsAsync(self, *_args):
+                return [chain] if chains is None else chains
+
+        self.ib = Broker()
+        self.released = 0
+        self._outer = outer
+
+    async def _identify_contract(self, contract, _label):
+        if contract.symbol == "NOPE":
+            return None, "Could not qualify NOPE"
+        contract.conId = 15547841
+        return contract, None
+
+    async def _capture_broker_snapshot(self, _cid, _contract, _timeout):
+        return {"last": 81.45, "bid": None, "ask": None, "close": 81.07, "dataType": "live", "timestamp": "2026-12-10T18:53:00+00:00"}
+
+    async def _qualify_contract(self, contract, _label):
+        self.qualified.append((contract.lastTradeDateOrContractMonth, contract.strike, contract.right))
+        if contract.strike not in self.listed:
+            return None, "Could not qualify"
+        contract.conId = int(contract.strike * 10) + (1 if contract.right == "C" else 2)
+        return contract, None
+
+    async def _broker_snapshot_turn(self):
+        return None
+
+    def _open_broker_snapshot(self, contract):
+        call = contract.right == "C"
+        ticker = SimpleNamespace(bid=1.38 if call else 0.89, ask=1.4 if call else 0.91, last=None, marketDataType=1, time=None,
+                                 modelGreeks=SimpleNamespace(impliedVol=0.1095, delta=0.55 if call else -0.45),
+                                 bidGreeks=None, askGreeks=None)
+        return ticker, 1, None
+
+    def _release_broker_snapshot(self, *_args):
+        self.released += 1
+
+
+class BoardTests(unittest.TestCase):
+    def test_board_reads_three_expiries_and_skips_a_strike_an_expiry_does_not_list(self):
+        manager = FakeManager()
+        board = asyncio.run(read_option_board(manager, ["tlt"], today=TODAY))
+        row = board["rows"][0]
+        self.assertEqual((row["symbol"], row["status"], row["reason"]), ("TLT", "ready", None))
+        self.assertEqual([(term["id"], term["status"], term["expiry"], term["daysToExpiry"], term["monthly"], term["strike"])
+                          for term in row["terms"]],
+                         [("short", "ready", "2026-12-31", 21, False, 81.0), ("mid", "ready", "2027-02-19", 71, True, 81.0),
+                          ("long", "ready", "2027-03-19", 99, True, 81.0)])
+        short = row["terms"][0]
+        self.assertEqual((short["call"]["bid"], short["call"]["ask"], short["put"]["ask"]), (1.38, 1.4, 0.91))
+        self.assertEqual(row["underlying"]["value"], 81.45)
+        self.assertEqual(board["termIds"], ["short", "mid", "long"])
+        # 81.5 is nearest but not listed: tried first for each expiry, then 81 for both rights.
+        self.assertEqual([step[1:] for step in manager.qualified if step[0] == "20270219"], [(81.5, "C"), (81.0, "C"), (81.0, "P")])
+        self.assertEqual(len(manager.qualified), 9)
+        self.assertEqual(manager.released, 6)
+
+    def test_an_expiry_with_no_listed_strike_is_unavailable_beside_the_quoted_ones(self):
+        manager = FakeManager()
+        original = manager._qualify_contract
+
+        async def qualify(contract, label):
+            if contract.lastTradeDateOrContractMonth == "20270219":
+                return None, "Could not qualify"
+            return await original(contract, label)
+
+        manager._qualify_contract = qualify
+        row = asyncio.run(read_option_board(manager, ["TLT"], today=TODAY))["rows"][0]
+        self.assertEqual((row["status"], [term["status"] for term in row["terms"]]), ("partial", ["ready", "unavailable", "ready"]))
+        self.assertEqual(row["terms"][1]["reason"], "No listed strike near the price for this expiry")
+        self.assertIsNone(row["terms"][1]["call"])
+
+    def test_unknown_symbol_and_missing_chain_report_their_reason_without_failing_the_board(self):
+        board = asyncio.run(read_option_board(FakeManager(), ["NOPE"], today=TODAY))
+        self.assertEqual((board["rows"][0]["status"], board["rows"][0]["reason"]), ("unavailable", "Could not qualify NOPE"))
+        board = asyncio.run(read_option_board(FakeManager(chains=[]), ["TLT"], today=TODAY))
+        self.assertEqual((board["rows"][0]["status"], board["rows"][0]["reason"]), ("no-options", "No IBKR option chain"))
+        self.assertEqual(board["rows"][0]["terms"], [])
+
+    def test_board_caps_the_symbol_list(self):
+        self.assertEqual(option_chain.MAX_SYMBOLS, 20)
+        board = asyncio.run(read_option_board(FakeManager(), [f"S{index}" for index in range(30)], today=TODAY))
+        self.assertEqual(len(board["rows"]), 20)
+
+
+if __name__ == "__main__":
+    unittest.main()

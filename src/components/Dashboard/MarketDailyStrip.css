@@ -8,7 +8,8 @@
 .efr-market-pulse.market-daily-strip .market-daily-strip__grid {
   --market-daily-all-width: 33.6px;
   position: relative;
-  grid-template-columns: var(--dashboard-market-strip-columns, repeat(6, minmax(0, 1fr)));
+  /* Seven cards: five equity cards, then Rates and Currency. The clock strip above keeps its own six columns. */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   height: calc(var(--dashboard-table-row-height, 16px) + 64px);
   min-height: calc(var(--dashboard-table-row-height, 16px) + 64px);
 }
@@ -100,10 +101,10 @@
 .market-daily-strip .market-daily-strip__table .market-daily-strip__value { text-align: right; }
 .market-daily-strip__label-col { width: 54%; }
 .market-daily-strip__leadership .market-daily-strip__label-col { width: 46%; }
-.market-daily-strip__outliers .market-daily-strip__label-col { width: 49%; }
-.market-daily-strip__movers col:nth-child(3n + 1) { width: 13%; }
-.market-daily-strip__movers col:nth-child(3n + 2) { width: auto; }
-.market-daily-strip__movers col:nth-child(3n) { width: calc(6ch + 10px); }
+.market-daily-strip__rates .market-daily-strip__label-col { width: 42%; }
+.market-daily-strip__currency .market-daily-strip__label-col { width: 40%; }
+/* Seven cards leave no room for security names here: ticker and move only, names in the window. */
+.market-daily-strip__movers col { width: 25%; }
 .market-daily-strip .market-daily-strip__table .market-daily-strip__divider { border-left: 1px solid var(--modern-grid-line, #87909b); }
 
 .market-daily-strip__named-value {
@@ -157,7 +158,8 @@
   position: absolute;
   z-index: 1;
   top: 0;
-  left: calc(50% - var(--market-daily-all-width) / 2);
+  /* On the Themes/Factors seam: the third of seven dividers. */
+  left: calc(100% * 3 / 7 - var(--market-daily-all-width) / 2);
   display: grid;
   place-items: center;
   width: var(--market-daily-all-width);

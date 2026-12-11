@@ -76,6 +76,12 @@
   --dashboard-window-width: max(var(--analyst-panel-width, 440px), 900px);
 }
 
+/* An Options Review carries sixteen columns (research on the left, the option on the right), from its first loading frame.
+   Widened about 10% from 1120px (user-specified 2026-12-10). */
+.dashboard-workspace-window--analyst:has(.analyst-transcript-v2.is-options-review) {
+  --dashboard-window-width: max(var(--analyst-panel-width, 440px), 1230px);
+}
+
 .dashboard-workspace-window--analyst:has(.analyst-inbox-drawer) {
   --dashboard-window-width: calc(var(--analyst-panel-width, 440px) + var(--analyst-inbox-width));
 }

@@ -41,6 +41,7 @@ REVIEW_KINDS = (
     "prediction-markets-review",
     "daily-review",
     "portfolio-audit",
+    "options-review",
     "balance-review",
 )
 REVIEW_TITLES = {
@@ -48,6 +49,7 @@ REVIEW_TITLES = {
     "prediction-markets-review": "Predictive Markets Review",
     "daily-review": "Daily Review",
     "portfolio-audit": "Portfolio Audit",
+    "options-review": "Options Review",
     "balance-review": "Balance Review",
 }
 REVIEW_VISIBLE_MESSAGES = {
@@ -55,6 +57,7 @@ REVIEW_VISIBLE_MESSAGES = {
     "prediction-markets-review": "Run Predictive Markets Review",
     "daily-review": "Run Daily Review",
     "portfolio-audit": "Run Portfolio Audit",
+    "options-review": "Run Options Review",
     "balance-review": "Run Balance Review",
 }
 REVIEW_CONVERSATION_IDS = {
@@ -67,6 +70,7 @@ DEADLINE_SECONDS = {
     "prediction-markets-review": 90,
     "daily-review": 90,
     "portfolio-audit": 90,
+    "options-review": 90,
     "balance-review": 20,
 }
 ACTIVE_STATES = frozenset({"queued", "running"})
@@ -3193,6 +3197,9 @@ def render_review(
     if review_kind == "portfolio-audit":
         from portfolio_audit import render_portfolio_audit
         return render_portfolio_audit(sections, outcome)
+    if review_kind == "options-review":
+        from options_review import render_options_review
+        return render_options_review(sections, outcome)
     renderers = {
         "portfolio-review": render_portfolio_review,
         "prediction-markets-review": render_prediction_review,

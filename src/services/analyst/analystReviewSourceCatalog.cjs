@@ -20,6 +20,10 @@ const predictionBoardSources = [['risk-ranges', 'Risk Ranges'], ['crypto-quant',
   ['hedgai-signals', 'HedgAI Signals'], ['tradeResearch', 'Trade research'], ['inflation-nowcast', 'Monthly Inflation Nowcast'],
   ['marketPrices', 'Market prices'], ['volatilityIndices', 'Volatility indices'],
   ['usdCorrelations', 'USD correlations'], ['kalshiContracts', 'Kalshi contracts']];
+// Options Review board inputs, in display order (analyst_review_sources.OPTIONS_BOARD_SOURCES).
+const optionsBoardSources = [['risk-ranges', 'Risk Ranges'], ['crypto-quant', 'Crypto Quant'],
+  ['hedgai-signals', 'HedgAI Signals'], ['tradeResearch', 'Trade research'], ['marketPrices', 'Benchmark prices'],
+  ['optionChains', 'IBKR option chains']];
 // Registered products Portfolio Review leaves out, while loading and once loaded (user-specified 2026-11-18;
 // mirrors analyst_review_sources.RETIRED_REVIEW_SOURCES): Crypto Quant is the daily Bitcoin email, listed as Bitcoin
 // Tracker, and Signal Strength Shorts was a trial that ended.
@@ -34,6 +38,7 @@ function pendingReviewSourceItems(kind, status = 'checking') {
   if (kind === 'prediction-markets-review') return predictionBoardSources.map(([id, label]) => source(id, label, status));
   if (kind === 'daily-review') return dailyReviewSources.map(([id, label]) => source(id, label, status));
   if (kind === 'portfolio-audit') return portfolioAuditSources.map(([id, label]) => source(id, label, status));
+  if (kind === 'options-review') return optionsBoardSources.map(([id, label]) => source(id, label, status));
   if (!['portfolio-review', 'balance-review'].includes(kind)) return [];
   const items = [source('portfolio', 'IBKR holdings', status)];
   if (kind === 'portfolio-review') items.push(source('portfolioBalance', 'IBKR account exposure', status),

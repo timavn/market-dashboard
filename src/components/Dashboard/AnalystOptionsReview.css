@@ -1,0 +1,55 @@
+/* Options Review: the Predictive Markets board's compact ruled tables (10px text, blue centred section titles),
+   research on the left and the IBKR option on the right. Light mode only. */
+.analyst-options { width: 100%; color: var(--analyst-ink, #172033); font-size: 10px; font-weight: 400; line-height: 1.2;
+  font-variant-numeric: tabular-nums; text-align: left; }
+.analyst-options h2 { position: relative; margin: 14px 0 6px; padding: 0; font-size: 14px; font-weight: 400; text-align: center;
+  text-transform: uppercase; color: var(--portfolio-review-blue, #2563eb); }
+.analyst-options section:first-child > h2 { margin-top: 0; }
+.analyst-options h2 span, .analyst-options h3 span { position: absolute; right: 0; bottom: 1px; font-size: 10px; text-transform: none;
+  color: var(--dashboard-muted-text, #667085); }
+.analyst-panel-v2 .analyst-options h3, .analyst-options h3 { position: relative; margin: 10px 0 4px; font-size: 12px; font-weight: 400; letter-spacing: normal;
+  text-transform: none; color: var(--portfolio-review-blue, #2563eb); }
+
+/* Scoped past the Analyst panel's own table rules. */
+.analyst-panel-v2 .analyst-options table.analyst-options__table, .analyst-options table.analyst-options__table { width: 100%; margin: 6px 0;
+  border-collapse: collapse; table-layout: fixed; font-size: 10px; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table :is(th, td), .analyst-options table.analyst-options__table :is(th, td) {
+  padding: 2px 5px; border: 1px solid var(--analyst-border, #dbe1e8); text-align: center; vertical-align: middle; font-weight: 400;
+  font-family: inherit; font-size: inherit; color: inherit; white-space: normal; overflow-wrap: break-word; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table thead th, .analyst-options table.analyst-options__table thead th { background: #f3f4f6; overflow-wrap: normal; padding-inline: 2px; }
+
+.analyst-options .is-positive { color: var(--dashboard-positive, #059669); }
+.analyst-options .is-negative { color: var(--dashboard-negative, #dc2626); }
+.analyst-options .is-neutral, .analyst-options__na, .analyst-options__muted { color: var(--dashboard-muted-text, #667085); }
+.analyst-options__block { display: block; }
+.analyst-options__ticker { color: var(--portfolio-review-blue, #2563eb); font-size: 11px; }
+.analyst-options__inverse { display: inline-block; margin-top: 1px; padding: 0 3px; border: 1px solid #93c5fd; border-radius: 3px;
+  background: #eff6ff; color: var(--portfolio-review-blue, #2563eb); line-height: 1.15; }
+/* An inverse ETF's own read, under the published one. */
+.analyst-options__proxy { display: block; margin-top: 2px; padding-top: 1px; border-top: 1px dotted var(--analyst-border, #dbe1e8);
+  color: var(--dashboard-muted-text, #667085); white-space: nowrap; }
+
+/* The Predictive Markets range bar without its Alpha Code row. */
+.analyst-panel-v2 .analyst-options table.analyst-options__table td.analyst-options__range, .analyst-options table.analyst-options__table td.analyst-options__range { padding: 2px 5px; }
+.analyst-options .analyst-range-bar { grid-template-rows: 13px 12px 14px; }
+
+.analyst-panel-v2 .analyst-options table.analyst-options__table td.analyst-options__status, .analyst-options table.analyst-options__table td.analyst-options__status {
+  padding: 1px 5px; text-align: left; white-space: nowrap; overflow-wrap: normal; }
+.analyst-options__status-top { display: block; text-align: center; color: var(--portfolio-review-blue, #2563eb); }
+/* Five 11px lines stand as tall as the range bar beside them, so the Status cell adds no height to the row. */
+.analyst-options__status-top, .analyst-options__status-line { line-height: 11px; }
+.analyst-options__status-line { display: flex; gap: 5px; }
+.analyst-options__status-line i { flex: none; width: 14px; font-style: normal; color: var(--dashboard-muted-text, #667085); }
+.analyst-options__status-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Option cells stay on one line each: the call line and the put line set the row's height. */
+.analyst-panel-v2 .analyst-options table.analyst-options__table td.analyst-options__quote, .analyst-options table.analyst-options__table td.analyst-options__quote { white-space: nowrap; }
+.analyst-options__status-line b { flex: none; margin-left: auto; font-weight: 400; color: var(--portfolio-review-blue, #2563eb); }
+
+/* Worked example: what the dollars buy on the left, what each is worth at expiry on the right. */
+.analyst-options__example-grid { display: grid; grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+.analyst-options__example-grid table.analyst-options__table { margin: 0; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table.is-side tbody th, .analyst-options table.analyst-options__table.is-side tbody th,
+.analyst-panel-v2 .analyst-options table.analyst-options__table.is-side thead th:first-child, .analyst-options table.analyst-options__table.is-side thead th:first-child { text-align: left; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table.is-side tbody th, .analyst-options table.analyst-options__table.is-side tbody th { background: none; }
+.analyst-options table.analyst-options__table tr.is-subject :is(th, td) { background: #eff6ff; }
+@container (max-width: 760px) { .analyst-options__example-grid { grid-template-columns: minmax(0, 1fr); } }

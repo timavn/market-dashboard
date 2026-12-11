@@ -3,12 +3,14 @@ import { createPortal } from 'react-dom';
 import useMarketDailySnapshot, { validateMarketDailySnapshot } from '../../hooks/useMarketDailySnapshot';
 import { MarketThemePanel, MarketFactorPanel } from './MarketRotationPanels';
 import useMarketRotationSnapshot, { validateMarketRotationSnapshot } from '../../hooks/useMarketRotationSnapshot';
+import { MarketRatesPanel, MarketCurrencyPanel } from './MarketMacroPanels';
+import useMarketMacroSnapshot from '../../hooks/useMarketMacroSnapshot';
 import MarketDailyDetailModal from './MarketDailyDetailModal';
 import DelayedDataMarker from './DelayedDataMarker';
 import './MarketDailyStrip.css';
 
 const UNAVAILABLE = '—';
-const SECTION_ORDER = ['breadth', 'leadership', 'themes', 'factors', 'movers', 'outliers'];
+const SECTION_ORDER = ['breadth', 'leadership', 'themes', 'factors', 'movers', 'rates', 'currency'];
 const VALID_QUOTE_STATUSES = new Set(['live', 'delayed', 'last-close']);
 const REJECTED_STATE = /^(?:unavailable|offline|disconnected|error|failed|stale|cache[-_ ]?only|cached|mock|seed(?:ed)?|synthetic|fallback)$/i;
 const BAD_FLAGS = ['stale', 'isStale', 'cacheOnly', 'cache_only', 'fromCache', 'mock', 'isMock', 'seed', 'seeded', 'synthetic', 'fallback', 'offline', 'disconnected'];
@@ -114,13 +116,14 @@ const NamedChange = ({ row, contribution = false }) => row ? (
 
 const MoverCells = ({ row, divider = false }) => (
   <>
-    <td className={divider ? 'market-daily-strip__divider' : undefined} title={rowDetail(row)}>{row?.ticker || UNAVAILABLE}</td>
-    <td className="market-daily-strip__security" title={row ? `${row.name || row.ticker}\n${rowDetail(row)}` : 'UNAVAILABLE'}>{row?.name || UNAVAILABLE}</td>
+    <td className={divider ? 'market-daily-strip__divider' : undefined} title={row ? `${row.name || row.ticker}\n${rowDetail(row)}` : 'UNAVAILABLE'}>{row?.ticker || UNAVAILABLE}</td>
     <td className="market-daily-strip__value" title={rowDetail(row)}><Signed value={row?.changePercent} /></td>
   </>
 );
 
-const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot }) => {
+const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot, macroSnapshot }) => {
+  const { snapshot: fetchedMacro, loading: macroLoading } = useMarketMacroSnapshot({ enabled: macroSnapshot === undefined });
+  const macro = macroSnapshot === undefined ? fetchedMacro : macroSnapshot;
   const { snapshot: fetchedSnapshot, loading } = useMarketDailySnapshot({ enabled: suppliedSnapshot === undefined });
   const { snapshot: fetchedRotation, loading: rotationLoading } = useMarketRotationSnapshot({ enabled: rotationSnapshot === undefined });
   const rotation = validateMarketRotationSnapshot(rotationSnapshot === undefined ? fetchedRotation : rotationSnapshot, Date.now(), true);
@@ -177,7 +180,7 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot }) => 
   const totalHoldings = coverage.total || snapshot?.universe?.count;
   const quoteRows = [
     ...(snapshot?.winners || []), ...(snapshot?.losers || []),
-    ...Object.values(snapshot?.leadership || {}), ...Object.values(snapshot?.outliers || {}),
+    ...Object.values(snapshot?.leadership || {}),
   ].filter(Boolean);
   const allLive = quoteRows.length > 0 && quoteRows.every((row) => row.status === 'live');
   const status = !snapshot ? 'UNAVAILABLE' : snapshot.retained ? 'D' : allLive ? '' : 'D';
@@ -199,15 +202,10 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot }) => 
   const breadthObservation = observationFor(['breadth', 'above50', 'above200', 'highLow'].map(evidenceFor));
 
   const leaders = snapshot?.leadership || {};
-  const outliers = snapshot?.outliers || {};
   const leadingSector = verifiedRow(leaders.leadingSector);
   const laggingSector = verifiedRow(leaders.laggingSector);
   const lift = verifiedRow(leaders.lift);
   const drag = verifiedRow(leaders.drag);
-  const volume = verifiedRow(outliers.relativeVolume);
-  const unusual = verifiedRow(outliers.unusualGain);
-  const reversal = verifiedRow(outliers.reversal);
-  const againstSector = verifiedRow(outliers.againstSector);
   const advancing = number(breadth.advancing);
   const declining = number(breadth.declining);
   const unchanged = number(breadth.unchanged);
@@ -220,13 +218,13 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot }) => 
             <MetricRow label="Advancing / declining" detail={`${detailFor('breadth')}\nCounts use the same verified constituent universe; unchanged securities are counted separately.`}>
               {advancing == null && declining == null ? UNAVAILABLE : <><BreadthCount value={advancing} direction="is-positive" /> / <BreadthCount value={declining} direction="is-negative" />{unchanged != null ? ` (${count(unchanged)} flat)` : ''}</>}
             </MetricRow>
-            <MetricRow label="Above 50D / 200D average" detail={`50D: ${detailFor('above50')}\n${historyDetail('50D', coverageFor('above50').history50, totalFor('above50'))}\n200D: ${detailFor('above200')}\n${historyDetail('200D', coverageFor('above200').history200, totalFor('above200'))}`}>
+            <MetricRow label="Above 50D / 200D" detail={`50D: ${detailFor('above50')}\n${historyDetail('50D', coverageFor('above50').history50, totalFor('above50'))}\n200D: ${detailFor('above200')}\n${historyDetail('200D', coverageFor('above200').history200, totalFor('above200'))}`}>
               {share(breadth.above50Pct)}<HistoryMarker present={share(breadth.above50Pct) !== UNAVAILABLE} eligible={coverageFor('above50').history50} total={totalFor('above50')} label="50D" /> / {share(breadth.above200Pct)}<HistoryMarker present={share(breadth.above200Pct) !== UNAVAILABLE} eligible={coverageFor('above200').history200} total={totalFor('above200')} label="200D" />
             </MetricRow>
-            <MetricRow label="New 52-week highs / lows" detail={`${detailFor('highLow')}\nSecurities reaching a new 52-week extreme. ${historyDetail('52-week', coverageFor('highLow').year, totalFor('highLow'))}`}>
+            <MetricRow label="52-week highs / lows" detail={`${detailFor('highLow')}\nSecurities reaching a new 52-week extreme. ${historyDetail('52-week', coverageFor('highLow').year, totalFor('highLow'))}`}>
               <BreadthCount value={breadth.newHighs} direction="is-positive" /> / <BreadthCount value={breadth.newLows} direction="is-negative" /><HistoryMarker present={count(breadth.newHighs) !== UNAVAILABLE || count(breadth.newLows) !== UNAVAILABLE} eligible={coverageFor('highLow').year} total={totalFor('highLow')} label="52-week" />
             </MetricRow>
-            <MetricRow label="Median constituent return" detail={`${detailFor('breadth')}\nMedian daily percentage return across the verified universe; each security has equal weight.`}><Signed value={breadth.medianReturn} /></MetricRow>
+            <MetricRow label="Median return" detail={`${detailFor('breadth')}\nMedian daily percentage return across the verified universe; each security has equal weight.`}><Signed value={breadth.medianReturn} /></MetricRow>
           </MetricTable>
         </Panel>
         <Panel section="leadership" title="LEADERSHIP · S&P 500" label="Sector leadership and SPY impact" onExpand={event => toggleDetail('leadership', event)} expanded={expanded.includes('leadership')} detailId={expansionId('leadership')} status={statusFor(Object.values(leaders))} observation={observationFor(Object.values(leaders))} detail={`${detail}\nContribution is based on published SPY fund weights, not official index contribution.`}>
@@ -241,33 +239,19 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot }) => 
         <MarketFactorPanel factors={rotation?.factors} loading={rotationLoading} onExpand={event => toggleDetail('factors', event)} expanded={expanded.includes('factors')} detailId={expansionId('factors')} />
         <Panel section="movers" title="WINNERS & LOSERS · S&P 500" label="Winners and losers" onExpand={event => toggleDetail('movers', event)} expanded={expanded.includes('movers')} detailId={expansionId('movers')} detail={detail} status={statusFor([...(snapshot?.winners || []), ...(snapshot?.losers || [])])} observation={observationFor([...(snapshot?.winners || []), ...(snapshot?.losers || [])])}>
           <table className="market-daily-strip__table market-daily-strip__movers" aria-label="Top three gainers and decliners">
-            <colgroup><col /><col /><col /><col /><col /><col /></colgroup>
+            <colgroup><col /><col /><col /><col /></colgroup>
             <tbody>
-              <tr><th>Ticker</th><th>Security</th><th className="market-daily-strip__value">Gain</th><th className="market-daily-strip__divider">Ticker</th><th>Security</th><th className="market-daily-strip__value">Decline</th></tr>
+              <tr><th>Ticker</th><th className="market-daily-strip__value">Gain</th><th className="market-daily-strip__divider">Ticker</th><th className="market-daily-strip__value">Decline</th></tr>
               {[0, 1, 2].map((index) => <tr key={index}><MoverCells row={verifiedRow(snapshot?.winners?.[index])} /><MoverCells row={verifiedRow(snapshot?.losers?.[index])} divider /></tr>)}
             </tbody>
           </table>
         </Panel>
-        <Panel section="outliers" title="OUTLIERS · S&P 500" label="Daily market outliers" onExpand={event => toggleDetail('outliers', event)} expanded={expanded.includes('outliers')} detailId={expansionId('outliers')} detail={detail} status={statusFor(Object.values(outliers))} observation={observationFor(Object.values(outliers))}>
-          <MetricTable label="Unusual activity readings" variant="market-daily-strip__outliers">
-            <MetricRow label="Same-time relative volume" detail={rowDetail(volume, 'Cumulative regular-session volume compared with prior sessions at the same elapsed session time.')}>
-              {volume && finite(volume.ratio) ? <>{volume.ticker} {Number(volume.ratio).toFixed(1)}× usual</> : UNAVAILABLE}
-            </MetricRow>
-            <MetricRow label="Largest gain in 40 sessions" detail={rowDetail(unusual, 'Daily return compared with the preceding 40 sessions at the same session time.')}>
-              {unusual ? <>{unusual.ticker} <Signed value={unusual.changePercent} /></> : UNAVAILABLE}
-            </MetricRow>
-            <MetricRow label="Open → now" detail={rowDetail(reversal, 'Opening gap and latest return both use the prior regular-session close as their baseline.')}>
-              {reversal ? <>{reversal.ticker} <Signed value={reversal.gapPercent} /> → <Signed value={reversal.changePercent} /></> : UNAVAILABLE}
-            </MetricRow>
-            <MetricRow label="Against its sector" detail={rowDetail(againstSector, `${againstSector?.sectorName || 'Sector'} comparison uses the same observation session.`)}>
-              {againstSector ? <>{againstSector.ticker} <Signed value={againstSector.changePercent} /> / sector <Signed value={againstSector.sectorChangePercent} /></> : UNAVAILABLE}
-            </MetricRow>
-          </MetricTable>
-        </Panel>
+        <MarketRatesPanel macro={macro} loading={macroLoading} onExpand={event => toggleDetail('rates', event)} expanded={expanded.includes('rates')} detailId={expansionId('rates')} />
+        <MarketCurrencyPanel macro={macro} loading={macroLoading} onExpand={event => toggleDetail('currency', event)} expanded={expanded.includes('currency')} detailId={expansionId('currency')} />
         <button type="button" className="market-daily-strip__all" aria-label="Open all daily market readings" aria-haspopup="dialog" aria-expanded={allExpanded} aria-controls={expanded.length ? SECTION_ORDER.filter(section => expanded.includes(section)).map(expansionId).join(' ') : undefined} title="All daily market readings" onClick={event => toggleDetail('all', event)}>+ All</button>
       </div>
       {allView && expanded.length > 0 && createPortal(<div className="market-daily-detail__backdrop" aria-hidden="true" />, document.body)}
-      {SECTION_ORDER.filter(section => expanded.includes(section)).map(section => <MarketDailyDetailModal key={section} id={expansionId(section)} section={section} snapshot={snapshot} rotationSnapshot={rotation} anchor={gridRef.current?.querySelector(`[data-daily-section="${section}"]`)} />)}
+      {SECTION_ORDER.filter(section => expanded.includes(section)).map(section => <MarketDailyDetailModal key={section} id={expansionId(section)} section={section} snapshot={snapshot} rotationSnapshot={rotation} macroSnapshot={macro} anchor={gridRef.current?.querySelector(`[data-daily-section="${section}"]`)} />)}
     </div>
   );
 };

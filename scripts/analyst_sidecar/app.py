@@ -3230,6 +3230,34 @@ async def _prediction_review_v2_handler(
             "sections": [{"id": "setup-board", "title": "Setups", "status": status, "board": board}]}
 
 
+async def _read_options_review_board() -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=75) as client:
+        response = await client.get(f"{API_BASE_URL}/api/options-review/board")
+        response.raise_for_status()
+        return response.json()
+
+
+async def _options_review_v2_handler(
+    context: ReviewExecutionContext,
+    *,
+    board_reader: Optional[Callable[[], Awaitable[dict[str, Any]]]] = None,
+) -> dict[str, Any]:
+    """Options board: Hedgeye Risk Range, Tick, Trade and Trend beside one IBKR call and put per watchlist ETF."""
+    board_reader = board_reader or _read_options_review_board
+    try:
+        board = await board_reader()
+    except Exception as exc:
+        LOGGER.warning("Options review board acquisition failed (%s)", type(exc).__name__)
+        await context.checkpoint("optionsBoard", status="failed", error_code="OPTIONS_BOARD_UNAVAILABLE")
+        raise ReviewRunError("OPTIONS_BOARD_UNAVAILABLE",
+            "The options review board could not be loaded.", status_code=503, retryable=True)
+    statuses = (board.get("sourceStatus") or {}).values()
+    status = "ready" if statuses and all(value == "ready" for value in statuses) else "partial"
+    await context.checkpoint("optionsBoard", status=status, evidence=board, as_of=board.get("asOf"))
+    return {"outcome": status, "citations": [],
+            "sections": [{"id": "options-board", "title": "Options", "status": status, "board": board}]}
+
+
 @dataclass
 class DailyReviewSources:
     """Injectable acquisition boundary for the Daily Review, shared by production and tests."""
@@ -3910,6 +3938,7 @@ def _build_review_coordinator_v2() -> ReviewCoordinatorV2:
             "prediction-markets-review": _prediction_review_v2_handler,
             "daily-review": _daily_review_v2_handler,
             "portfolio-audit": _portfolio_audit_v2_handler,
+            "options-review": _options_review_v2_handler,
             "balance-review": _balance_review_v2_handler,
         },
         # Narrative synthesis is optional.  Keep it disabled until a provider
@@ -4362,6 +4391,7 @@ async def healthz(_request: Request) -> JSONResponse:
         == "true",
         "daily-review": os.environ.get("ANALYST_DAILY_REVIEW_ENABLED", "true").lower() == "true",
         "portfolio-audit": os.environ.get("ANALYST_PORTFOLIO_AUDIT_ENABLED", "true").lower() == "true",
+        "options-review": os.environ.get("ANALYST_OPTIONS_REVIEW_ENABLED", "true").lower() == "true",
     }
     return JSONResponse(
         {
@@ -4424,6 +4454,7 @@ def _review_v2_feature_enabled(review_kind: str) -> bool:
         "portfolio-review": "ANALYST_PORTFOLIO_REVIEW_V2_ENABLED",
         "daily-review": "ANALYST_DAILY_REVIEW_ENABLED",
         "portfolio-audit": "ANALYST_PORTFOLIO_AUDIT_ENABLED",
+        "options-review": "ANALYST_OPTIONS_REVIEW_ENABLED",
     }
     variable = variables.get(review_kind)
     return bool(variable and os.environ.get(variable, "true").lower() == "true")

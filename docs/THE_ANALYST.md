@@ -97,6 +97,18 @@ Portfolio Audit (user-specified 2026-11-28) is the fourth review button (shortcu
 - **Roth IRA.** The statement account's holdings (a business day or two behind) against the Go-Anywhere list it follows, with listed names it does not hold.
 - **Gaps.** A source that fails leaves its cells empty and adds one line under the headline.
 
+
+## Options Review
+
+Options Review (user-specified 2026-12-10) is the fifth review button (shortcut `O`): a Hedgeye-backed watchlist of ETFs with tradable IBKR options, drawn in the Predictive Markets Review format. It is review kind `options-review` on the ReviewRunV2 pipeline, complete in code with no model narrative. Express builds the board at `GET /api/options-review/board` (`src/services/optionsReviewBoard.cjs`), the sidecar handler captures it as checkpoint `optionsBoard`, `scripts/analyst_sidecar/options_review.py` renders it, and `AnalystOptionsReview.jsx` draws it from the report's single `analyst-options-review` block. Flag: `ANALYST_OPTIONS_REVIEW_ENABLED`.
+
+- **Universe.** `src/constants/optionsReviewUniverse.json`: sections in order (Currencies, Fixed Income, Equities, Commodities, Crypto), three underlyings each, at most five. Each entry names the tradable ETF, its research benchmark, the benchmark price symbol and the Hedgeye readings to use, with `inverse: true` where the ETF moves opposite to the benchmark (IEF, TLT, FXY).
+- **Research.** Risk Range, Trade and Trend are the benchmark's, read by the same functions as the Predictive Markets board. An inverse row shows the published reading and the ETF's opposite read. Tick is HedgAI's reading on the ETF, or on the catalogued HedgAI instrument named in the row (ULE for FXE, UST for IEF, UJB for HYG, PFIX read inversely for TLT); FXY, ETHA and BSOL have none.
+- **Options.** The IBKR sidecar's `POST /options/board` (`scripts/ibkr_sidecar/option_chain.py`) picks three different expiries (`pick_terms`): *short*, the listed expiry of 14 to 45 days nearest 21 (Trade); *long*, the monthly of 60 to 135 days nearest 91 (Trend); *mid*, the monthly between them nearest their midpoint. A term with nothing listed in reach stays empty. For each it takes the listed strike nearest the ETF price and reads the call and put: bid, ask, implied volatility. The screen draws one line per expiry, call and put side by side. Break-even and premium at risk use the ask. A row with no chain or no two-sided quote says so; the research still shows. With the Gateway down the review finishes partial.
+- **Example.** The universe's `example` (TLT call, 100 shares, the 3-week expiry): the same dollars in shares and in calls, valued at expiry at one implied move against, flat, break-even, and one and two implied moves for (implied move = price x IV x sqrt(days/365)).
+- **Sources.** Risk Ranges, Crypto Quant, HedgAI Signals, Trade research, Benchmark prices, IBKR option chains.
+- **Read-only.** Quotes only. Nothing places, previews or sizes an order.
+
 ## Predictive Markets Review
 
 Predictive Markets Review is a minimal setup board served by `GET /api/prediction-markets/setup-board` from `src/constants/predictionMarketUniverse.json`. The setup rule and section layout are specified in `AGENTS.md`. A setup in a ladder market is sized as a share of the Kalshi account (2.5–5.5%) and given a ticket of Kalshi lines for its daily and, where listed, weekly event in code (`src/services/predictionSizing.cjs`; rules in `AGENTS.md`), and each day's first ticket per event is kept as a paper ticket and scored at settlement. No analyst tool places orders. Stale, cached-disconnected, seeded, inferred, or fallback inputs cannot support a current setup.

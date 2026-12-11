@@ -36,7 +36,8 @@ export function predictionRangeLabel({ low, high, price, decimals, unit, alphaCo
 }
 
 /** One-line price-in-range bar with bottom/top third levels and the Alpha Code in its bottom-left corner. */
-export default function AnalystPredictionRangeBar({ range }) {
+// alphaCodeRow: the Options Review draws the same bar without the Alpha Code corner.
+export default function AnalystPredictionRangeBar({ range, alphaCodeRow = true }) {
   const { low, high, price, unit, alphaCode, offContract } = range;
   const { format, exact, text } = predictionRangeLabel(range);
   // Every bar keeps its Alpha Code corner; a market with no published code reads AC N/A.
@@ -65,6 +66,6 @@ export default function AnalystPredictionRangeBar({ range }) {
       {x !== null && <span className={`analyst-range-bar__dot${offContract ? ' is-off' : below ? ' is-below' : above ? ' is-above' : ''}`} style={{ left: `${x}%` }} />}
     </div>
     <span className="analyst-range-bar__end analyst-range-bar__end--high">{format(high)}</span>
-    <span className={`analyst-range-bar__alpha-code${alphaLevels === 'N/A' ? ' is-na' : ''}`}>AC : {alphaLevels}</span>
+    {alphaCodeRow && <span className={`analyst-range-bar__alpha-code${alphaLevels === 'N/A' ? ' is-na' : ''}`}>AC : {alphaLevels}</span>}
   </div>;
 }

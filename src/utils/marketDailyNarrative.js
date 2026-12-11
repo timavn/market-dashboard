@@ -40,10 +40,11 @@ const sourcesFor = row => [
 ].filter(Boolean);
 const uniqueSources = sources => [...new Map(sources.map(source => [source.url, source])).values()];
 const quoteStatus = row => ['live', 'delayed', 'last-close'].includes(row?.status) ? row.status : row?.quoteStatus;
-const provenance = row => row ? [
+const freshness = row => row ? [
   row.retained || ['delayed', 'last-close'].includes(quoteStatus(row)) ? 'DELAYED' : String(quoteStatus(row) || '').toUpperCase(),
-  formatMarketDailyTime(row.asOf), row.delayedSource || (row.proxy === true && row.status === 'last-close') ? 'DELAYED SOURCE' : '', row.source,
+  formatMarketDailyTime(row.asOf), row.delayedSource || (row.proxy === true && row.status === 'last-close') ? 'DELAYED SOURCE' : '',
 ].filter(Boolean).join(' · ') : 'UNAVAILABLE';
+const provenance = row => row ? [freshness(row), row.source].filter(Boolean).join(' · ') : 'UNAVAILABLE';
 const verifiedRow = (row, now) => row && typeof row.ticker === 'string' && row.ticker.trim()
   && typeof row.source === 'string' && row.source.trim() && safeUrl(row.sourceUrl)
   && ['live', 'delayed', 'last-close'].includes(row.status)
@@ -53,6 +54,8 @@ const verifiedRow = (row, now) => row && typeof row.ticker === 'string' && row.t
 const metric = (id, label, value, evidence, detail = '', extras = {}) => ({
   id, label, value, tone: 'neutral',
   detail: [detail, evidence?.detail, provenance(evidence)].filter(Boolean).join('\n'),
+  // What the metric means, for the row's hover popup: never coverage, timestamps, sources or names.
+  definition: detail.split('\n')[0], freshness: freshness(evidence), sourceName: evidence?.source || '',
   sources: sourcesFor(evidence), asOf: evidence?.asOf || null,
   marketDate: evidence?.marketDate || null, retained: evidence?.retained === true, status: quoteStatus(evidence) || 'unavailable', ...extras,
 });
@@ -71,10 +74,6 @@ const GROUP_DESCRIPTIONS = {
   'risk-size': 'High beta versus low volatility and small caps versus large caps compare risk sensitivity and company size.',
   winners: 'Up to five of the largest percentage gains show the strongest constituents, independently of their SPY weights.',
   losers: 'Up to five of the largest percentage declines show the weakest constituents, independently of their SPY weights.',
-  'relative-volume': 'Volume at least twice its usual pace, compared at the same elapsed session time. Ranked by relative volume.',
-  'unusual-gains': 'Positive returns exceeding each security’s prior 40 comparable session readings, ranked by gain.',
-  reversals: 'Opening gaps that crossed the prior close, with at least 0.5% on each side. Ranked by the size of the reversal.',
-  'against-sector': 'Stocks moving at least 1% against a sector ETF moving at least 0.25%. Ranked by the stock–sector return gap.',
 };
 const group = (id, title, rows, narrative) => ({
   id, title, rows, narrative, description: GROUP_DESCRIPTIONS[id] || '',
@@ -135,8 +134,9 @@ function breadthGroups(snapshot) {
   ) : '';
   return [
     group('participation', 'Participation', [
-      pairMetric('advances', 'Advancing / declining', advances, declines, breadthEvidence,
+      { ...pairMetric('advances', 'Advancing / declining', advances, declines, breadthEvidence,
         `${count(coverage.quotes)} / ${count(total)} verified constituents. Unchanged: ${complete ? count(breadth.unchanged) : EMPTY}.`, count, 'positive', 'negative'),
+        definition: 'Constituents trading above / below their prior regular-session close. Unchanged constituents are in neither count.' },
       pairMetric('large-moves', 'Up ≥1% / down ≥1%', largeMovesValid ? breadth.upOnePercent : null, largeMovesValid ? breadth.downOnePercent : null, breadthEvidence,
         'Constituents gaining at least 1% or losing at least 1% versus their prior regular-session close. Requires the complete universe.', count, 'positive', 'negative'),
       metric('median', 'Median constituent return', signed(median), breadthEvidence, 'Equal weight across the complete verified constituent universe.', { tone: tone(median) }),
@@ -144,10 +144,13 @@ function breadthGroups(snapshot) {
         '25th to 75th percentiles of the complete constituent return distribution, using linear interpolation between ranked observations.', signed, undefined, undefined, ' to '),
     ], participation),
     group('trend', 'Trend confirmation', [
-      metric('average-50', 'Above 50D average', share(breadth.above50Pct), observation('above50'), historyCoverage('50D', history('above50').history50, historyTotal('above50'))),
-      metric('average-200', 'Above 200D average', share(breadth.above200Pct), observation('above200'), historyCoverage('200D', history('above200').history200, historyTotal('above200'))),
-      pairMetric('extremes', 'New 52-week highs / lows', breadth.newHighs, breadth.newLows, observation('highLow'),
+      metric('average-50', 'Above 50D average', share(breadth.above50Pct), observation('above50'), historyCoverage('50D', history('above50').history50, historyTotal('above50')),
+        { definition: 'Share of constituents trading above their own 50-day moving average: a read on short-term trend participation.' }),
+      metric('average-200', 'Above 200D average', share(breadth.above200Pct), observation('above200'), historyCoverage('200D', history('above200').history200, historyTotal('above200')),
+        { definition: 'Share of constituents trading above their own 200-day moving average: a read on long-term trend participation.' }),
+      { ...pairMetric('extremes', 'New 52-week highs / lows', breadth.newHighs, breadth.newLows, observation('highLow'),
         historyCoverage('52-week', history('highLow').year, historyTotal('highLow')), count, 'positive', 'negative'),
+        definition: 'Constituents setting a new 52-week high / a new 52-week low in this session.' },
     ], technical),
   ].map(item => ({ ...item, tickers: snapshot ? ['SPY'] : [] }));
 }
@@ -213,6 +216,7 @@ function factorGroups(snapshot) {
     return metric(definition.id, definition.label, signed(pair?.spreadPp, 'pp'), valid ? pair : null,
       `${definition.left} minus ${definition.right}.\n${pair?.left ? `${pair.left.ticker}: ${signed(pair.left.changePercent)} · ${provenance(pair.left)}` : `${definition.left}: UNAVAILABLE`}\n${pair?.right ? `${pair.right.ticker}: ${signed(pair.right.changePercent)} · ${provenance(pair.right)}` : `${definition.right}: UNAVAILABLE`}`,
       { tone: tone(pair?.spreadPp), ticker: `${definition.left} / ${definition.right}`,
+        definition: `${definition.left} daily return minus ${definition.right} daily return, in percentage points. Positive means ${definition.left} is ahead.`,
         tickers: valid ? [pair.left.ticker, pair.right.ticker] : [],
         legs: [pair?.left, pair?.right].map((leg, index) => ({
           ticker: leg?.ticker || definition[index === 0 ? 'left' : 'right'], name: leg?.name,
@@ -251,53 +255,78 @@ function moverGroups(snapshot, now) {
   });
 }
 
-function outlierGroups(snapshot, now) {
-  const candidates = (key, qualifies) => {
-    // Older verified responses can still supply their single headline reading.
-    // An explicitly empty expanded list must never revive that headline.
-    const list = snapshot?.outlierDetails?.[key];
-    const rows = Array.isArray(list) ? list : [snapshot?.outliers?.[key]];
-    const seen = new Set();
-    return rows.slice(0, 3).map(row => verifiedRow(row, now)).filter(row => {
-      if (!row || !qualifies(row) || seen.has(row.ticker)) return false;
-      seen.add(row.ticker);
-      return true;
-    });
-  };
-  const volume = candidates('relativeVolume', row => finite(row.ratio) && row.ratio >= 2);
-  const unusual = candidates('unusualGain', row => row.sessions === 40 && finite(row.changePercent) && row.changePercent > 0);
-  const reversal = candidates('reversal', row => finite(row.gapPercent) && finite(row.changePercent)
-    && Math.abs(row.gapPercent) >= 0.5 && Math.abs(row.changePercent) >= 0.5 && row.gapPercent * row.changePercent < 0);
-  const against = candidates('againstSector', row => finite(row.changePercent) && finite(row.sectorChangePercent)
-    && Math.abs(row.changePercent) >= 1 && Math.abs(row.sectorChangePercent) >= 0.25 && row.changePercent * row.sectorChangePercent < 0);
-  const names = rows => new Intl.ListFormat('en-US', { style: 'long', type: 'conjunction' }).format(rows.map(row => row.ticker));
-  const volumeDirections = [[row => row.changePercent > 0, 'rose'], [row => row.changePercent < 0, 'fell'], [row => row.changePercent === 0, 'were unchanged']]
-    .map(([matches, verb]) => {
-      const rows = volume.filter(row => finite(row.changePercent) && matches(row));
-      return rows.length ? `${names(rows)} ${verb === 'were unchanged' && rows.length === 1 ? 'was unchanged' : verb}` : '';
-    }).filter(Boolean).join('; ');
-  const populated = rows => rows.length ? rows : [null];
-  const outlierGroup = (id, title, rows, narrative, valueLabel) => ({ ...group(id, title, rows, narrative), valueLabel });
+const yieldText = value => finite(value) ? `${value.toFixed(2)}%` : EMPTY;
+const levelText = value => finite(value) ? value.toFixed(2) : EMPTY;
+const basisPoints = value => {
+  if (!finite(value)) return EMPTY;
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : ''}${Math.abs(rounded).toFixed(1)} bp`;
+};
+const cell = (text, toneValue) => ({ text, tone: text === EMPTY || toneValue === undefined ? 'neutral' : tone(toneValue) });
+// A table with its own column heads. The Analyst reads each row as "Column value, Column value".
+const columnsGroup = (id, title, columns, entries) => ({
+  ...group(id, title, entries.map(entry => {
+    const cells = entry.evidence ? entry.cells : columns.slice(1).map(() => cell(EMPTY));
+    return metric(`${id}-${entry.id}`, entry.label,
+      entry.evidence ? [...cells.map((item, index) => `${columns[index + 1]} ${item.text}`), entry.note].filter(Boolean).join(', ') : EMPTY,
+      entry.evidence, entry.definition || '',
+      { cells, note: entry.evidence ? entry.note || '' : '', name: entry.name || '', ticker: entry.ticker || '', tickers: [entry.ticker].filter(Boolean) });
+  }), ''),
+  layout: 'columns', columns,
+});
+const GLOBAL_TEN_YEAR = [['bund10y', 'Germany'], ['gilt10y', 'UK'], ['oat10y', 'France'], ['btp10y', 'Italy'], ['jgb10y', 'Japan'], ['can10y', 'Canada']];
+const CURVE_NAMES = { '2s10s': ['10Y', '2Y'], '10s30s': ['30Y', '10Y'], '2s30s': ['30Y', '2Y'] };
+
+function ratesGroups(snapshot) {
+  const rows = snapshot?.rows || {};
+  const yieldEntry = (id, label, extras = {}) => ({
+    id, label, evidence: rows[id], cells: [cell(yieldText(rows[id]?.value)), cell(basisPoints(rows[id]?.changeBp), rows[id]?.changeBp)], ...extras,
+  });
   return [
-    outlierGroup('relative-volume', 'Same-time relative volume', populated(volume).map((row, index) =>
-      metric(`volume-${index}`, 'Same-time relative volume', row ? `${row.ratio.toFixed(1)}× usual` : EMPTY, row,
-        `Cumulative regular-session volume versus 20 prior sessions at the same elapsed time.${row?.cutoff ? ` Comparison through ${formatMarketDailyTime(row.cutoff)}.` : ''}`,
-        { ticker: row?.ticker, name: row?.name, changePercent: row?.changePercent })),
-    volume.length ? `${names(volume)} recorded at least twice the usual volume at the same point in the session.${volumeDirections ? ` ${volumeDirections}.` : ''}` : '', 'Relative volume'),
-    outlierGroup('unusual-gains', 'Largest gains in 40 sessions', populated(unusual).map((row, index) =>
-      quotedMetric(`unusual-gain-${index}`, 'Largest gain in 40 sessions', row, 'changePercent', '%',
-        `Daily return versus 40 preceding sessions at the same session time.${row?.cutoff ? ` Comparison through ${formatMarketDailyTime(row.cutoff)}.` : ''}`)),
-    unusual.length ? `${names(unusual)} ${unusual.length === 1 ? 'has a gain exceeding its' : 'each have a gain exceeding their'} prior 40 comparable session readings, showing unusual strength relative to recent daily returns.` : '', 'Gain'),
-    outlierGroup('reversals', 'Open → now reversals', populated(reversal).map((row, index) => ({
-      ...pairMetric(`reversal-${index}`, 'Open → now', row?.gapPercent, row?.changePercent, row,
-        'Opening gap and latest return both use the prior regular-session close as their baseline.', signed, undefined, undefined, ' → '),
-      ticker: row?.ticker, name: row?.name, changePercent: row?.changePercent,
-    })), reversal.length ? `${names(reversal)} ${reversal.length === 1 ? 'has' : 'have'} crossed the prior close since the open. The opening move has reversed; both readings use the prior close as their baseline.` : '', 'Open → now'),
-    outlierGroup('against-sector', 'Against their sectors', populated(against).map((row, index) => ({
-      ...pairMetric(`against-sector-${index}`, 'Against its sector', row?.changePercent, row?.sectorChangePercent, row,
-        `${row?.sectorName || 'Sector ETF'} comparison from the same observation session.`, signed, undefined, undefined, ' / '),
-      ticker: row?.ticker, name: row?.name, changePercent: row?.changePercent,
-    })), against.length ? `${against.map(row => `${row.ticker} is moving opposite ${row.sectorName || 'its sector ETF'}`).join('; ')}. These moves diverge from their sector backdrop.` : '', 'Stock / sector'),
+    columnsGroup('treasury-curve', 'Treasury curve', ['Tenor', 'Yield', 'Day'], [
+      yieldEntry('ust2y', '2Y Treasury'), yieldEntry('ust10y', '10Y Treasury'), yieldEntry('ust30y', '30Y Treasury'),
+    ]),
+    columnsGroup('curve-shape', 'Curve shape', ['Spread', 'Level', 'Day'], Object.entries(CURVE_NAMES).map(([id, [long, short]]) => {
+      const curve = snapshot?.curves?.[id];
+      return { id, label: id, evidence: curve, note: curve?.move,
+        cells: [cell(basisPoints(curve?.levelBp)), cell(basisPoints(curve?.changeBp), curve?.changeBp)],
+        definition: `${long} yield minus ${short} yield, in basis points. A steepener widens this spread and a flattener narrows it; bear means yields are rising, bull means they are falling.` };
+    })),
+    columnsGroup('global-ten-year', 'Global 10Y', ['Market', 'Yield', 'Day', 'US gap'], GLOBAL_TEN_YEAR.map(([id, label]) => ({
+      ...yieldEntry(id, label, { name: label }),
+      cells: [...yieldEntry(id, label).cells, cell(basisPoints(snapshot?.gaps?.[id]?.gapBp))],
+      definition: 'US gap is the US 10Y yield minus this market’s 10Y yield, in basis points, from each market’s latest benchmark quote. The markets close at different times.',
+    }))),
+    columnsGroup('rate-volatility', 'Rate volatility', ['Index', 'Level', 'Day'], [{
+      id: 'move', label: 'MOVE index', evidence: rows.move,
+      cells: [cell(levelText(rows.move?.value)), cell(signed(rows.move?.changePercent), rows.move?.changePercent)],
+      definition: 'Expected Treasury yield volatility implied by one-month options: the bond market’s counterpart of the VIX. Higher means larger expected rate swings.',
+    }]),
+  ];
+}
+
+function currencyGroups(snapshot) {
+  const rows = snapshot?.rows || {};
+  const fxEntry = row => ({
+    id: row.id, label: row.name, name: row.name, ticker: row.ticker, evidence: rows[row.id] || (row.value ? row : null),
+    cells: [cell(levelText(row.value)), cell(signed(row.changePercent), row.changePercent)],
+    definition: `${row.pair} exchange rate. Day is this currency’s move against the dollar${String(row.pair).startsWith('USD/') ? ', the opposite of the quoted pair’s move' : ''}.`,
+  });
+  const placeholders = ids => ids.map(id => rows[id] || { id, name: id.toUpperCase(), ticker: id.toUpperCase(), pair: '' });
+  const majors = snapshot?.majors?.ranked || placeholders(['eur', 'jpy', 'gbp', 'chf', 'cad', 'aud']);
+  const gap = (id, label) => ({
+    id, label, name: label, evidence: snapshot?.gaps?.[id] && rows[id], cells: [cell(basisPoints(snapshot?.gaps?.[id]?.gapBp))],
+    definition: 'US 10Y yield minus this market’s 10Y yield, in basis points, from each market’s latest benchmark quote. It is the extra yield for holding dollars over that currency.',
+  });
+  return [
+    columnsGroup('dollar', 'Dollar', ['Index', 'Level', 'Day'], [{
+      id: 'dxy', label: 'Dollar index', evidence: rows.dxy,
+      cells: [cell(levelText(rows.dxy?.value)), cell(signed(rows.dxy?.changePercent), rows.dxy?.changePercent)],
+      definition: 'The dollar against a basket of six major currencies, weighted mostly to the euro. Up means a stronger dollar.',
+    }]),
+    columnsGroup('majors', 'Majors vs USD', ['Currency', 'Rate', 'Day'], majors.map(fxEntry)),
+    columnsGroup('emerging', 'Emerging and Asia vs USD', ['Currency', 'Rate', 'Day'], placeholders(['cnh', 'mxn', 'brl']).map(fxEntry)),
+    columnsGroup('yield-gap', '10Y yield gap', ['Market', 'US gap'], [gap('bund10y', 'US minus Germany'), gap('jgb10y', 'US minus Japan'), gap('gilt10y', 'US minus UK')]),
   ];
 }
 
@@ -307,10 +336,11 @@ const SECTIONS = {
   themes: { title: 'THEMES · ETF PROXIES', build: themeGroups, rotation: true },
   factors: { title: 'FACTORS · ETF SPREADS', build: factorGroups, rotation: true },
   movers: { title: 'WINNERS & LOSERS', build: moverGroups },
-  outliers: { title: 'OUTLIERS', build: outlierGroups },
+  rates: { title: 'RATES · TREASURIES', build: ratesGroups, macro: true },
+  currency: { title: 'CURRENCY · US DOLLAR', build: currencyGroups, macro: true },
 };
 
-export function buildMarketDailyDetail(section, dailySnapshot, rotationSnapshot, now = Date.now()) {
+export function buildMarketDailyDetail(section, dailySnapshot, rotationSnapshot, now = Date.now(), macroSnapshot = null) {
   const definition = SECTIONS[section];
   if (!definition) return null;
   const candidate = !rejected(dailySnapshot) ? validateMarketDailySnapshot(dailySnapshot, now) : null;
@@ -328,20 +358,23 @@ export function buildMarketDailyDetail(section, dailySnapshot, rotationSnapshot,
     delayedSource: dailyQuotes.some(row => row.delayedSource === true),
   } : null;
   const rotation = validateMarketRotationSnapshot(rotationSnapshot, now, true);
-  const snapshot = definition.rotation ? rotation : daily;
-  const groups = definition.build(snapshot, now);
+  const snapshot = definition.macro ? macroSnapshot : definition.rotation ? rotation : daily;
+  // Every window ends in one Analyst-written explanation of all its groups.
+  const groups = definition.build(snapshot, now).map(item => ({ ...item, explained: 'analyst' }));
   const rows = groups.flatMap(item => item.rows);
   const dates = distinct(rows.map(row => row.marketDate));
   const statuses = distinct(rows.filter(row => row.value !== EMPTY).map(row => row.status));
   const status = !snapshot ? 'UNAVAILABLE' : !rows.some(row => row.retained) && !snapshot.retained && statuses.length === 1 && statuses[0] === 'live' ? 'LIVE' : 'DELAYED';
   return {
     id: section, title: definition.title,
-    subtitle: definition.rotation ? '' : snapshot?.universe?.label || 'S&P 500 · SPY',
+    subtitle: definition.rotation || definition.macro ? '' : snapshot?.universe?.label || 'S&P 500 · SPY',
     groups, asOf: rows.map(row => row.asOf).filter(Boolean).sort()[0] || snapshot?.asOf || null, marketDate: dates.length === 1 ? dates[0] : null,
     tickers: distinct(groups.flatMap(item => item.tickers)),
     sources: uniqueSources([...sourcesFor(snapshot), ...rows.flatMap(row => row.sources)]),
     status,
-    methodology: definition.rotation
+    methodology: definition.macro
+      ? `${section === 'rates' ? 'Benchmark government bond yields from CNBC’s Tradeweb feed; the MOVE index from Yahoo Finance.' : 'Currency and dollar index quotes from Yahoo Finance; benchmark 10Y yields from CNBC’s Tradeweb feed. Each currency’s move is against the US dollar.'} All readings are delayed. Day is the change since the prior close; bp is basis points, hundredths of a percentage point.`
+      : definition.rotation
       ? section === 'themes' ? `Theme ranks require all ${catalog.themes.length} comparable ETF observations. ETF exposures may overlap. Roster: ${catalog.themes.map(row => `${row.name} (${row.ticker})`).join(', ')}.`
         : 'First ETF return minus second ETF return, in percentage points. Public ETF comparisons are not isolated factor returns or proprietary baskets.'
       : `SPY equity holdings proxy for the S&P 500; ${count(snapshot?.coverage?.quotes)} / ${count(snapshot?.coverage?.total || snapshot?.universe?.count)} verified observations. Holdings ${formatMarketDailyTime(snapshot?.universe?.asOf) || EMPTY}.${section === 'outliers' ? ' Up to three qualifying readings per category; a security can qualify in more than one category. Rankings use each category’s verified coverage.' : ''}`,

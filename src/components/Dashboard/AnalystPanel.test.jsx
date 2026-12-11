@@ -88,6 +88,7 @@ const REVIEW_ACTIONS = [
   ['prediction-markets-review', 'Predictive Markets Review', '22222222-2222-4222-8222-222222222222'],
   ['daily-review', 'Daily Review', '44444444-4444-4444-8444-444444444444'],
   ['portfolio-audit', 'Portfolio Audit', '55555555-5555-4555-8555-555555555555'],
+  ['options-review', 'Options Review', '66666666-6666-4666-8666-666666666666'],
 ];
 // Balance Review is retired: saved Balance chats still list, but it cannot launch.
 const SAVED_REVIEWS = [...REVIEW_ACTIONS, ['balance-review', 'Balance Review', '33333333-3333-4333-8333-333333333333']];

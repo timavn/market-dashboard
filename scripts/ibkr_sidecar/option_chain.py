@@ -1,0 +1,300 @@
+"""Read-only option quotes for the Analyst's Options Review.
+
+For each underlying: its own price and three listed expiries (about three
+weeks, about three months, and one in between); for each expiry the strike
+nearest the price and one snapshot each of that call and put (bid, ask,
+implied volatility, delta). Nothing here places, changes or
+previews an order; every broker message is a contract lookup or a snapshot.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from datetime import date, datetime, timezone
+from typing import Any, Dict, Iterable, List, Optional
+
+from ib_insync import Option, Stock
+
+CHAIN_TIMEOUT_SEC = 10.0
+OPTION_QUOTE_TIMEOUT_SEC = 6.0
+UNDERLYING_QUOTE_TIMEOUT_SEC = 4.0
+# The option's computed volatility usually follows its bid and ask by a moment.
+GREEKS_GRACE_SEC = 1.5
+POLL_SEC = 0.1
+# Far expiries list wider strike steps than the weeklies that fill the chain's strike list.
+STRIKE_ATTEMPTS = 12
+MAX_SYMBOLS = 20
+SYMBOL_CONCURRENCY = 3
+
+
+def _finite(value: Any) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _positive(value: Any) -> Optional[float]:
+    number = _finite(value)
+    return number if number is not None and number > 0 else None
+
+
+def expiry_date(value: str) -> Optional[date]:
+    text = str(value or "")
+    if len(text) != 8 or not text.isdigit():
+        return None
+    try:
+        return date(int(text[:4]), int(text[4:6]), int(text[6:]))
+    except ValueError:
+        return None
+
+
+def is_monthly(day: date) -> bool:
+    """The standard monthly expiry: the third Friday."""
+    return day.weekday() == 4 and 15 <= day.day <= 21
+
+
+# Hedgeye's Trade runs three weeks or less and its Trend three months or more; the middle sits between them.
+SHORT_TERM = {"id": "short", "targetDays": 21, "minDays": 14, "maxDays": 45}
+LONG_TERM = {"id": "long", "targetDays": 91, "minDays": 60, "maxDays": 135}
+TERM_IDS = ("short", "mid", "long")
+
+
+def _dated(expirations: Iterable[str], today: date) -> List[tuple]:
+    return sorted(
+        (expiry, (day - today).days, is_monthly(day))
+        for expiry in set(expirations or [])
+        for day in [expiry_date(expiry)]
+        if day is not None and (day - today).days > 0
+    )
+
+
+def _nearest(rows: List[tuple], target: float, *, prefer_monthly: bool) -> Optional[tuple]:
+    if prefer_monthly:
+        rows = [row for row in rows if row[2]] or rows
+    return min(rows, key=lambda row: (abs(row[1] - target), row[1])) if rows else None
+
+
+def pick_terms(expirations: Iterable[str], today: date) -> List[Dict[str, Any]]:
+    """Three different listed expiries: nearest three weeks, nearest three months, and one between them.
+
+    A term with no listed expiry in its reach has expiry None; nothing is stretched to fill it.
+    """
+    dated = _dated(expirations, today)
+    reach = lambda term: [row for row in dated if term["minDays"] <= row[1] <= term["maxDays"]]
+    # Weeklies are fine three weeks out; further out the monthly is the series that trades.
+    short = _nearest(reach(SHORT_TERM), SHORT_TERM["targetDays"], prefer_monthly=False)
+    long = _nearest([row for row in reach(LONG_TERM) if not short or row[1] > short[1]],
+                    LONG_TERM["targetDays"], prefer_monthly=True)
+    mid = None
+    if short and long:
+        between = [row for row in dated if short[1] < row[1] < long[1]]
+        mid = _nearest(between, (short[1] + long[1]) / 2, prefer_monthly=True)
+    mid_target = round((short[1] + long[1]) / 2) if short and long else 56
+    out = []
+    for term_id, target, row in (("short", SHORT_TERM["targetDays"], short), ("mid", mid_target, mid),
+                                 ("long", LONG_TERM["targetDays"], long)):
+        day = expiry_date(row[0]) if row else None
+        out.append({"id": term_id, "targetDays": target, "expiryCode": row[0] if row else None,
+                    "expiry": day.isoformat() if day else None, "daysToExpiry": row[1] if row else None,
+                    "monthly": row[2] if row else None})
+    return out
+
+
+def nearest_strikes(strikes: Iterable[Any], price: float, count: int = STRIKE_ATTEMPTS) -> List[float]:
+    """Listed strikes nearest the price, the lower one first on a tie."""
+    listed = sorted({number for number in (_positive(value) for value in strikes or []) if number is not None})
+    return sorted(listed, key=lambda strike: (abs(strike - price), strike))[:count]
+
+
+def pick_chain(chains: Iterable[Any], symbol: str) -> Optional[Any]:
+    """The underlying's own standard chain: 100 shares a contract, routed SMART when listed that way."""
+    usable = [
+        chain for chain in chains or []
+        if str(getattr(chain, "multiplier", "")) == "100"
+        and getattr(chain, "expirations", None) and getattr(chain, "strikes", None)
+    ]
+    own = [chain for chain in usable if getattr(chain, "tradingClass", None) == symbol] or usable
+    smart = [chain for chain in own if getattr(chain, "exchange", None) == "SMART"]
+    # Every exchange lists the same standard series; the fullest listing stands in when SMART is absent.
+    ranked = smart or sorted(own, key=lambda chain: -len(chain.expirations))
+    return ranked[0] if ranked else None
+
+
+def underlying_price(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Last trade, else the bid/ask midpoint, else the prior close (marked as such)."""
+    bid, ask, last, close = (_positive(raw.get(key)) for key in ("bid", "ask", "last", "close"))
+    if last is not None:
+        value, basis = last, "last"
+    elif bid is not None and ask is not None:
+        value, basis = (bid + ask) / 2, "mid"
+    elif close is not None:
+        value, basis = close, "close"
+    else:
+        value, basis = None, None
+    return {"value": value, "basis": basis, "bid": bid, "ask": ask,
+            "asOf": raw.get("timestamp") or raw.get("fetched_at"), "dataType": raw.get("dataType")}
+
+
+def _greeks_iv(greeks: Any) -> Optional[float]:
+    return _positive(getattr(greeks, "impliedVol", None)) if greeks is not None else None
+
+
+def option_quote(ticker: Any, contract: Any) -> Dict[str, Any]:
+    """Bid, ask and implied volatility as IBKR sent them. A side with no quote is None, never zero."""
+    bid = _positive(getattr(ticker, "bid", None))
+    ask = _positive(getattr(ticker, "ask", None))
+    model = getattr(ticker, "modelGreeks", None)
+    iv = _greeks_iv(model)
+    iv_source = "model" if iv is not None else None
+    if iv is None:
+        sides = [value for value in (_greeks_iv(getattr(ticker, "bidGreeks", None)),
+                                     _greeks_iv(getattr(ticker, "askGreeks", None))) if value is not None]
+        if len(sides) == 2:
+            iv, iv_source = sum(sides) / 2, "bid-ask"
+    stamp = getattr(ticker, "time", None)
+    data_type = {1: "live", 2: "frozen", 3: "delayed", 4: "delayed_frozen"}.get(
+        getattr(ticker, "marketDataType", None), "unknown")
+    return {
+        "right": getattr(contract, "right", None),
+        "strike": _positive(getattr(contract, "strike", None)),
+        "expiry": getattr(contract, "lastTradeDateOrContractMonth", None),
+        "conId": getattr(contract, "conId", None) or None,
+        "localSymbol": getattr(contract, "localSymbol", None) or None,
+        "bid": bid,
+        "ask": ask,
+        "last": _positive(getattr(ticker, "last", None)),
+        "impliedVol": iv,
+        "impliedVolSource": iv_source,
+        "delta": _finite(getattr(model, "delta", None)) if model is not None else None,
+        "dataType": data_type,
+        "asOf": stamp.isoformat() if isinstance(stamp, datetime) else None,
+    }
+
+
+async def _option_snapshot(manager: Any, contract: Any, timeout_sec: float) -> Dict[str, Any]:
+    """One broker snapshot of an option, held open briefly for its computed volatility."""
+    async with manager._forced_quote_snapshot_semaphore:
+        await manager._broker_snapshot_turn()
+        ticker, req_id, ended = manager._open_broker_snapshot(contract)
+        try:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout_sec
+            quoted_at = None
+            quote = option_quote(ticker, contract)
+            while loop.time() < deadline:
+                quote = option_quote(ticker, contract)
+                if quote["bid"] is not None and quote["ask"] is not None:
+                    if quote["impliedVol"] is not None:
+                        break
+                    quoted_at = quoted_at or loop.time()
+                    if loop.time() - quoted_at >= GREEKS_GRACE_SEC:
+                        break
+                elif ended is not None and ended.done():
+                    # IBKR has sent all it has for this snapshot.
+                    break
+                await asyncio.sleep(POLL_SEC)
+            return quote
+        finally:
+            manager._release_broker_snapshot(contract, req_id, ended)
+
+
+def _empty_term(term: Dict[str, Any], reason: Optional[str]) -> Dict[str, Any]:
+    return {"id": term["id"], "targetDays": term.get("targetDays"), "expiry": term.get("expiry"),
+            "daysToExpiry": term.get("daysToExpiry"), "monthly": term.get("monthly"),
+            "strike": None, "call": None, "put": None,
+            "status": "no-options" if term.get("expiry") is None else "unavailable", "reason": reason}
+
+
+async def read_term(manager: Any, symbol: str, chain: Any, term: Dict[str, Any], price: float) -> Dict[str, Any]:
+    """The call and the put of one expiry at the listed strike nearest the price."""
+    expiry = term.get("expiryCode")
+    if expiry is None:
+        return _empty_term(term, "No listed expiry in reach")
+    # The chain lists every strike of every expiry; the nearest one may belong to another expiry only.
+    for strike in nearest_strikes(chain.strikes, price):
+        legs = []
+        for right in ("C", "P"):
+            option = Option(symbol, expiry, strike, right, "SMART", tradingClass=chain.tradingClass, currency="USD")
+            qualified, _error = await manager._qualify_contract(option, f"{symbol} {expiry} {strike:g} {right}")
+            if qualified is None:
+                break
+            legs.append(qualified)
+        if len(legs) != 2:
+            continue
+        call, put = await asyncio.gather(*(_option_snapshot(manager, leg, OPTION_QUOTE_TIMEOUT_SEC) for leg in legs))
+        quoted = all(leg["bid"] is not None and leg["ask"] is not None for leg in (call, put))
+        return {**_empty_term(term, None), "strike": strike, "call": call, "put": put,
+                "status": "ready" if quoted else "partial",
+                "reason": None if quoted else "IBKR sent no two-sided quote"}
+    return _empty_term(term, "No listed strike near the price for this expiry")
+
+
+def _blank_row(symbol: str, reason: Optional[str] = None) -> Dict[str, Any]:
+    return {"symbol": symbol, "status": "unavailable", "reason": reason, "underlying": None, "terms": []}
+
+
+async def read_symbol(manager: Any, symbol: str, *, today: date) -> Dict[str, Any]:
+    out = _blank_row(symbol)
+    stock, error = await manager._identify_contract(Stock(symbol, "SMART", "USD"), symbol)
+    if stock is None:
+        out["reason"] = error or "No IBKR contract"
+        return out
+    raw = await manager._capture_broker_snapshot(int(stock.conId), stock, UNDERLYING_QUOTE_TIMEOUT_SEC)
+    price = underlying_price(raw)
+    out["underlying"] = {**price, "conId": int(stock.conId)}
+    if price["value"] is None:
+        out["reason"] = "No IBKR price for the underlying"
+        return out
+    try:
+        chains = await asyncio.wait_for(
+            manager.ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId),
+            timeout=CHAIN_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        out["reason"] = "IBKR option chain timed out"
+        return out
+    chain = pick_chain(chains, symbol)
+    if chain is None:
+        out["status"], out["reason"] = "no-options", "No IBKR option chain"
+        return out
+    terms = pick_terms(chain.expirations, today)
+    if not any(term["expiry"] for term in terms):
+        out["status"], out["reason"] = "no-options", "No listed expiry in reach"
+        return out
+
+    async def one(term: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return await read_term(manager, symbol, chain, term, price["value"])
+        except Exception as exc:  # one expiry never costs the others
+            return _empty_term(term, type(exc).__name__)
+
+    out["terms"] = list(await asyncio.gather(*(one(term) for term in terms)))
+    listed = [term for term in out["terms"] if term["expiry"]]
+    quoted = [term for term in listed if term["status"] == "ready"]
+    # Ready means every listed expiry is quoted both ways; an expiry the exchange does not list is not a fault.
+    out["status"] = "ready" if len(quoted) == len(listed) else "partial" if quoted else "unavailable"
+    out["reason"] = None if out["status"] == "ready" else "IBKR sent no two-sided quote"
+    return out
+
+
+async def read_option_board(
+    manager: Any,
+    symbols: Iterable[str],
+    *,
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    today = today or datetime.now(timezone.utc).astimezone().date()
+    wanted = list(dict.fromkeys(str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()))[:MAX_SYMBOLS]
+    gate = asyncio.Semaphore(SYMBOL_CONCURRENCY)
+
+    async def one(symbol: str) -> Dict[str, Any]:
+        async with gate:
+            try:
+                return await read_symbol(manager, symbol, today=today)
+            except Exception as exc:  # one underlying never costs the others
+                return _blank_row(symbol, type(exc).__name__)
+
+    rows = await asyncio.gather(*(one(symbol) for symbol in wanted))
+    return {"ok": True, "asOf": datetime.now(timezone.utc).isoformat(), "termIds": list(TERM_IDS), "rows": rows}

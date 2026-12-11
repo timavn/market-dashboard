@@ -842,7 +842,7 @@
   flex: 1;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 28px max(24px, calc((100% - 1080px) / 2));
+  padding: 28px max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2));
   overscroll-behavior: contain;
 }
 .analyst-panel-v2 .analyst-chat-v2 .analyst-transcript-v2 { padding-bottom: 0; }
@@ -1085,9 +1085,11 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  /* Centred over the conversation in every review and chat (user-specified 2026-12-10). */
+  justify-content: center;
   gap: 10px;
   min-width: 0;
-  padding: 8px max(16px, calc((100% - 820px) / 2));
+  padding: 8px 16px;
   border-bottom: 1px solid var(--analyst-line);
   background: #fff;
 }
@@ -1261,7 +1263,7 @@
   .analyst-landing-recent th:nth-child(4), .analyst-landing-recent td:nth-child(4) { width: 20%; }
 }
 
-.analyst-composer-wrap { padding: 10px max(24px, calc((100% - 1080px) / 2)) 18px; background: linear-gradient(0deg, #fbfcfd 80%, rgba(251, 252, 253, 0)); }
+.analyst-composer-wrap { padding: 10px max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2)) 18px; background: linear-gradient(0deg, #fbfcfd 80%, rgba(251, 252, 253, 0)); }
 .analyst-composer { display: flex; align-items: flex-end; gap: 8px; padding: 9px 9px 9px 14px; background: #fff; border: 1px solid #ccd8dc; border-radius: 12px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07); }
 .analyst-composer:focus-within { border-color: #69aeb2; box-shadow: 0 0 0 3px rgba(8, 123, 128, 0.08), 0 8px 24px rgba(15, 23, 42, 0.07); }
 .analyst-composer textarea { min-height: 46px; max-height: 150px; flex: 1; resize: none; color: #172033; background: transparent; border: 0; outline: 0; font: inherit; font-size: 10px; line-height: 1.45; }
@@ -1279,8 +1281,10 @@
 .analyst-panel-v2 .analyst-composer:focus-within { border-color: #64748b; }
 /* Portfolio and Predictive reviews run edge to edge with the composer: the transcript takes the composer's gutters at
    every width, less the 2px scrollbar on the right, and the reports drop their reading-width caps. */
-.analyst-panel-v2 .analyst-transcript-v2.is-composer-width { scrollbar-gutter: stable; padding-right: calc(max(24px, calc((100% - 1080px) / 2)) - 2px); }
-.analyst-panel-v2 .analyst-transcript-v2.is-composer-width .analyst-message-list { max-width: 1080px; }
+.analyst-panel-v2 .analyst-transcript-v2.is-composer-width { scrollbar-gutter: stable; padding-right: calc(max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2)) - 2px); }
+.analyst-panel-v2 .analyst-transcript-v2.is-composer-width .analyst-message-list { max-width: var(--analyst-review-max, 1080px); }
+/* An Options Review's twelve columns take a wider window, so its report and composer run wider with it. */
+.analyst-panel-v2 .analyst-chat-v2:has(.analyst-transcript-v2.is-options-review) { --analyst-review-max: 1190px; }
 .analyst-panel-v2 .analyst-transcript-v2.is-composer-width :is(.analyst-message.analyst-prediction-report, .analyst-message--assistant, .analyst-portfolio-markdown, .portfolio-brief-centered) { max-width: none; }
 @media (max-width: 900px) {
   .analyst-panel-v2 .analyst-transcript-v2.is-composer-width { padding-left: 14px; padding-right: 12px; }

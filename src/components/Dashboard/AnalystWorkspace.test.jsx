@@ -778,7 +778,7 @@ test('new chat creates no row; search is server-side and review actions remain a
   expect(screen.queryByRole('button', { name: 'Balance Review' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('group', { name: 'Start a review' })).getAllByRole('button').map(button => [button.getAttribute('aria-label'), button.textContent, button.getAttribute('aria-keyshortcuts')])).toEqual([
     ['Portfolio Review', 'Portfolio ReviewP', 'P'], ['Predictive Markets Review', 'Predictive MarketsM', 'M'],
-    ['Daily Review', 'Daily ReviewD', 'D'], ['Portfolio Audit', 'Portfolio AuditA', 'A']]);
+    ['Daily Review', 'Daily ReviewD', 'D'], ['Portfolio Audit', 'Portfolio AuditA', 'A'], ['Options Review', 'Options ReviewO', 'O']]);
   fireEvent.keyDown(screen.getByRole('dialog', { name: 'The Analyst', exact: true }), { key: 'U' });
   expect(screen.getByRole('group', { name: 'Start a review' })).toBeVisible();
   expect(api.request.mock.calls.some(([path]) => path.startsWith('/daily/'))).toBe(false);

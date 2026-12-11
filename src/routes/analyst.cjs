@@ -799,6 +799,7 @@ function createAnalystRoutes({
           predictionMarketsReview: reviewReady('prediction-markets-review'),
           dailyReview: reviewReady('daily-review'),
           portfolioAudit: reviewReady('portfolio-audit'),
+          optionsReview: reviewReady('options-review'),
         },
       },
       readiness: {
@@ -827,6 +828,10 @@ function createAnalystRoutes({
         portfolioAudit: {
           ready: reviewReady('portfolio-audit'),
           reason: reviewReason('portfolio-audit', 'Portfolio Audit unavailable'),
+        },
+        optionsReview: {
+          ready: reviewReady('options-review'),
+          reason: reviewReason('options-review', 'Options Review unavailable'),
         },
       },
       failedDependencies: [...chatFailedDependencies, ...reviewFailedDependencies],
@@ -858,6 +863,17 @@ function createAnalystRoutes({
         ...(hermesResult.status === 'rejected' ? { error: hermesResult.reason?.message } : {}),
       },
     });
+  });
+
+  // Analyst-written text for a daily market card's expanded note (Market Breadth only for now).
+  const marketCardNotes = require('../services/analyst/marketCardNote.cjs').createMarketCardNoteService();
+  router.post('/card-notes', async (req, res) => {
+    if (!canGenerate()) return res.status(503).json({ ok: false, code: 'CARD_NOTE_UNAVAILABLE', error: 'The Analyst is not available.' });
+    try {
+      return res.json({ ok: true, ...(await marketCardNotes.explain(req.body)) });
+    } catch (error) {
+      return res.status(error.statusCode || 503).json({ ok: false, code: error.code || 'CARD_NOTE_FAILED', error: error.message || 'The Analyst could not write this note.' });
+    }
   });
 
   router.post('/reviews', async (req, res) => {

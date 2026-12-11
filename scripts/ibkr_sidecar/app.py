@@ -30,6 +30,7 @@ from gateway_connection_governor import (
 from stream_manager import PERSISTENT_CONNECT, QUOTE_WAIT_SEC, StreamManager
 from numeric_values import strict_finite_float, strict_market_data_type
 from open_order_snapshot import fresh_open_orders
+from option_chain import MAX_SYMBOLS as OPTION_BOARD_MAX_SYMBOLS, read_option_board
 
 APP_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = APP_DIR.parent.parent.resolve()
@@ -694,6 +695,10 @@ class InstrumentIn(BaseModel):
 class QuotesRequest(BaseModel):
     instruments: List[InstrumentIn] = Field(default_factory=list)
     forceRefresh: bool = False
+
+
+class OptionBoardRequest(BaseModel):
+    symbols: List[str] = Field(default_factory=list, max_length=OPTION_BOARD_MAX_SYMBOLS)
 
 
 class HistoricalRequest(BaseModel):
@@ -7677,6 +7682,24 @@ async def quotes(body: QuotesRequest) -> JSONResponse:
             "fetched_at": now_iso(),
         }
     )
+
+
+@app.post("/options/board")
+async def options_board(body: OptionBoardRequest) -> JSONResponse:
+    """Option quotes for the Analyst's Options Review: contract lookups and snapshots only, never an order."""
+    health = await ensure_connected()
+    if not health["ok"]:
+        return JSONResponse(
+            {"ok": False, "status": health["status"], "message": health.get("message"), "rows": []},
+            status_code=200,
+        )
+    if not stream_manager:
+        return JSONResponse(
+            {"ok": False, "status": "stream_manager_unavailable", "message": "IBKR stream is not running", "rows": []},
+            status_code=200,
+        )
+    symbols = [symbol for symbol in body.symbols if re.fullmatch(r"[A-Za-z][A-Za-z0-9.]{0,9}", symbol or "")]
+    return JSONResponse(await read_option_board(stream_manager, symbols))
 
 
 @app.post("/historical")

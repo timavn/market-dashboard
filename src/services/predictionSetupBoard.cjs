@@ -868,4 +868,6 @@ const extraCboeSeries = () => UNIVERSE.markets.map((market) => market.volatility
   .filter((spec) => spec?.cboeSymbol).map((spec) => ({ name: spec.key, symbol: spec.cboeSymbol }));
 
 module.exports = { contractRoll, rollContracts, gdpEventQuarter, gdpForecasts, readGdpOutlook, allTimeHighSymbols, alphaCodeBreaks, volumeSymbols, zScoreSymbols, buildSetupBoard, extraCboeSeries, createSetupBoardLoader, emailPublishedAt, evaluateSetup, eventSortKey, selectEvents, selectWeeklyEvent,
-  priceSymbols, seriesNames, tradeTickers };
+  priceSymbols, seriesNames, tradeTickers,
+  // Shared with the Options Review board (src/services/optionsReviewBoard.cjs).
+  riskRangeReading, tickReading, tradeReading, priceReading, rangePosition };

@@ -152,6 +152,16 @@ export const analystApi = {
     ));
   },
 
+  // The Analyst's model writes this, so it can take far longer than a data read.
+  async cardNote(body) {
+    return readJson(await timedFetch(`${backendBase()}/api/analyst/card-notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(body),
+    }, 100_000));
+  },
+
   async post(path, body) {
     return readJson(await fetch(`${backendBase()}/api/analyst${path}`, {
       method: 'POST',

@@ -234,6 +234,15 @@ PREDICTION_BOARD_SOURCES = (
     ("usdCorrelations", "USD correlations", "usdCorrelations", None),
     ("kalshiContracts", "Kalshi contracts", "kalshi", None),
 )
+# Options Review board inputs, in display order (analystReviewSourceCatalog.cjs), in the same four-part form.
+OPTIONS_BOARD_SOURCES = (
+    ("risk-ranges", "Risk Ranges", "riskRanges", "riskRanges"),
+    ("crypto-quant", "Crypto Quant", "cryptoQuant", "cryptoQuant"),
+    ("hedgai-signals", "HedgAI Signals", "hedgai", "hedgai"),
+    ("tradeResearch", "Trade research", "securityIntelligence", None),
+    ("marketPrices", "Benchmark prices", "quotes", None),
+    ("optionChains", "IBKR option chains", "optionChains", "optionChains"),
+)
 
 
 def _item(source_id, label, status, observed=None, published=None, detail=None):
@@ -607,6 +616,25 @@ def _review_sources(run, store, research_products, prediction_universe):
         items = connection_items + [
             dependency("portfolio", "IBKR holdings", live=True), dependency("portfolioBalance", "IBKR account exposure", live=True),
             *(dependency(name, label) for name, label in PORTFOLIO_AUDIT_SOURCES)]
+    elif kind == "options-review":
+        # One row per independently loaded board input.
+        board = read("optionsBoard")
+        checkpoint = _object(dependencies.get("optionsBoard"))
+        statuses = _object(board.get("sourceStatus"))
+        dates = _object(board.get("sources"))
+        captured = board.get("asOf") or checkpoint.get("updatedAt")
+        items = []
+        for source_id, label, status_key, date_key in OPTIONS_BOARD_SOURCES:
+            if not checkpoint:
+                item = _item(source_id, label, pending)
+                if not active:
+                    item["diagnostic"] = _missing_diagnostic(NOT_ATTEMPTED, state)
+                items.append(item)
+                continue
+            ready = statuses.get(status_key) == "ready"
+            published = dates.get(date_key) if ready and date_key else None
+            items.append(_item(source_id, label, "ready" if ready else "unavailable",
+                               published or (captured if ready else None), published))
     elif kind == "prediction-markets-review" and not _LEGACY_PREDICTION_DEPENDENCIES & set(dependencies):
         # Setup board review: one row per independently loaded input.
         board = read("predictionBoard")

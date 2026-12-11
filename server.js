@@ -1291,7 +1291,8 @@ const predictionHistorySymbol = (symbol) => (symbol.startsWith('^')
   ? Object.keys(YAHOO_TICKER_MAP).find((key) => YAHOO_TICKER_MAP[key] === symbol) || symbol : symbol);
 // The survey consensus changes a few times a month; one read an hour is plenty.
 let predictionCpiConsensus = null;
-const loadPredictionSetupBoard = createSetupBoardLoader({
+// The setup board's readers, kept by name so the Options Review board reads the same Hedgeye inputs.
+const predictionBoardInputs = {
   loadRiskRanges: async ({ now }) => {
     const envelope = await loadRiskRangePublicationEnvelope({ now });
     const date = envelope?.manifest?.publicationDate;
@@ -1389,6 +1390,32 @@ const loadPredictionSetupBoard = createSetupBoardLoader({
   // The Analyst's live Alpha Code watch: a broken line reads its Trade or Trend Neutral.
   loadAlphaCodeWatch: () => analystRoutes.dailyWorkflow?.alphaCodeWatch?.() ?? null,
   marketDateFor: (now) => defaultResearchMarketDate(now),
+};
+const loadPredictionSetupBoard = createSetupBoardLoader(predictionBoardInputs);
+// Options Review board (Analyst): the same Hedgeye readings for each watchlist ETF's benchmark, beside IBKR's quote
+// for one call and one put about a month out. Read-only: contract lookups and snapshots, never an order.
+const loadOptionsReviewBoard = require('./src/services/optionsReviewBoard.cjs').createOptionsBoardLoader({
+  loadRiskRanges: predictionBoardInputs.loadRiskRanges,
+  loadCryptoQuant: predictionBoardInputs.loadCryptoQuant,
+  loadHedgai: predictionBoardInputs.loadHedgai,
+  loadSecurityIntelligence: predictionBoardInputs.loadSecurityIntelligence,
+  loadPublishedStatements: predictionBoardInputs.loadPublishedStatements,
+  loadQuotes: predictionBoardInputs.loadQuotes,
+  marketDateFor: predictionBoardInputs.marketDateFor,
+  loadOptionChains: ({ symbols }) => sidecarRequest('/options/board', {
+    method: 'POST', body: { symbols }, timeoutMs: 60_000 }),
+});
+// One read at a time: a second request while a board is loading shares it instead of asking IBKR twice.
+let optionsReviewBoardLoading = null;
+app.get('/api/options-review/board', async (req, res) => {
+  try {
+    optionsReviewBoardLoading ||= loadOptionsReviewBoard({ now: new Date() })
+      .finally(() => { optionsReviewBoardLoading = null; });
+    res.json(await optionsReviewBoardLoading);
+  } catch (error) {
+    console.error('[options-review-board]', error.message);
+    res.status(503).json({ error: 'Options board unavailable' });
+  }
 });
 // The market day's Alpha Code lines with live prices, for the Analyst's line watch. The
 // levels are re-read every few minutes as the morning's products arrive; prices on every call.
