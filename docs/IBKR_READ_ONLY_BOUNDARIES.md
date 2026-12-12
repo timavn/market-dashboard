@@ -7,7 +7,7 @@ This dashboard is **read-only** and **non-execution**. IBKR Desktop remains the 
 - Live and delayed market data (streaming + snapshot fallback)
 - Historical bars (recent ranges; long-range charts may use Yahoo/FRED)
 - Account values, positions, buying power, margin fields
-- Option chains and option quotes for the Options Review watchlist (`POST /options/board`: three expiries per ETF with strikes, bid, ask, implied volatility; quotes only, never an order or an order preview)
+- Option chains and option quotes for the Options Review watchlist (`POST /options/board`: three expiries per ETF with strikes, bid, ask, implied volatility, plus one year of daily price and implied-volatility history per ETF; quotes only, never an order or an order preview)
 - Portfolio analytics and reconciliation with uploaded statements
 
 ## Not implemented (by design)

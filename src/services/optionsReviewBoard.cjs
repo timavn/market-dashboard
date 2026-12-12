@@ -30,14 +30,37 @@ function optionLeg(leg, right, strike, spot) {
 }
 
 const TERMS = UNIVERSE.option.terms;
+const PREMIUM = UNIVERSE.premium;
+
+/** Implied over realized, less one, in percent; and what that says about buying the premium. */
+const premiumPct = (implied, realized) => (implied === null || realized === null ? null : round((implied / realized - 1) * 100, 1));
+const premiumRead = (pct) => (pct === null ? null : pct <= PREMIUM.cheapAtOrBelow ? 'cheap' : pct >= PREMIUM.expensiveAtOrAbove ? 'expensive' : 'neutral');
+
+/** The underlying's 30-day reading from IBKR's daily history: now, a week and a month ago, and its one-year z-score. */
+function volatilityReading(read) {
+  const premium = finite(read?.premiumPct);
+  if (!read || premium === null) return null;
+  const pct = (value) => { const number = finite(value); return number === null ? null : round(number, 1); };
+  return { asOf: read.asOf || null, impliedVol: round(positive(read.impliedVol)), realizedVol: round(positive(read.realizedVol)),
+    windowDays: finite(read.windowDays), premiumPct: round(premium, 1), read: premiumRead(round(premium, 1)),
+    weekAgoPct: pct(read.weekAgoPct), monthAgoPct: pct(read.monthAgoPct),
+    zScore: finite(read.zScore) === null ? null : round(finite(read.zScore), 2), observations: finite(read.observations) };
+}
 
 /** One expiry of a row: its call and put, or why there is none. Every row carries every term, in order. */
 function termReading(term, read, spot) {
   const strike = positive(read?.strike);
-  return { id: term.id, label: term.label, horizon: term.horizon || null,
+  const call = optionLeg(read?.call, 'call', strike, spot);
+  const put = optionLeg(read?.put, 'put', strike, spot);
+  // The expiry's own implied volatility against realized over as many trading days as it has left.
+  const impliedVol = [call?.impliedVol, put?.impliedVol].find((value) => value !== null && value !== undefined) ?? null;
+  const realizedVol = round(positive(read?.realizedVol));
+  const premium = premiumPct(impliedVol, realizedVol);
+  return { id: term.id, label: term.label, horizon: term.horizon || null, impliedVol, realizedVol,
+    realizedDays: finite(read?.realizedDays), premiumPct: premium, read: premiumRead(premium),
     status: read?.status || 'unavailable', reason: read?.reason || (read ? null : 'IBKR sent no quote'),
     expiry: read?.expiry || null, daysToExpiry: finite(read?.daysToExpiry), monthly: read?.monthly === true, strike,
-    call: optionLeg(read?.call, 'call', strike, spot), put: optionLeg(read?.put, 'put', strike, spot) };
+    call, put };
 }
 
 function optionReading(chain) {
@@ -132,11 +155,11 @@ function buildOptionsBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligen
       trend: trend ? { direction: trend, date: range.date, product: range.product } : null,
       // What the published Trade and Trend mean for the ETF itself.
       proxy: { trade: proxyDirection(trade?.direction, inverse), trend: proxyDirection(trend, inverse) },
-      option: optionReading(chain) };
+      volatility: volatilityReading(chain?.volatility), option: optionReading(chain) };
   });
   const exampleRow = rows.find((row) => row.symbol === UNIVERSE.example?.symbol);
   return { version: 2, asOf, marketDate: marketDate || null, sections: UNIVERSE.sections, selection: UNIVERSE.option,
-    rows, example: equalDollarExample(exampleRow), optionsAsOf: chains?.asOf || null,
+    premium: PREMIUM, rows, example: equalDollarExample(exampleRow), optionsAsOf: chains?.asOf || null,
     sources: { riskRanges: riskRanges?.publishedAt || riskRanges?.manifest?.publicationDate || null,
       cryptoQuant: emailPublishedAt(cryptoQuant) || cryptoQuant?.date || null, hedgai: hedgai?.asOf || null,
       optionChains: chains?.asOf || null } };

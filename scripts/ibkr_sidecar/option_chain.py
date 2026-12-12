@@ -1,6 +1,6 @@
 """Read-only option quotes for the Analyst's Options Review.
 
-For each underlying: its own price and three listed expiries (about three
+For each underlying: its own price, its implied against realized volatility (option_volatility.py), and three listed expiries (about three
 weeks, about three months, and one in between); for each expiry the strike
 nearest the price and one snapshot each of that call and put (bid, ask,
 implied volatility, delta). Nothing here places, changes or
@@ -15,6 +15,8 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
 from ib_insync import Option, Stock
+
+from option_volatility import public as public_volatility, read_volatility, term_realized
 
 CHAIN_TIMEOUT_SEC = 10.0
 OPTION_QUOTE_TIMEOUT_SEC = 6.0
@@ -233,7 +235,7 @@ async def read_term(manager: Any, symbol: str, chain: Any, term: Dict[str, Any],
 
 
 def _blank_row(symbol: str, reason: Optional[str] = None) -> Dict[str, Any]:
-    return {"symbol": symbol, "status": "unavailable", "reason": reason, "underlying": None, "terms": []}
+    return {"symbol": symbol, "status": "unavailable", "reason": reason, "underlying": None, "volatility": None, "terms": []}
 
 
 async def read_symbol(manager: Any, symbol: str, *, today: date) -> Dict[str, Any]:
@@ -242,9 +244,12 @@ async def read_symbol(manager: Any, symbol: str, *, today: date) -> Dict[str, An
     if stock is None:
         out["reason"] = error or "No IBKR contract"
         return out
-    raw = await manager._capture_broker_snapshot(int(stock.conId), stock, UNDERLYING_QUOTE_TIMEOUT_SEC)
+    raw, volatility = await asyncio.gather(
+        manager._capture_broker_snapshot(int(stock.conId), stock, UNDERLYING_QUOTE_TIMEOUT_SEC),
+        read_volatility(manager, stock, symbol))
     price = underlying_price(raw)
     out["underlying"] = {**price, "conId": int(stock.conId)}
+    out["volatility"] = public_volatility(volatility)
     if price["value"] is None:
         out["reason"] = "No IBKR price for the underlying"
         return out
@@ -270,7 +275,8 @@ async def read_symbol(manager: Any, symbol: str, *, today: date) -> Dict[str, An
         except Exception as exc:  # one expiry never costs the others
             return _empty_term(term, type(exc).__name__)
 
-    out["terms"] = list(await asyncio.gather(*(one(term) for term in terms)))
+    out["terms"] = [{**term, **term_realized(volatility, term["daysToExpiry"])}
+                    for term in await asyncio.gather(*(one(term) for term in terms))]
     listed = [term for term in out["terms"] if term["expiry"]]
     quoted = [term for term in listed if term["status"] == "ready"]
     # Ready means every listed expiry is quoted both ways; an expiry the exchange does not list is not a fault.

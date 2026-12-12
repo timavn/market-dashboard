@@ -7686,7 +7686,7 @@ async def quotes(body: QuotesRequest) -> JSONResponse:
 
 @app.post("/options/board")
 async def options_board(body: OptionBoardRequest) -> JSONResponse:
-    """Option quotes for the Analyst's Options Review: contract lookups and snapshots only, never an order."""
+    """Option quotes for the Analyst's Options Review: contract lookups, snapshots and daily history only, never an order."""
     health = await ensure_connected()
     if not health["ok"]:
         return JSONResponse(

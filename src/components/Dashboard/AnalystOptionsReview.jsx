@@ -48,9 +48,9 @@ const WORD = { BULLISH: 'Bullish', BEARISH: 'Bearish', NEUTRAL: 'Neutral' };
 const TONE = { BULLISH: 'is-positive', BEARISH: 'is-negative', NEUTRAL: 'is-neutral' };
 const PRODUCT = { 'risk-ranges': 'Risk Ranges', 'crypto-quant': 'Crypto Quant' };
 const RESEARCH = ['Tradable', 'Research benchmark', 'Tick', 'Trade', 'Trend', 'Benchmark price and Risk Range'];
-const OPTION = ['Expiry', 'Strike', 'IV'];
+const OPTION = ['Expiry', 'Strike', 'IV', 'vs RVOL'];
 const SIDE = ['Bid / Ask', 'Break-even', 'Premium at risk'];
-const WIDTHS = [4.5, 6.5, 4, 4.5, 4.5, 15, 6.5, 3.5, 3.5, 6.5, 7, 4.5, 6.5, 7, 4.5, 11];
+const WIDTHS = [4.1, 5.4, 4.5, 4.9, 4.9, 11.6, 5.9, 5.6, 3.2, 3.2, 3.6, 6, 6.1, 3.9, 6, 6.1, 3.9, 11.1];
 
 const Bias = ({ direction }) => (WORD[direction] ? <span className={TONE[direction]}>{WORD[direction]}</span> : NA);
 
@@ -103,15 +103,37 @@ function SideCells({ term, leg }) {
 }
 
 /** One expiry: when it is, the strike nearest the price, and the call and the put side by side. */
+// Cheap premium is the one worth buying, so it reads green; expensive reads red.
+const READ = { cheap: ['Cheap', 'is-positive'], neutral: ['Neutral', 'is-neutral'], expensive: ['Expensive', 'is-negative'] };
+const premium = (value, read) => (isNum(value) ? <span className={READ[read]?.[1]}>{signed(value, 0)}</span> : NA);
+const readOf = (value, bands) => (!isNum(value) || !bands ? null
+  : value <= bands.cheapAtOrBelow ? 'cheap' : value >= bands.expensiveAtOrAbove ? 'expensive' : 'neutral');
+
+/** The underlying's 30-day implied against realized volatility: the read, then now, a week ago, a month ago, and the z-score. */
+function Volatility({ row, bands }) {
+  const vol = row.volatility;
+  if (!vol || !isNum(vol.premiumPct)) return <td rowSpan={row.option.terms.length} className="analyst-options__status">{NA}</td>;
+  const pct = value => `${(value * 100).toFixed(1)}%`;
+  const lines = [['Now', premium(vol.premiumPct, vol.read)], ['1W ago', premium(vol.weekAgoPct, readOf(vol.weekAgoPct, bands))],
+    ['1M ago', premium(vol.monthAgoPct, readOf(vol.monthAgoPct, bands))],
+    ['Z 1Y', isNum(vol.zScore) ? `${vol.zScore > 0 ? '+' : vol.zScore < 0 ? '−' : ''}${Math.abs(vol.zScore).toFixed(1)}` : 'N/A']];
+  return <td rowSpan={row.option.terms.length} className="analyst-options__status"
+    title={`30-day implied ${isNum(vol.impliedVol) ? pct(vol.impliedVol) : 'N/A'} against realized ${isNum(vol.realizedVol) ? pct(vol.realizedVol) : 'N/A'} over ${vol.windowDays} trading days · IBKR daily history${vol.asOf ? ` to ${day(vol.asOf)}` : ''}`}>
+    <span className={`analyst-options__status-top ${READ[vol.read]?.[1] || ''}`}>{READ[vol.read]?.[0] || 'N/A'}</span>
+    {lines.map(([label, value]) => <span key={label} className="analyst-options__status-line"><i className="is-wide">{label}</i><b className="is-plain">{value}</b></span>)}
+  </td>;
+}
+
 function TermCells({ term }) {
   const horizon = `${term.label}${term.horizon ? ` (${term.horizon})` : ''}`;
   const iv = [term.call?.impliedVol, term.put?.impliedVol].find(isNum);
   return <>
     <td className="analyst-options__quote" title={term.expiry ? `${horizon}${term.monthly ? ' · monthly expiry' : ''}` : `${horizon}: ${term.reason || 'no listed expiry'}`}>
       {term.expiry ? <>{day(term.expiry)} <span className="analyst-options__muted">{term.daysToExpiry}d</span></>
-        : <span className="analyst-options__na">{term.label} N/A</span>}</td>
+        : <span className="analyst-options__na">{term.label}</span>}</td>
     <td className="analyst-options__quote">{isNum(term.strike) ? Number(term.strike) : NA}</td>
     <td className="analyst-options__quote" title="Implied volatility of the call (the put's when the call has none)">{isNum(iv) ? `${(iv * 100).toFixed(1)}%` : NA}</td>
+    <td className="analyst-options__quote" title={isNum(term.realizedVol) ? `This expiry's implied volatility against ${(term.realizedVol * 100).toFixed(1)}% realized over the last ${term.realizedDays} trading days` : undefined}>{premium(term.premiumPct, term.read)}</td>
     <SideCells term={term} leg="call" />
     <SideCells term={term} leg="put" />
   </>;
@@ -132,7 +154,7 @@ function Status({ row }) {
   </td>;
 }
 
-function Row({ row }) {
+function Row({ row, bands }) {
   const [first, ...rest] = row.option.terms;
   const span = row.option.terms.length;
   return <>
@@ -147,6 +169,7 @@ function Row({ row }) {
       <td rowSpan={span}><Reading direction={row.trade?.direction} proxy={row.proxy.trade} row={row} /></td>
       <td rowSpan={span}><Reading direction={row.trend?.direction} proxy={row.proxy.trend} row={row} /></td>
       <td rowSpan={span} className="analyst-options__range"><RangeCell row={row} /></td>
+      <Volatility row={row} bands={bands} />
       <TermCells term={first} />
       <Status row={row} />
     </tr>
@@ -199,17 +222,18 @@ export default function AnalystOptionsReview({ board, messageId }) {
       const rows = board.rows.filter(row => row.section === section.id);
       if (!rows.length) return null;
       return <section key={section.id} aria-label={section.label}>
-        <h2>{section.label}<span>3 weeks · in between · 3 months · nearest strike</span></h2>
+        <h2>{section.label}<span>3 weeks · in between · 3 months · nearest strike{board.premium ? ` · IVOL premium: cheap ≤ ${board.premium.cheapAtOrBelow}%, expensive ≥ +${board.premium.expensiveAtOrAbove}%` : ''}</span></h2>
         <table className="analyst-options__table" aria-label={`${section.label} options`}>
           <colgroup>{WIDTHS.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
           <thead>
             <tr>{RESEARCH.map(name => <th key={name} scope="col" rowSpan={2}>{name}</th>)}
-              <th scope="colgroup" colSpan={3}>IBKR option</th><th scope="colgroup" colSpan={3}>Call</th><th scope="colgroup" colSpan={3}>Put</th>
+              <th scope="col" rowSpan={2} title="30-day implied volatility over realized volatility, less one. Negative: options are priced below the recent move.">IVOL premium</th>
+              <th scope="colgroup" colSpan={4}>IBKR option</th><th scope="colgroup" colSpan={3}>Call</th><th scope="colgroup" colSpan={3}>Put</th>
               <th scope="col" rowSpan={2}>Status</th></tr>
             <tr>{OPTION.map(name => <th key={name} scope="col">{name}</th>)}
               {['Call', 'Put'].flatMap(side => SIDE.map(name => <th key={side + name} scope="col" aria-label={`${side} ${name.toLowerCase()}`}>{name}</th>))}</tr>
           </thead>
-          <tbody>{rows.map(row => <Row key={row.symbol} row={row} />)}</tbody>
+          <tbody>{rows.map(row => <Row key={row.symbol} row={row} bands={board.premium} />)}</tbody>
         </table>
         {board.example && rows.some(row => row.symbol === board.example.symbol) && <Example example={board.example} asOf={board.optionsAsOf || board.asOf} />}
       </section>;

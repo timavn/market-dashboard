@@ -43,6 +43,8 @@
 .analyst-options__status-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Option cells stay on one line each: the call line and the put line set the row's height. */
 .analyst-panel-v2 .analyst-options table.analyst-options__table td.analyst-options__quote, .analyst-options table.analyst-options__table td.analyst-options__quote { white-space: nowrap; }
+.analyst-options__status-line i.is-wide { width: 34px; }
+.analyst-options__status-line b.is-plain { color: inherit; }
 .analyst-options__status-line b { flex: none; margin-left: auto; font-weight: 400; color: var(--portfolio-review-blue, #2563eb); }
 
 /* Worked example: what the dollars buy on the left, what each is worth at expiry on the right. */

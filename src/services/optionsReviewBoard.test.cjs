@@ -5,13 +5,15 @@ const { buildOptionsBoard, createOptionsBoardLoader, equalDollarExample, optionL
 
 const chain = (symbol, price, strike, call, put, changes = {}) => ({ symbol, status: 'ready', reason: null,
   underlying: { value: price, basis: 'last', asOf: '2026-12-10T18:53:00Z', dataType: 'live' },
+  volatility: { asOf: '2026-12-10', impliedVol: 0.105, realizedVol: 0.131, windowDays: 21, premiumPct: -19.847, weekAgoPct: -16.21,
+    monthAgoPct: 3.3, zScore: -1.8349, observations: 230 },
   terms: [
-    { id: 'short', status: 'ready', reason: null, expiry: '2027-01-15', daysToExpiry: 36, monthly: true, strike,
+    { id: 'short', status: 'ready', reason: null, expiry: '2027-01-15', daysToExpiry: 36, monthly: true, strike, realizedVol: 0.129, realizedDays: 25,
       call: { bid: call[0], ask: call[1], impliedVol: call[2], asOf: '2026-12-10T18:54:00Z', dataType: 'live' },
       put: { bid: put[0], ask: put[1], impliedVol: put[2], asOf: '2026-12-10T18:54:00Z', dataType: 'live' } },
     { id: 'mid', status: 'no-options', reason: 'No listed expiry in reach', expiry: null, daysToExpiry: null, monthly: null,
       strike: null, call: null, put: null },
-    { id: 'long', status: 'partial', reason: 'IBKR sent no two-sided quote', expiry: '2027-03-19', daysToExpiry: 99, monthly: true, strike,
+    { id: 'long', status: 'partial', reason: 'IBKR sent no two-sided quote', expiry: '2027-03-19', daysToExpiry: 99, monthly: true, strike, realizedVol: 0.1, realizedDays: 68,
       call: { bid: call[0] * 2, ask: call[1] * 2, impliedVol: call[2] }, put: { bid: null, ask: put[1] * 2, impliedVol: put[2] } },
   ], ...changes });
 const inputs = (changes = {}) => ({
@@ -77,6 +79,27 @@ test('break-even and premium at risk come from the ask; a missing side stays emp
   assert.deepEqual([long.call.premium, long.put.bid, long.put.premium, long.daysToExpiry], [280, null, 182, 99]);
   assert.deepEqual(optionLeg({ bid: 0, ask: null }, 'call', 81, 81.45), { right: 'call', bid: null, ask: null, impliedVol: null,
     impliedVolSource: null, delta: null, breakEven: null, breakEvenPct: null, premium: null, dataType: null, asOf: null, localSymbol: null });
+});
+
+test('IVOL premium is implied over realized: cheap at -10% or lower, expensive at +10% or higher', () => {
+  const board = buildOptionsBoard(inputs());
+  assert.deepEqual(board.premium.cheapAtOrBelow, -10);
+  const tlt = rowOf(board, 'TLT');
+  assert.deepEqual(tlt.volatility, { asOf: '2026-12-10', impliedVol: 0.105, realizedVol: 0.131, windowDays: 21, premiumPct: -19.8, read: 'cheap',
+    weekAgoPct: -16.2, monthAgoPct: 3.3, zScore: -1.83, observations: 230 });
+  // Each expiry sets its own implied volatility against realized over the trading days it has left.
+  const [short, mid, long] = tlt.option.terms;
+  assert.deepEqual([short.impliedVol, short.realizedVol, short.realizedDays, short.premiumPct, short.read], [0.1095, 0.129, 25, -15.1, 'cheap']);
+  assert.deepEqual([long.premiumPct, long.read], [9.5, 'neutral']);
+  assert.deepEqual([mid.impliedVol, mid.realizedVol, mid.premiumPct, mid.read], [null, null, null, null]);
+  // No history, no reading: never a zero.
+  assert.equal(rowOf(board, 'BSOL').volatility, null);
+  assert.equal(rowOf(board, 'SPY').volatility, null);
+  const rich = inputs();
+  rich.chains.rows[0].volatility.premiumPct = 10;
+  assert.equal(rowOf(buildOptionsBoard(rich), 'TLT').volatility.read, 'expensive');
+  rich.chains.rows[0].volatility.premiumPct = -9.94;
+  assert.equal(rowOf(buildOptionsBoard(rich), 'TLT').volatility.read, 'neutral');
 });
 
 test('a benchmark price far from its own range is withheld, and a row without a chain reads unavailable', () => {

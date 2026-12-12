@@ -718,32 +718,36 @@ test('inbox shows the named source signal and preserves acknowledgment and citat
   dispatch.mockRestore();
 });
 
-test('with room left of the Analyst window, an inbox Source docks there centered on the window and holds still on scroll', async () => {
+test('with room on both sides of the Analyst window, an inbox Source docks on the left, centered on the window, and holds still on scroll', async () => {
   const request = api.request.getMockImplementation();
   const alert = { id: 'alert', symbol: 'IBIT', action: 'signal change', state: 'pending verification', unread: 1,
     payload: { action: 'signal change', event: { eventType: 'trade_signal', signalValue: 'BULLISH', qualityStatus: 'validated', productLabel: 'Bitcoin Tracker', marketDate: '2026-09-14',
       entityId: 'IBIT', signalProvenance: { field: 'trade', method: 'explicit-field', sourceField: 'data.IBIT.trade', sourceText: 'IBIT trade BULLISH' } },
     citation: { title: 'Bitcoin Tracker', excerpt: 'IBIT trade BULLISH', publicationDate: '2026-09-14', sourceUri: 'https://app.hedgeye.com/feed_items/source' } } };
   api.request.mockImplementation(async (path, body, method) => (path === '/inbox' ? { findings: [alert], unread: 1 } : request(path, body, method)));
+  const width = window.innerWidth;
+  window.innerWidth = 2000;
   render(<AnalystPanel />);
   fireEvent.click(screen.getByRole('tab', { name: /^Inbox/ }));
   await screen.findByRole('heading', { name: 'IBIT' });
   const card = screen.getByRole('heading', { name: 'IBIT' }).closest('.analyst-inbox-finding');
   const rect = (left, top) => ({ left, top, right: left + 440, bottom: top + 400, width: 440, height: 400, x: left, y: top });
   const bounds = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function bounds() {
-    if (this.classList.contains('analyst-workspace')) return rect(600, 8);
+    // 500px of open space on each side of the window: the left side wins.
+    if (this.classList.contains('analyst-workspace')) return { left: 500, top: 8, right: 1500, bottom: 408, width: 1000, height: 400, x: 500, y: 8 };
     return rect(0, 0);
   });
   fireEvent.click(screen.getByRole('button', { name: 'Source' }));
   const popover = screen.getByRole('dialog', { name: 'Citation source' });
   expect(popover).toHaveClass('is-docked');
-  expect(popover.style).toMatchObject({ width: '420px', left: '168px', top: '208px', maxHeight: '400px' });
+  expect(popover.style).toMatchObject({ width: '420px', left: '68px', top: '208px', maxHeight: '400px' });
   expect(card).toHaveAttribute('data-cited');
   fireEvent.scroll(document);
   expect(popover.style.top).toBe('208px');
   fireEvent.click(screen.getByRole('button', { name: 'Source' }));
   expect(card).not.toHaveAttribute('data-cited');
   bounds.mockRestore();
+  window.innerWidth = width;
 });
 
 test('an inbox Source with several publications shows one at a time, paged by its arrows or its squares', async () => {

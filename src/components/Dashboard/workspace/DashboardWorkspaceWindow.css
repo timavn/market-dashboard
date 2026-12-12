@@ -76,10 +76,10 @@
   --dashboard-window-width: max(var(--analyst-panel-width, 440px), 900px);
 }
 
-/* An Options Review carries sixteen columns (research on the left, the option on the right), from its first loading frame.
-   Widened about 10% from 1120px (user-specified 2026-12-10). */
+/* An Options Review carries eighteen columns (research on the left, the option on the right), from its first loading frame.
+   Widened about 10% from 1120px (user-specified 2026-12-10), then by the two IVOL premium columns' own width (2026-12-11). */
 .dashboard-workspace-window--analyst:has(.analyst-transcript-v2.is-options-review) {
-  --dashboard-window-width: max(var(--analyst-panel-width, 440px), 1230px);
+  --dashboard-window-width: max(var(--analyst-panel-width, 440px), 1350px);
 }
 
 .dashboard-workspace-window--analyst:has(.analyst-inbox-drawer) {

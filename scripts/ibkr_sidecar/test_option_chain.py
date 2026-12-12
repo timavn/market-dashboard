@@ -101,6 +101,11 @@ class FakeManager:
             async def reqSecDefOptParamsAsync(self, *_args):
                 return [chain] if chains is None else chains
 
+            async def reqHistoricalDataAsync(self, _contract, _end, _duration, _bar, what, _rth, formatDate=1):
+                closes = [100 * (1.01 if index % 2 else 1.0) for index in range(120)]
+                values = closes if what == "ADJUSTED_LAST" else [0.12] * 120
+                return [SimpleNamespace(date=f"D{index:04d}", close=value) for index, value in enumerate(values)]
+
         self.ib = Broker()
         self.released = 0
         self._outer = outer
@@ -136,6 +141,9 @@ class FakeManager:
 
 
 class BoardTests(unittest.TestCase):
+    def setUp(self):
+        option_chain.read_volatility.__globals__["_cache"].clear()
+
     def test_board_reads_three_expiries_and_skips_a_strike_an_expiry_does_not_list(self):
         manager = FakeManager()
         board = asyncio.run(read_option_board(manager, ["tlt"], today=TODAY))
@@ -149,6 +157,11 @@ class BoardTests(unittest.TestCase):
         self.assertEqual((short["call"]["bid"], short["call"]["ask"], short["put"]["ask"]), (1.38, 1.4, 0.91))
         self.assertEqual(row["underlying"]["value"], 81.45)
         self.assertEqual(board["termIds"], ["short", "mid", "long"])
+        # The underlying's 30-day reading, and each expiry's realized volatility over the trading days it has left.
+        self.assertEqual((row["volatility"]["windowDays"], row["volatility"]["observations"], row["volatility"]["impliedVol"]), (21, 99, 0.12))
+        self.assertNotIn("returns", row["volatility"])
+        self.assertEqual([term["realizedDays"] for term in row["terms"]], [14, 49, 68])
+        self.assertTrue(all(term["realizedVol"] > 0 for term in row["terms"]))
         # 81.5 is nearest but not listed: tried first for each expiry, then 81 for both rights.
         self.assertEqual([step[1:] for step in manager.qualified if step[0] == "20270219"], [(81.5, "C"), (81.0, "C"), (81.0, "P")])
         self.assertEqual(len(manager.qualified), 9)

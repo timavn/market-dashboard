@@ -9,19 +9,23 @@ const term = (id, label, horizon, changes = {}) => ({ id, label, horizon, status
   expiry: null, daysToExpiry: null, monthly: false, strike: null, call: null, put: null, ...changes });
 // Three expiries a row: a quoted 3-week line, an in-between the exchange does not list, and a 3-month line with a one-sided put.
 const terms = (strike, call, put) => ({ status: 'partial', reason: 'IBKR sent no two-sided quote', terms: [
-  term('short', '3 weeks', 'Trade', { status: 'ready', reason: null, expiry: '2026-12-31', daysToExpiry: 21, strike, call, put }),
+  term('short', '3 weeks', 'Trade', { status: 'ready', reason: null, expiry: '2026-12-31', daysToExpiry: 21, strike, call, put,
+    impliedVol: 0.1095, realizedVol: 0.129, realizedDays: 14, premiumPct: -15.1, read: 'cheap' }),
   term('mid', 'In between', null),
   term('long', '3 months', 'Trend', { status: 'partial', reason: 'IBKR sent no two-sided quote', expiry: '2027-03-19', daysToExpiry: 99,
-    monthly: true, strike, call: { ...call, impliedVol: null }, put: { ...put, bid: null, impliedVol: 0.12 } })] });
+    monthly: true, strike, call: { ...call, impliedVol: null }, put: { ...put, bid: null, impliedVol: 0.12 },
+    impliedVol: 0.12, realizedVol: 0.1, realizedDays: 68, premiumPct: 20, read: 'expensive' })] });
 const row = (symbol, section, changes = {}) => ({ symbol, section, inverse: false,
   tradable: { symbol, price: 30.19, basis: 'last', asOf: '2026-12-10T18:53:00Z' },
   benchmark: { label: 'US Dollar Index', code: 'DXY', decimals: 2, unit: '', price: 105.08, priceSymbol: 'DX-Y.NYB' },
   range: { low: 104.09, high: 105.2, date: '2026-12-10', product: 'risk-ranges', ticker: 'DXY' }, position: 0.8919,
   tick: { direction: 'BEARISH', date: '2026-11-25', ticker: symbol }, trade: { direction: 'BULLISH', date: '2026-12-07', source: 'Early Look' },
   trend: { direction: 'BULLISH', date: '2026-12-10', product: 'risk-ranges' }, proxy: { trade: 'BULLISH', trend: 'BULLISH' },
+  volatility: { asOf: '2026-12-10', impliedVol: 0.105, realizedVol: 0.131, windowDays: 21, premiumPct: -19.8, read: 'cheap',
+    weekAgoPct: -6.2, monthAgoPct: 12.4, zScore: -1.83, observations: 230 },
   option: terms(30, leg('call', 0.15, 0.25, 30.25, 0.2), leg('put', 0.5, 1, 29, -3.94)), ...changes });
 
-const board = (changes = {}) => ({ version: 2, asOf: '2026-12-10T18:55:00Z', optionsAsOf: '2026-12-10T18:54:30Z',
+const board = (changes = {}) => ({ version: 2, premium: { cheapAtOrBelow: -10, expensiveAtOrAbove: 10 }, asOf: '2026-12-10T18:55:00Z', optionsAsOf: '2026-12-10T18:54:30Z',
   sections: [{ id: 'currencies', label: 'Currencies' }, { id: 'fixed-income', label: 'Fixed Income' }, { id: 'crypto', label: 'Crypto' }],
   rows: [
     row('UUP', 'currencies'),
@@ -31,7 +35,7 @@ const board = (changes = {}) => ({ version: 2, asOf: '2026-12-10T18:55:00Z', opt
       tick: { direction: 'BULLISH', published: 'BEARISH', inverse: true, date: '2026-12-09', ticker: 'PFIX' }, trade: { direction: 'BULLISH', date: '2026-11-16', source: 'Macro Show' },
       trend: { direction: 'BEARISH', date: '2026-12-10', product: 'risk-ranges' }, proxy: { trade: 'BEARISH', trend: 'BULLISH' },
       option: terms(81, leg('call', 1.38, 1.4, 82.4, 1.17), leg('put', 0.89, 0.91, 80.09, -1.67)) }),
-    row('BSOL', 'crypto', { tick: null, trade: null, range: null, trend: null, position: null, proxy: { trade: null, trend: null },
+    row('BSOL', 'crypto', { volatility: null, tick: null, trade: null, range: null, trend: null, position: null, proxy: { trade: null, trend: null },
       benchmark: { label: 'Solana', code: 'SOL', decimals: 2, unit: '', price: null },
       option: { status: 'no-options', reason: 'No IBKR option chain', terms: [term('short', '3 weeks', 'Trade', { reason: 'No IBKR option chain' }),
         term('mid', 'In between', null, { reason: 'No IBKR option chain' }), term('long', '3 months', 'Trend', { reason: 'No IBKR option chain' })] } }),
@@ -67,19 +71,27 @@ test('sections keep their order and each ETF has one line an expiry, call and pu
     .toEqual(['Currencies', 'Fixed Income', 'Crypto']);
   const table = screen.getByRole('table', { name: 'Currencies options' });
   expect(within(table).getAllByRole('columnheader').map(node => node.textContent)).toEqual(['Tradable', 'Research benchmark', 'Tick',
-    'Trade', 'Trend', 'Benchmark price and Risk Range', 'IBKR option', 'Call', 'Put', 'Status',
-    'Expiry', 'Strike', 'IV', 'Bid / Ask', 'Break-even', 'Premium at risk', 'Bid / Ask', 'Break-even', 'Premium at risk']);
-  expect(screen.getByRole('heading', { level: 2, name: /Currencies/ })).toHaveTextContent('3 weeks · in between · 3 months · nearest strike');
+    'Trade', 'Trend', 'Benchmark price and Risk Range', 'IVOL premium', 'IBKR option', 'Call', 'Put', 'Status',
+    'Expiry', 'Strike', 'IV', 'vs RVOL', 'Bid / Ask', 'Break-even', 'Premium at risk', 'Bid / Ask', 'Break-even', 'Premium at risk']);
+  expect(screen.getByRole('heading', { level: 2, name: /Currencies/ })).toHaveTextContent('3 weeks · in between · 3 months · nearest strike · IVOL premium: cheap ≤ -10%, expensive ≥ +10%');
   const [, , call, between, long] = within(table).getAllByRole('row');
   expect(call).toHaveTextContent('UUP30.19');
   expect(call).toHaveTextContent('US Dollar IndexDXY');
-  expect(call).toHaveTextContent('Dec 31 21d3010.9%0.15 / 0.2530.25 +0.2%$250.50 / 1.0029.00 −3.9%$100');
-  expect(within(call).getAllByRole('cell')[6]).toHaveAttribute('title', '3 weeks (Trade)');
+  expect(call).toHaveTextContent('Dec 31 21d3010.9%−15%0.15 / 0.2530.25 +0.2%$250.50 / 1.0029.00 −3.9%$100');
+  expect(within(call).getAllByRole('cell')[7]).toHaveAttribute('title', '3 weeks (Trade)');
+  // The 30-day reading: the word, then now, a week ago, a month ago and the one-year z-score; cheap is green, expensive red.
+  const vol = within(call).getAllByRole('cell')[6];
+  expect(vol).toHaveTextContent(/^CheapNow−20%1W ago−6%1M ago\+12%Z 1Y−1\.8$/);
+  expect(vol).toHaveAttribute('title', '30-day implied 10.5% against realized 13.1% over 21 trading days · IBKR daily history to Dec 10');
+  expect(within(vol).getByText('Cheap')).toHaveClass('is-positive');
+  expect(within(vol).getByText('−6%')).toHaveClass('is-neutral');
+  expect(within(vol).getByText('+12%')).toHaveClass('is-negative');
+  expect(within(call).getAllByRole('cell')[10]).toHaveAttribute('title', "This expiry's implied volatility against 12.9% realized over the last 14 trading days");
   // An expiry the exchange does not list keeps its line, named, with the reason on hover.
-  expect(between).toHaveTextContent(/^In between N\/AN\/AN\/AN\/AN\/AN\/AN\/AN\/AN\/A$/);
+  expect(between).toHaveTextContent(/^In betweenN\/AN\/AN\/AN\/AN\/AN\/AN\/AN\/AN\/A$/);
   expect(within(between).getAllByRole('cell')[0]).toHaveAttribute('title', 'In between: No listed expiry in reach');
   // A one-sided quote shows the side it has; IV falls back to the put's.
-  expect(long).toHaveTextContent('Mar 19 99d3012.0%0.15 / 0.2530.25 +0.2%$25N/A / 1.0029.00 −3.9%$100');
+  expect(long).toHaveTextContent('Mar 19 99d3012.0%+20%0.15 / 0.2530.25 +0.2%$25N/A / 1.0029.00 −3.9%$100');
   expect(within(long).getAllByRole('cell')[0]).toHaveAttribute('title', '3 months (Trend) · monthly expiry');
   expect(call).toHaveTextContent('89% of range');
   expect(within(call).getByRole('img')).toHaveAccessibleName('Price 105.08 · Risk Range 104.09–105.20 · 89%');
@@ -112,9 +124,9 @@ test('an inverse ETF shows the published reading with its own opposite read, and
 test('missing readings and a missing chain read N/A with the reason on hover', () => {
   render(<AnalystOptionsReview board={board()} />);
   const [, , call, put] = within(screen.getByRole('table', { name: 'Crypto options' })).getAllByRole('row');
-  expect(call).toHaveTextContent('BSOL30.19SolanaSOLN/AN/AN/AN/A3 weeks N/AN/AN/AN/AN/AN/AN/AN/AN/A');
-  expect(within(put).getAllByRole('cell')).toHaveLength(9);
-  expect(within(put).getAllByRole('cell')[3]).toHaveAttribute('title', 'No IBKR option chain');
+  expect(call).toHaveTextContent('BSOL30.19SolanaSOLN/AN/AN/AN/AN/A3 weeksN/AN/AN/AN/AN/AN/AN/AN/AN/A');
+  expect(within(put).getAllByRole('cell')).toHaveLength(10);
+  expect(within(put).getAllByRole('cell')[4]).toHaveAttribute('title', 'No IBKR option chain');
   expect(call).not.toHaveTextContent('—');
 });
 

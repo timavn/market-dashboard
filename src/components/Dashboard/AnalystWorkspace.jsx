@@ -309,19 +309,20 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
     const card = citationAnchor.closest('.analyst-inbox-finding');
     card?.setAttribute('data-cited', '');
     // A docked popover sits centered beside the Analyst window, no taller than it, and ignores scrolling:
-    // to its right when there is room (user-specified 2026-11-18), else to its left.
+    // in the open space to its left when there is room (user-specified 2026-12-11; it was the right side
+    // from 2026-11-18), else to its right. It never covers the card it belongs to.
     const dock = () => {
       const analyst = surface.parentElement.getBoundingClientRect();
       const gap = 12;
       const margin = 8;
       const right = Math.min(DOCKED_SOURCE_WIDTH, window.innerWidth - analyst.right - gap - margin);
       const left = Math.min(DOCKED_SOURCE_WIDTH, analyst.left - gap - margin);
-      const onRight = right >= DOCKED_SOURCE_MIN_WIDTH;
-      const width = onRight ? right : left;
+      const onLeft = left >= DOCKED_SOURCE_MIN_WIDTH;
+      const width = onLeft ? left : right;
       if (width < DOCKED_SOURCE_MIN_WIDTH) return false;
       surface.classList.add('is-docked');
       surface.style.width = `${width}px`;
-      surface.style.left = `${onRight ? analyst.right + gap : analyst.left - gap - width}px`;
+      surface.style.left = `${onLeft ? analyst.left - gap - width : analyst.right + gap}px`;
       surface.style.maxHeight = `${analyst.height}px`;
       surface.style.top = `${analyst.top + (analyst.height - surface.offsetHeight) / 2}px`;
       return true;
