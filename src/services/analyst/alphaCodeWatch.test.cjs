@@ -21,9 +21,12 @@ test('a market day’s lines are each Alpha Code’s Trade and Trend on the symb
     ['CL=F|trade', 'WTI', 97], ['CL=F|trend', 'WTI', 91], ['USO|trade', 'USO', 88], ['USO|trend', 'USO', 85]]);
   // Futures stand in for gold spot and yields have no intraday quote, so neither is watched.
   assert.equal(lines.some(line => ['gold', 'ust10y'].includes(line.market)), false);
-  assert.deepEqual({ ...lines[0], excerpt: undefined }, { id: 'CL=F|trade', symbol: 'CL=F', label: 'WTI', market: 'wti', duration: 'trade', level: 97,
+  // The product's own sentence travels with the line, so its Source opens at that sentence.
+  assert.equal(lines[0].quote, lines[0].excerpt);
+  assert.match(lines[0].quote, /Alpha Code = 9791/);
+  assert.deepEqual({ ...lines[0], excerpt: undefined, quote: undefined }, { id: 'CL=F|trade', symbol: 'CL=F', label: 'WTI', market: 'wti', duration: 'trade', level: 97,
     approximate: false, product: 'early-look', productLabel: 'Early Look', publishedAt: '2026-11-02T10:31:00Z', messageId: '1a18c949d0c80bdd',
-    excerpt: undefined, marketDate: '2026-11-02', reading: null });
+    excerpt: undefined, quote: undefined, marketDate: '2026-11-02', reading: null });
 });
 
 test('each market line carries the call it was published with, even where the board already reads it Neutral', () => {

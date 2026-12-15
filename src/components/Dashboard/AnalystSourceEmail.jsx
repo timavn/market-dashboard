@@ -59,8 +59,8 @@ export function findQuote(doc, quote) {
   return null;
 }
 
-// Fits the email to the frame and brings its marked ticker, or the quoted line, a third of the way down.
-function frameEmail(frame, quote) {
+// Fits the email to the frame and brings the quoted line, or else its marked ticker, a third of the way down.
+export function frameEmail(frame, quote) {
   const doc = frame?.contentDocument;
   if (!doc?.documentElement) return;
   const width = doc.documentElement.scrollWidth;
@@ -69,7 +69,13 @@ function frameEmail(frame, quote) {
   const style = doc.createElement('style');
   style.textContent = frameScrollbar(scale);
   (doc.head || doc.documentElement).appendChild(style);
-  const hit = doc.getElementById(HIT_ID);
+  let hit = doc.getElementById(HIT_ID);
+  // The quoted line is the evidence itself, so it wins over the ticker's first mention, whose
+  // mark comes off; without a quote, or when the email does not print it, the ticker stays marked.
+  if (hit && findQuote(doc, quote)) {
+    hit.replaceWith(doc.createTextNode(hit.textContent));
+    hit = null;
+  }
   const range = hit ? null : findQuote(doc, quote);
   // The quoted line takes the ticker's highlight where the browser can paint one without changing the email.
   const view = doc.defaultView;
@@ -82,7 +88,7 @@ function frameEmail(frame, quote) {
   if (target && page) page.scrollTop += target.getBoundingClientRect().top - frame.clientHeight / 3;
 }
 
-// The original research email, clipped around the cited ticker or the quoted line. The
+// The original research email, clipped around the quoted line or else the cited ticker. The
 // frame runs nothing and loads nothing; its links open in a new tab. Without a stored
 // copy it shows the fallback, or else the excerpt.
 export default function AnalystSourceEmail({ messageId, ticker, quote, title, excerpt, highlightTexts, fallback }) {

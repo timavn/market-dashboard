@@ -114,3 +114,11 @@ test('an offline laptop is not a reason to restart Hermes', async () => {
   assert.equal(await modelProviderReachable({ lookup: async () => { throw new Error('ENOTFOUND'); } }), false);
   assert.equal(await modelProviderReachable({ lookup: () => new Promise(() => {}), timeoutMs: 5 }), false);
 });
+
+test('a Hermes version other than the pinned one is reported, never restarted', () => {
+  const failing = { consecutiveFailures: 9, failureThreshold: 3 };
+  assert.equal(analystContractFailuresRequireRestart(failing), true);
+  assert.equal(analystContractFailuresRequireRestart({
+    ...failing, error: 'HERMES_VERSION_MISMATCH: Hermes is 1.0.5; the Analyst is pinned to 1.0.4.',
+  }), false);
+});

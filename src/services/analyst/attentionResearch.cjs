@@ -15,6 +15,9 @@ const symbolOf = value => ({ 'BRK-B': 'BRK.B', 'BRK B': 'BRK.B', 'BF-B': 'BF.B' 
 // A name that cannot be searched for ("Market") still opens the email, just unmarked.
 const emailClip = (messageId, ticker) => (MESSAGE_ID.test(String(messageId || ''))
   ? { sourceMessageId: messageId, ...(TERM.test(String(ticker || '')) ? { clipTicker: ticker } : {}) } : {});
+// A watched line that carries the product's own sentence opens its email at that sentence,
+// not at the ticker's first mention; a level read off a chart has no sentence.
+const lineClip = line => { const clip = emailClip(line.messageId, line.label); return { ...clip, ...(clip.sourceMessageId && text(line.quote) ? { clipQuote: text(line.quote) } : {}) }; };
 // A citation stored by its email's address or file path opens that email too.
 const STORED_EMAIL = /(?:gmail:\/\/message\/|\/messages\/\d{4}-\d{2}-\d{2}\/[^/]+\/)([a-f0-9]{8,32})/i;
 function withActualEmail(citation, symbol) {
@@ -232,7 +235,7 @@ function alphaCodeFindings(context, now, verified) {
     const sourceLinks = broken.map(line => ({ label: `${line.productLabel || 'Research'} Alpha Code`, citation: {
       id: `cite_${hash(['alpha-code', line.symbol, line.duration, line.level, line.marketDate]).slice(0, 28)}`,
       title: `${line.productLabel || 'Research'}: ${line.label} Alpha Code`, product: line.product, publicationDate: line.marketDate,
-      ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...emailClip(line.messageId, line.label) } }));
+      ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...lineClip(line) } }));
     output.push(finding({ key: [symbol, 'alpha-code-break'], material: [symbol, broken.map(line => [line.duration, line.level, line.breaks.at(-1)])],
       symbol: broken[0].label, kind: opposed ? 'portfolio' : 'market', priority: opposed ? 0 : 1, severity: opposed ? ACTION_REQUIRED : null,
       action: `${broken.map(line => line.duration).join(' and ')} line ${broken.length > 1 ? 'breaks' : 'break'}`, publishedAt: latest, rows, sourceLinks,
@@ -245,7 +248,7 @@ const printedNow = (line, watch) => sessionsBetween(line.printedDate, watch.mark
 const printTime = line => line.publishedAt || `${line.printedDate}T12:00:00Z`;
 const lineCitation = (line, title) => ({ label: `${line.productLabel || 'Research'} Alpha Code`, citation: {
   id: `cite_${hash(['level', line.id, line.level, line.printedDate || line.marketDate]).slice(0, 28)}`, title, product: line.product, publicationDate: line.printedDate || line.marketDate,
-  ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...emailClip(line.messageId, line.label) } });
+  ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...lineClip(line) } });
 // A code printed for the first time in the window, or a printed level moved.
 function alphaCodePrintFindings(context, now, verified) {
   const watch = context.alphaCodeWatch;

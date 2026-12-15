@@ -12,6 +12,9 @@ const { buildPublicMarketStructureSnapshot, verifiedMarketStructureChartMetrics 
 const CODE_WINDOW_SESSIONS = 5;
 // A printed level this far from the live price is another unit or a misread.
 const MAX_LEVEL_GAP = 0.25;
+// A printed pair is one code in one unit: the level the quote confirms vouches for its partner
+// when the two sit this close, so a Trend line far above a fallen price is still watched.
+const PAIR_MAX_RATIO = 2;
 const FLIP_MAX_GAP = 0.1;
 // The PV bands are a daily range: today's edition or the previous session's.
 const PV_BAND_SESSIONS = 1;
@@ -67,11 +70,19 @@ function printedLevels(alphaCodes, prices) {
     if (item.referenceOnly === true || SPOT_ONLY.test(item.ticker)) { unwatched.set(symbol, { symbol, label, date: item.date, levels: item.levels, reason: 'no-spot-quote' }); continue; }
     const split = item.levels?.trade == null && item.levels?.trend == null ? splitRun(item.levels?.raw, price) : null;
     const levels = { trade: finite(item.levels?.trade) ?? split?.trade ?? null, trend: finite(item.levels?.trend) ?? split?.trend ?? null };
+    const fits = duration => levels[duration] !== null && near(levels[duration], price, MAX_LEVEL_GAP);
+    // Never for a split code, whose scale the price itself chose.
+    const vouched = (duration, partner = duration === 'trade' ? 'trend' : 'trade') => !split && fits(partner)
+      && Math.max(levels[duration], levels[partner]) / Math.min(levels[duration], levels[partner]) <= PAIR_MAX_RATIO;
     for (const duration of ['trade', 'trend']) {
       if (levels[duration] === null) continue;
-      if (!near(levels[duration], price, MAX_LEVEL_GAP)) { unwatched.set(symbol, { symbol, label, date: item.date, levels: item.levels, reason: 'no-matching-quote', duration, level: levels[duration] }); continue; }
+      if (!fits(duration) && !vouched(duration)) {
+        // The newest print's miss is the one reported.
+        if (!(unwatched.get(symbol)?.date > item.date)) unwatched.set(symbol, { symbol, label, date: item.date, levels: item.levels, reason: 'no-matching-quote', duration, level: levels[duration] });
+        continue;
+      }
       entries.push({ symbol, label, duration, level: levels[duration], split: Boolean(split), date: item.date, product: item.sourceProduct || null, productLabel: item.sourceLabel || null,
-        publishedAt: item.publishedAt || null, messageId: messageIdOf(item), excerpt: item.sourceText || null, raw: item.levels?.raw || null, unit: item.levels?.unit || null });
+        publishedAt: item.publishedAt || null, messageId: messageIdOf(item), excerpt: item.sourceText || null, quote: item.sourceText || null, raw: item.levels?.raw || null, unit: item.levels?.unit || null });
     }
   }
   return { entries, unwatched };
@@ -102,7 +113,7 @@ function codeLines({ boardLines = [], entries, marketDate }) {
     const id = `${entry.symbol}|${entry.duration}`;
     if (lines.has(id) || entry.date > marketDate || sessionsBetween(entry.date, marketDate) >= CODE_WINDOW_SESSIONS) continue;
     lines.set(id, { id, symbol: entry.symbol, label: entry.label, market: null, duration: entry.duration, level: entry.level, approximate: false, product: entry.product, productLabel: entry.productLabel,
-      publishedAt: entry.publishedAt, messageId: entry.messageId, excerpt: entry.excerpt, marketDate, reading: null, printedDate: entry.date, raw: entry.raw, unit: entry.unit,
+      publishedAt: entry.publishedAt, messageId: entry.messageId, excerpt: entry.excerpt, quote: entry.quote || null, marketDate, reading: null, printedDate: entry.date, raw: entry.raw, unit: entry.unit,
       scope: MARKET_SYMBOLS.has(entry.symbol) ? 'market' : 'security', retain: false });
   }
   // The setup board reads the day's research first-hand and carries the published call.
@@ -118,14 +129,14 @@ function editionsOf(snapshots) {
 function flipLine({ statements, editions, marketDate, price }) {
   const candidates = [
     ...editions.map(({ snapshot, metrics }) => ({ level: finite(metrics.spxProbableVolatilityGamma?.zeroGamma), date: metrics.spxProbableVolatilityGamma?.chartDate, chart: true, product: 'market-structure', productLabel: 'Market Structure', excerpt: `Zero gamma ${metrics.spxProbableVolatilityGamma?.zeroGamma}`, publishedAt: snapshot.publishedAt || null, messageId: null })),
-    ...(statements?.flipLines || []).map(item => ({ level: finite(item.levels?.level), date: item.date, chart: false, product: item.sourceProduct || null, productLabel: item.sourceLabel || null, excerpt: item.sourceText || null, publishedAt: item.publishedAt || null, messageId: messageIdOf(item) })),
+    ...(statements?.flipLines || []).map(item => ({ level: finite(item.levels?.level), date: item.date, chart: false, product: item.sourceProduct || null, productLabel: item.sourceLabel || null, excerpt: item.sourceText || null, quote: item.sourceText || null, publishedAt: item.publishedAt || null, messageId: messageIdOf(item) })),
   ].filter(item => item.level !== null && item.date && item.date <= marketDate && near(item.level, price, FLIP_MAX_GAP))
     .sort((left, right) => (left.date === right.date ? Number(right.chart) - Number(left.chart) || rank(left.product) - rank(right.product) : left.date < right.date ? 1 : -1));
   const current = candidates[0];
   if (!current || sessionsBetween(current.date, marketDate) >= CODE_WINDOW_SESSIONS) return null;
   const previous = candidates.find(item => item.date < current.date && sessionsBetween(item.date, current.date) <= CODE_WINDOW_SESSIONS);
   return { id: '^GSPC|flip', symbol: '^GSPC', label: 'SPX', market: 'spx', duration: 'flip', level: current.level, product: current.product, productLabel: current.productLabel,
-    publishedAt: current.publishedAt, messageId: current.messageId, excerpt: current.excerpt, marketDate, reading: null, printedDate: current.date, scope: 'market', retain: false,
+    publishedAt: current.publishedAt, messageId: current.messageId, excerpt: current.excerpt, quote: current.quote || null, marketDate, reading: null, printedDate: current.date, scope: 'market', retain: false,
     isNew: !previous, change: previous && previous.level !== current.level ? { from: previous.level, to: current.level, fromDate: previous.date } : null };
 }
 function pvBandLines({ editions, marketDate }) {

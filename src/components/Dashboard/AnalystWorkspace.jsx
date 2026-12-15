@@ -112,10 +112,10 @@ const balancePrimaryReady = conversation => {
 // labels are shorter and the shortcut keys work while focus is in the panel.
 const landingActions = [
   { kind: 'portfolio-review', label: 'Portfolio Review', key: 'P' },
-  { kind: 'prediction-markets-review', label: 'Predictive Markets', key: 'M' },
   { kind: 'daily-review', label: 'Daily Review', key: 'D' },
-  { kind: 'portfolio-audit', label: 'Portfolio Audit', key: 'A' },
   { kind: 'options-review', label: 'Options Review', key: 'O' },
+  { kind: 'prediction-markets-review', label: 'Predictive Markets', key: 'M' },
+  { kind: 'portfolio-audit', label: 'Portfolio Audit', key: 'A' },
 ];
 const landingTabs = [['chats', 'Chats'], ['inbox', 'Inbox'], ['sources', 'Sources']];
 const ResponseDots = ({ phase, since }) => <div className={`analyst-running-dots${phase ? ' has-phase' : ''}`} role="status" aria-label="Response running" aria-description={phase}><AnalystSpinner size={18} elapsed since={since} />{phase && <small className="sr-only">{phase}</small>}</div>;
@@ -1550,7 +1550,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
         {!citationAnchor && source.sourceUri && source.product !== 'dashboard-health' && <p>{href ? <a className="analyst-source-publication" href={href} target="_blank" rel="noopener noreferrer">Open original report ↗</a> : source.sourceUri}</p>}
         {email ? <>
           {source.sourceImageUrl && <img className="analyst-source-image" src={source.sourceImageUrl} alt={`${title}, as published`} />}
-          <AnalystSourceEmail messageId={email} ticker={source.clipTicker} quote={source.clipTicker ? undefined : source.excerpt} title={title} excerpt={source.excerpt} highlightTexts={source.highlightTexts} />
+          <AnalystSourceEmail messageId={email} ticker={source.clipTicker} quote={source.clipQuote || (source.clipTicker ? undefined : source.excerpt)} title={title} excerpt={source.excerpt} highlightTexts={source.highlightTexts} />
           {href && <p className="analyst-source-email-link"><a className="analyst-source-publication" href={href} target="_blank" rel="noopener noreferrer">Open original report ↗</a></p>}
         </> : <AnalystSourceExcerpt excerpt={source.excerpt} highlightTexts={source.highlightTexts} />}
         {source.evidenceError && <p>Source evidence unavailable.</p>}

@@ -57,7 +57,11 @@ function createAnalystVerificationController({ verify, publish, now = Date.now, 
 // Both Analyst services can answer their health probes while Hermes has lost
 // its MCP tools (2026-12-01: 24 hours of failed checks, no restart). Rerunning
 // the check cannot repair that; only a new Hermes process registers the tools.
-function analystContractFailuresRequireRestart({ consecutiveFailures = 0, failureThreshold = 3 } = {}) {
+// The Analyst is pinned to one Hermes version (config/analyst/hermes-runtime.json).
+// A different installed version fails the check the same way after every
+// restart, so it is reported and left for the user to re-pin.
+function analystContractFailuresRequireRestart({ consecutiveFailures = 0, failureThreshold = 3, error = '' } = {}) {
+  if (String(error || '').startsWith('HERMES_VERSION_MISMATCH')) return false;
   return Number(consecutiveFailures) >= Math.max(1, Number(failureThreshold) || 3);
 }
 

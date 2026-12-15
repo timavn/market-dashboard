@@ -652,6 +652,18 @@ test('a new Alpha Code and a moved level each notify in one line', () => {
   assert.deepEqual(changeRows(), [['Signal', 'UST 10Y Alpha Code changed.'], ['Previous', 'Trend 4.85%'], ['New', 'Trend 4.91%']]);
 });
 
+test('an Alpha Code card opens its email at the sentence that prints the level, and at the ticker only without one', () => {
+  const ctx = context();
+  const quote = 'Bitcoin remains bearish trade and trend, with a Risk Range upper boundary of approximately $50,000 and an Alpha Code of $56,000 / $72,000';
+  ctx.alphaCodeWatch = alphaWatch(printed('BTC-USD', 'BTC', 'trade', 56000, { isNew: true, scope: 'market', excerpt: quote, quote }), printed('BTC-USD', 'BTC', 'trend', 72000, { isNew: true, scope: 'market', excerpt: quote, quote }));
+  assert.deepEqual(signals(ctx), ['BTC Alpha Code 56,000/72,000.']);
+  const links = () => evaluateResearchAttention(ctx, NOW).findings.flatMap(item => item.presentation.sourceLinks.map(link => [link.citation.sourceMessageId, link.citation.clipTicker, link.citation.clipQuote]));
+  assert.deepEqual(links(), [['1a18c949d0c80bdd', 'BTC', quote], ['1a18c949d0c80bdd', 'BTC', quote]]);
+  // A level read off a chart has no sentence: the ticker's first mention, as before.
+  ctx.alphaCodeWatch = alphaWatch(printed('^KS11', 'KOSPI', 'trade', 6265, { isNew: true, scope: 'market' }));
+  assert.deepEqual(links(), [['1a18c949d0c80bdd', 'KOSPI', undefined]]);
+});
+
 test('an unheld single stock is watched silently; held, it notifies', () => {
   const ctx = context();
   ctx.alphaCodeWatch = alphaWatch(alphaLine('NVDA', 'NVDA', 'trade', 221, 'below', [cross('above', 'below', 219)], { printedDate: '2026-09-22', isNew: true, scope: 'security' }));

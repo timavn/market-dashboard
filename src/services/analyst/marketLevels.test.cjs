@@ -109,3 +109,21 @@ test('coverage names an unread gamma map and an unread code, for the current ses
 test('level symbols name every code plus SPX and VIX', () => {
   assert.deepEqual(levelSymbols({ alphaCodes: [code('CL', MARKET_DATE, {})] }), ['CL=F', '^GSPC', '^VIX']);
 });
+
+test('a printed pair is one code: the level the quote confirms keeps a partner far from the price', () => {
+  const sentence = 'Bitcoin remains bearish trade and trend, with a Risk Range upper boundary of approximately $50,000 and an Alpha Code of $56,000 / $72,000';
+  const pair = code('BTC', MARKET_DATE, { raw: '$56,000 / $72,000', trade: 56000, trend: 72000, unit: '$' }, { sourceProduct: 'the-macro-show', sourceLabel: 'Macro Show', sourceText: sentence, sourceEventId: '1a275499f4166dbc' });
+  const result = build({ prices: { 'BTC-USD': 46742.76 }, statements: { alphaCodes: [pair] } });
+  assert.deepEqual([line(result, 'BTC-USD|trade').level, line(result, 'BTC-USD|trend').level], [56000, 72000]);
+  assert.deepEqual(result.coverage, []);
+  // Each line carries the product's own sentence and its email, for the Source popover.
+  assert.deepEqual([line(result, 'BTC-USD|trend').quote, line(result, 'BTC-USD|trend').messageId], [sentence, '1a275499f4166dbc']);
+  // Neither level near the price: nothing vouches for either, and the newest print's miss is the one reported.
+  const older = code('BTC', '2026-10-20', { trade: 90000, trend: 95000 });
+  const none = build({ prices: { 'BTC-USD': 30000 }, statements: { alphaCodes: [pair, older] } });
+  assert.deepEqual([line(none, 'BTC-USD|trade'), line(none, 'BTC-USD|trend')], [undefined, undefined]);
+  assert.match(none.coverage.find(gap => gap.id.startsWith('quote:BTC-USD')).text, /BTC Trend line 72,000 unwatched/);
+  // A split code is scaled by the price itself, so its halves never vouch for each other.
+  const split = build({ prices: { '^GSPC': 7700 }, statements: { alphaCodes: [code('SPX', MARKET_DATE, { raw: '770312000' })] } });
+  assert.equal(line(split, '^GSPC|trade'), undefined);
+});

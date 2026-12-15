@@ -38,8 +38,9 @@ export default function PortfolioMarketContext({
               {volatilityReadings.map((reading, index) => (
                 <React.Fragment key={reading.key}>
                   {index > 0 ? ' · ' : null}
-                  {reading.label} {reading.value}
-                  <DelayedDataMarker {...reading.marker} />
+                  {reading.label}{' '}
+                  {/* Own element, so an old reading grays alone (DelayedDataMarker.css). */}
+                  <span>{reading.value}<DelayedDataMarker {...reading.marker} /></span>
                 </React.Fragment>
               ))}
             </>

@@ -4,6 +4,12 @@ const { WebSocket, WebSocketServer } = require('ws');
 const { validateLocalRequest, rejectWebSocketUpgrade, createMessageBudget } = require('../security/localTrust.cjs');
 const { getAnalystRuntimeGate } = require('./analystRuntimeGate.cjs');
 const { REVIEW_TIME_PROMPT, REVIEW_RETRIEVAL_PROMPT } = require('./analystReviewPrompt.cjs');
+const {
+  analystSessionRow,
+  createHermesWire,
+  hermesSessionsUrl,
+  isAnalystSessionSource,
+} = require('./hermesWire.cjs');
 
 const ANALYST_SOURCE = 'market-dashboard-analyst';
 // The isolated Analyst profile owns its model, reasoning effort, and service tier.
@@ -295,27 +301,9 @@ function requestedReconnectGmRetry(batchId, reviewKind, text) {
   };
 }
 
-function analystSessionApiUrl(upstreamHost, sessionId) {
-  const url = new URL(upstreamHost);
-  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
-  url.pathname = url.pathname.replace(/\/api\/ws\/?$/, '/api/');
-  if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`;
-  url.search = '';
-  url.hash = '';
-  return new URL(`sessions/${encodeURIComponent(sessionId)}`, url).toString();
-}
-
+// Conversations stored before the Hermes pin and the ones created since.
 function analystSessionsApiUrl(upstreamHost, { limit = 50, offset = 0 } = {}) {
-  const url = new URL(upstreamHost);
-  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
-  url.pathname = url.pathname.replace(/\/api\/ws\/?$/, '/api/sessions');
-  url.search = '';
-  url.hash = '';
-  url.searchParams.set('limit', String(Math.max(1, Math.min(100, Number(limit) || 50))));
-  url.searchParams.set('offset', String(Math.max(0, Number(offset) || 0)));
-  url.searchParams.set('source', ANALYST_SOURCE);
-  url.searchParams.set('order', 'created');
-  return url.toString();
+  return hermesSessionsUrl(upstreamHost, { limit, offset, order: 'created' });
 }
 
 async function responsePayload(response) {
@@ -789,6 +777,8 @@ class JsonRpcPeer {
     this.connecting = null;
     this.pending = new Map();
     this.nextId = 0;
+    // Set by the gateway proxy: translates requests to the pinned Hermes protocol.
+    this.wire = null;
   }
 
   finishSocket(socket) {
@@ -850,10 +840,17 @@ class JsonRpcPeer {
       else pending.resolve(frame.result);
       return;
     }
-    if (frame.method === 'event' && frame.params?.type) this.onEvent?.(frame.params);
+    if (frame.method === 'event' && frame.params?.type) {
+      this.wire?.noteEvent(frame.params);
+      this.onEvent?.(frame.params);
+    }
   }
 
   request(method, params = {}, timeoutMs = 120_000) {
+    return this.wire ? this.wire.request(method, params, timeoutMs) : this.send(method, params, timeoutMs);
+  }
+
+  send(method, params = {}, timeoutMs = 120_000) {
     if (!this.socket || (this.socket.readyState !== WebSocket.OPEN && this.socket.readyState !== 1)) {
       return Promise.reject(new Error('Hermes gateway is not connected.'));
     }
@@ -1549,6 +1546,12 @@ function attachAnalystGatewayProxy(server, options = {}) {
         }
       },
     });
+    upstream.wire = createHermesWire({
+      request: (method, params, timeoutMs) => upstream.send(method, params, timeoutMs),
+      upstreamUrl: upstreamHost,
+      token,
+      fetchImpl: options.hermesFetchImpl || fetchImpl,
+    });
 
     async function connect() {
       if (!isContractVerified()) throw new Error('Analyst contract verification is unavailable.');
@@ -1799,9 +1802,9 @@ function attachAnalystGatewayProxy(server, options = {}) {
     }
 
     function mergePendingSessionRows(rows, { includePending = true } = {}) {
-      const persisted = (rows || []).filter((session) => (
-        session.source === ANALYST_SOURCE
-      ));
+      const persisted = (rows || [])
+        .filter((session) => isAnalystSessionSource(session.source))
+        .map(analystSessionRow);
       const persistedIds = new Set(persisted.map((session) => session.id));
       const pendingOnly = [];
       for (const [sessionId, pending] of includePending ? pendingCreatedSessions : []) {
@@ -1926,22 +1929,8 @@ function attachAnalystGatewayProxy(server, options = {}) {
     }
 
     async function patchPersistedSessionTitle(sessionId, title) {
-      const response = await fetchImpl(analystSessionApiUrl(upstreamHost, sessionId), {
-        method: 'PATCH',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          'X-Hermes-Session-Token': token,
-        },
-        body: JSON.stringify({ title }),
-      });
-      const payload = await responsePayload(response);
-      if (!response?.ok) {
-        const detail = typeof payload?.detail === 'string'
-          ? payload.detail
-          : (typeof payload?.error === 'string' ? payload.error : 'Hermes could not rename the conversation.');
-        throw new Error(detail);
-      }
+      // A rename carries the session's current revision; the wire reads it first.
+      const payload = await upstream.wire.rename(sessionId, title);
       const renamedTitle = String(payload?.title || title).trim();
       if (!renamedTitle) throw new Error('Hermes returned an empty conversation name.');
       return renamedTitle;

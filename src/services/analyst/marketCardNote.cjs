@@ -1,12 +1,13 @@
 // The Analyst's "What's happening" and "Why it matters" for an expanded daily market window.
 //
 // One hidden Hermes session per request, on the isolated Analyst profile, so the
-// profile decides the model. The session uses its own source and is deleted
-// afterwards; it never appears in the Analyst's chat history. The readings come
+// profile decides the model. The session is hidden, carries its own client
+// label and is deleted afterwards; it never appears in the Analyst's chat history. The readings come
 // from the dashboard and the answer may cite no figure outside them.
 
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { WebSocket } = require('ws');
+const { createHermesWire, promptAccepted } = require('./hermesWire.cjs');
 
 const NOTE_SOURCE = 'market-dashboard-card-note';
 // What each window compares; the readings themselves come from the dashboard.
@@ -89,9 +90,17 @@ function parseAnswer(raw, request) {
   return notes;
 }
 
-function runHermesPrompt({ url, prompt, WebSocketImpl = WebSocket, timeoutMs = MODEL_TIMEOUT_MS }) {
+function runHermesPrompt({ url, prompt, WebSocketImpl = WebSocket, timeoutMs = MODEL_TIMEOUT_MS, fetchImpl }) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocketImpl(url);
+    const target = new URL(url);
+    const wire = createHermesWire({
+      request: (method, params, limitMs) => send(method, params, limitMs),
+      upstreamUrl: `${target.origin}${target.pathname}`,
+      token: target.searchParams.get('token') || '',
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+    const request = (method, params, limitMs) => wire.request(method, params, limitMs);
     const pending = new Map();
     let nextId = 0;
     let session = null;
@@ -101,16 +110,13 @@ function runHermesPrompt({ url, prompt, WebSocketImpl = WebSocket, timeoutMs = M
       settled = true;
       clearTimeout(timer);
       // Best-effort removal; the session is hidden either way.
-      const cleanup = session ? [
-        ['session.close', { session_id: session.session_id }],
-        ['session.delete', { session_id: session.stored_session_id }],
-      ] : [];
-      Promise.allSettled(cleanup.map(([method, params]) => request(method, params, 5_000)))
+      Promise.resolve(session ? request('session.delete', { session_id: session.stored_session_id || session.session_id }, 5_000) : null)
+        .catch(() => {})
         .finally(() => { try { socket.close(); } catch (_) { /* already closed */ } });
       if (error) reject(error); else resolve(value);
     };
     const timer = setTimeout(() => finish(Object.assign(new Error('The Analyst did not answer in time.'), { code: 'CARD_NOTE_TIMEOUT' })), timeoutMs);
-    function request(method, params, limitMs = 30_000) {
+    function send(method, params, limitMs = 30_000) {
       const id = `card-note-${++nextId}`;
       return new Promise((done, fail) => {
         const wait = setTimeout(() => { pending.delete(id); fail(new Error(`${method} timeout`)); }, limitMs);
@@ -130,6 +136,7 @@ function runHermesPrompt({ url, prompt, WebSocketImpl = WebSocket, timeoutMs = M
         return;
       }
       const event = frame.method === 'event' ? frame.params : null;
+      if (event) wire.noteEvent(event);
       if (!event || !session || event.session_id !== session.session_id) return;
       if (event.type === 'message.complete') finish(null, String(event.payload?.text || ''));
       if (event.type === 'error') finish(new Error(event.payload?.message || 'The Analyst turn failed.'));
@@ -139,11 +146,12 @@ function runHermesPrompt({ url, prompt, WebSocketImpl = WebSocket, timeoutMs = M
     socket.on('open', async () => {
       try {
         session = await request('session.create', {
-          source: NOTE_SOURCE, title: 'Market card note', follow_profile_config: true, close_on_disconnect: true, hidden: true,
+          // Hermes reopens a session whose title already exists, so each note has its own.
+          source: NOTE_SOURCE, title: `Market card note ${randomUUID()}`, follow_profile_config: true, hidden: true,
         });
         if (!session?.session_id) throw new Error('The Analyst session could not be created.');
         const accepted = await request('prompt.submit', { session_id: session.session_id, text: prompt });
-        if (accepted?.status !== 'streaming') throw new Error('The Analyst did not start the turn.');
+        if (!promptAccepted(accepted)) throw new Error('The Analyst did not start the turn.');
       } catch (error) { finish(error); }
     });
   });

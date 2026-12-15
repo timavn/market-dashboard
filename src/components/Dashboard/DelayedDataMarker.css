@@ -41,6 +41,20 @@
   color: var(--dashboard-delayed-data-color);
 }
 
+/* A reading whose marker is red (from before the latest market session, or a close that stopped
+   updating) is grayed out; the marker itself stays red (user-specified 2026-12-14). The number is the
+   marker's sibling, or the text of the element holding both. Panel headings and column headings carry
+   a marker for the whole panel, so they are handled below rather than here. */
+:is(td, span, strong, div, dd):has(> .dashboard-delayed-data-marker-wrap :is(.dashboard-delayed-data-marker--older-session, .dashboard-delayed-data-marker--close-older)),
+:is(td, span, strong, div, dd):has(> .dashboard-delayed-data-marker-wrap :is(.dashboard-delayed-data-marker--older-session, .dashboard-delayed-data-marker--close-older)) > :not(.dashboard-delayed-data-marker-wrap) {
+  color: var(--dashboard-muted-text-soft, #8993a2) !important;
+}
+
+/* Daily market strip: one marker in the heading dates the panel's oldest reading. */
+.market-daily-strip__panel:has(> .market-daily-strip__heading :is(.dashboard-delayed-data-marker--older-session, .dashboard-delayed-data-marker--close-older)) :is(td.market-daily-strip__value, td.market-daily-strip__value *, .market-daily-strip__number) {
+  color: var(--dashboard-muted-text-soft, #8993a2) !important;
+}
+
 .dashboard-delayed-data-marker-trigger:focus-visible {
   border-radius: 2px;
   outline: 1px solid currentColor;

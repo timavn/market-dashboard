@@ -65,27 +65,42 @@ test('one accepted answer per set of readings; a rejected answer gets one retry 
   await assert.rejects(createMarketCardNoteService({ token: '' }).explain(body()), { statusCode: 503 });
 });
 
-test('runs one hidden session on its own source and removes it afterwards', async () => {
+test('runs one hidden session under its own client label and removes it afterwards', async () => {
   const sent = [];
+  const web = [];
   class FakeSocket extends EventEmitter {
     constructor() { super(); setImmediate(() => this.emit('open')); }
     send(raw) {
       const frame = JSON.parse(raw);
       sent.push(frame);
       const reply = result => setImmediate(() => this.emit('message', JSON.stringify({ id: frame.id, result })));
-      if (frame.method === 'session.create') reply({ session_id: 'live-1', stored_session_id: 'stored-1' });
+      if (frame.method === 'session.create') reply({ session_id: 'live-1', stored_session_id: 'stored-1', execution_generation: 0 });
       else if (frame.method === 'prompt.submit') {
-        reply({ status: 'streaming' });
+        // The pinned Hermes accepts a prompt as queued.
+        reply({ status: 'queued' });
         setImmediate(() => this.emit('message', JSON.stringify({ method: 'event', params: { type: 'message.complete', session_id: 'other', payload: { text: 'wrong' } } })));
-        setImmediate(() => this.emit('message', JSON.stringify({ method: 'event', params: { type: 'message.complete', session_id: 'live-1', payload: { text: 'done' } } })));
+        setImmediate(() => this.emit('message', JSON.stringify({ method: 'event', params: { type: 'message.complete', session_id: 'live-1', execution_generation: 1, payload: { text: 'done' } } })));
       } else reply({});
     }
     close() { this.closed = true; }
   }
-  assert.equal(await runHermesPrompt({ url: 'ws://test', prompt: 'hello', WebSocketImpl: FakeSocket }), 'done');
+  const fetchImpl = async (url, options = {}) => {
+    web.push([options.method, url.replace(/request_id=[^&]+/, 'request_id=x')]);
+    return { ok: true, status: 200, json: async () => ({ exists: true, runtime_revision: 3, runtime_generation: 1 }) };
+  };
+  assert.equal(await runHermesPrompt({ url: 'ws://test/api/ws?token=t', prompt: 'hello', WebSocketImpl: FakeSocket, fetchImpl }), 'done');
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(sent.map(frame => frame.method), ['session.create', 'prompt.submit', 'session.close', 'session.delete']);
-  assert.equal(sent[0].params.source, NOTE_SOURCE);
+  assert.deepEqual(sent.map(frame => frame.method), ['session.create', 'prompt.submit']);
+  // Hermes accepts only its own source names; the note's name travels as the client label.
+  assert.equal(sent[0].params.source, 'tool');
+  assert.equal(sent[0].params.client.name, NOTE_SOURCE);
   assert.equal(sent[0].params.hidden, true);
-  assert.equal(sent[3].params.session_id, 'stored-1');
+  assert.equal('close_on_disconnect' in sent[0].params, false);
+  assert.match(sent[0].params.title, /^Market card note [0-9a-f-]{36}$/);
+  assert.equal(typeof sent[1].params.submission_id, 'string');
+  // The session is deleted over the web route with its current revision and generation.
+  assert.deepEqual(web, [
+    ['GET', 'http://test/api/sessions/stored-1/mutation-snapshot'],
+    ['DELETE', 'http://test/api/sessions/stored-1?request_id=x&expected_revision=3&expected_generation=1'],
+  ]);
 });

@@ -77,6 +77,40 @@ class FakeHermesSocket extends EventEmitter {
   terminate() { this.close(); }
 }
 
+// The pinned Hermes serves session lists, renames and deletes over web routes.
+// The fake answers them from the same handler as the socket requests, under the
+// request names the tests already use, and records them in the same call list.
+function hermesWebRoutes(calls, requestHandler) {
+  return async (target, init = {}) => {
+    const url = new URL(target);
+    const method = init.method || 'GET';
+    const session = decodeURIComponent((url.pathname.match(/^\/api\/sessions\/([^/]+)/) || [])[1] || '');
+    const body = init.body ? JSON.parse(init.body) : {};
+    const answer = async (request) => {
+      calls.push(request);
+      try {
+        return { ok: true, status: 200, json: async () => await requestHandler(request) };
+      } catch (error) {
+        return { ok: false, status: 400, json: async () => ({ detail: error.message }) };
+      }
+    };
+    if (url.pathname.endsWith('/mutation-snapshot')) {
+      return { ok: true, status: 200, json: async () => ({ exists: true, runtime_revision: 0, runtime_generation: 0 }) };
+    }
+    if (method === 'GET' && url.pathname === '/api/sessions') {
+      assert.equal(url.searchParams.get('sources'), 'market-dashboard-analyst,tool');
+      return answer({ method: 'session.list', params: { limit: Number(url.searchParams.get('limit')) } });
+    }
+    if (method === 'PATCH') {
+      assert.equal(body.expected_revision, 0);
+      assert.equal(typeof body.request_id, 'string');
+      return answer({ method: 'session.title', params: { session_id: session, title: body.title } });
+    }
+    if (method === 'DELETE') return answer({ method: 'session.delete', params: { session_id: session } });
+    throw new Error(`Unexpected Hermes web request: ${method} ${url.pathname}`);
+  };
+}
+
 async function withGateway(t, requestHandler, options = {}) {
   const server = http.createServer();
   const calls = [];
@@ -85,6 +119,7 @@ async function withGateway(t, requestHandler, options = {}) {
     contractVerified: true,
     token: 'test-token',
     sessionListFetchImpl: null,
+    hermesFetchImpl: hermesWebRoutes(calls, requestHandler),
     socketFactory: () => (upstreamSocket = new FakeHermesSocket((request) => {
       calls.push(request);
       if (request.method === 'session.create') {
@@ -386,7 +421,8 @@ test('pages compact ordinary conversation summaries through the Hermes session A
   assert.equal(requests.length, 1);
   const url = new URL(requests[0].url);
   assert.equal(url.pathname, '/api/sessions');
-  assert.equal(url.searchParams.get('source'), 'market-dashboard-analyst');
+  // Conversations stored before the Hermes pin and the ones created since.
+  assert.equal(url.searchParams.get('sources'), 'market-dashboard-analyst,tool');
   assert.equal(url.searchParams.get('order'), 'created');
   assert.equal(url.searchParams.get('limit'), '50');
   assert.equal(url.searchParams.get('offset'), '50');

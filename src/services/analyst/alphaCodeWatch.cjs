@@ -29,7 +29,7 @@ function alphaCodeLines(board) {
       if (level === null || level <= 0) continue;
       lines.push({ id: `${symbol}|${duration}`, symbol, label, market, duration, level, approximate: Boolean(code.approximate),
         product: code.product || null, productLabel: code.productLabel || null, publishedAt: product.publishedAt || null,
-        messageId: product.messageId || null, excerpt: code.excerpt || null, marketDate: board.marketDate || null,
+        messageId: product.messageId || null, excerpt: code.excerpt || null, quote: code.excerpt || null, marketDate: board.marketDate || null,
         reading: readings[duration] || null });
     }
   };

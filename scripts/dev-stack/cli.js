@@ -2174,6 +2174,7 @@ async function runMonitor() {
         if (analystContractFailuresRequireRestart({
           consecutiveFailures: analystVerification.consecutiveFailures(),
           failureThreshold: healthFailureThreshold,
+          error: state.analystContract.error,
         })) {
           void modelProviderReachable().then(online => (online
             ? scheduleRestart('analystHermes', { reason: 'contract-check-failed' })
