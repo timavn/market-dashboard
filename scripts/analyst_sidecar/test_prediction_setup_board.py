@@ -1,9 +1,10 @@
 import asyncio
 import json
+import re
 import unittest
 
 from analyst_review_sources import review_sources
-from prediction_setup_board import _market_days_old, render_setup_board, research_by_section
+from prediction_setup_board import _curve_levels, _market_days_old, _product_key, render_setup_board, research_by_section
 from review_runs_v2 import ReviewRunError, render_prediction_review
 
 AT = "2026-10-10T17:00:00Z"
@@ -92,7 +93,112 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertNotIn("Buy", report)
         self.assertIn("| Ethereum | BIAS(N/A;;) | BIAS(N/A;;) | BIAS(Bullish;;) | RR(2406;2825;2300;0;) | ASOF(N/A;,;,;,Crypto Quant) |", report)
         self.assertNotIn("front-month futures", report)
-        self.assertIn("Nasdaq-100 30,883; its bar shows the COMPQ range and Nasdaq Composite price.", report)
+        self.assertNotIn("its bar shows the", report)
+        self.assertNotIn("read inversely as a yield direction", report)
+        self.assertNotIn("reaches the line on any business day", report)
+
+    def test_curve_levels_mark_the_alpha_code_and_only_an_own_price_range(self):
+        wti = {"range": {"low": 82.96, "high": 93.11, "fit": "exact"},
+               "research": {"alphaCode": {"trade": 92, "trend": 91, "approximate": False}}}
+        self.assertEqual(_curve_levels(wti), {"rangeLow": 82.96, "rangeHigh": 93.11, "trade": 92, "trend": 91,
+                                              "approximate": False})
+        # A range topping the all-time high draws its high blue.
+        gold = {"range": {"low": 3823, "high": 4056, "fit": "exact"}, "structure": {"allTimeHigh": {"rangeTopAbove": True}}}
+        self.assertEqual(_curve_levels(gold), {"rangeLow": 3823, "rangeHigh": 4056, "rangeHighAth": True})
+        # The Nasdaq-100 settles on its own price; the COMPQ range it is read against is left off.
+        nasdaq = {"range": {"low": 22000, "high": 23000, "fit": "related-only", "ticker": "COMPQ"},
+                  "rangePrice": {"value": 22500}}
+        self.assertIsNone(_curve_levels(nasdaq))
+
+    def test_line_monitor_folds_under_each_section_and_the_book_closes_the_report(self):
+        data = board()
+        gold = data["rows"][0]
+        gold["kalshiLines"] = {"id": "gold", "market": "Gold", "gate": {"side": "SHORT", "grade": "B"}, "held": [], "open": True,
+                               "lines": {"side": "SHORT", "buy": "NO", "lines": [{"ticker": "T1", "strike": 4200, "kalshiYes": 0.3,
+                                                                                    "ticket": {"pct": 2.2, "zone": "target"}}],
+                                         "illiquid": 0, "onTicket": 1}}
+        report = render_setup_board(data)
+        self.assertNotIn("analyst-kalshi-book", report)
+        block = json.loads(report.split("```analyst-lines\n", 1)[1].split("\n```", 1)[0])
+        # Each market carries the levels its settlement curve marks: here the Risk Range on its own price.
+        self.assertEqual(block["markets"], [{**gold["kalshiLines"], "levels": {"rangeLow": 4100, "rangeHigh": 4224}}])
+        # Under its own section's market table, ahead of the next section.
+        self.assertLess(report.index("## Metals"), report.index("```analyst-lines"))
+        self.assertLess(report.index("```analyst-lines"), report.index("## Oil"))
+        data["kalshiBook"] = {"account": 5784.0, "atRisk": 2852.0, "sections": [], "flags": []}
+        data["paper"] = {"tickets": 1, "open": 1, "settled": 0, "wonTickets": 0, "returnOnStake": None}
+        report = render_setup_board(data)
+        book = json.loads(report.split("```analyst-kalshi-book\n", 1)[1].split("\n```", 1)[0])
+        self.assertEqual(book["atRisk"], 2852.0)
+        # The book is the last section, ahead of the paper line and Sources.
+        self.assertLess(report.index("## Account"), report.index("Paper tickets:"))
+        self.assertGreater(report.index("## Account"), report.index("```analyst-lines"))
+
+    def test_a_sized_setup_shows_its_position_and_line_split_under_its_section(self):
+        data = board()
+        gold = data["rows"][0]
+        line = lambda strike, ask, moves: {"strike": strike, "buy": "NO", "ask": ask, "moves": moves, "zone": "target",
+                                            "fromCentrePct": (strike / 4200 - 1) * 100, "pct": 2.2, "dollars": 134.0, "contracts": 456, "win": 322.0}
+        gold["sizing"] = {
+            "side": "SHORT", "pct": 4.5, "basePct": 3, "maxPct": 5.5, "volBand": "Moderate", "expanding": False,
+            "event": "KXGOLDD-26OCT1217", "quotedAt": AT, "account": {"value": 6000},
+            "components": [{"key": "usd", "label": "Dollar", "weight": 1, "points": 1.0, "detail": "-0.62 corr, dollar bullish"},
+                           {"key": "tick", "label": "Tick", "weight": 0.5, "points": -0.5, "detail": "bullish"},
+                           {"key": "volume", "label": "Volume", "weight": 0.5, "points": 0, "missing": True},
+                           {"key": "zScore", "label": "Z-score", "weight": 0.5, "points": 0.25, "detail": "-1.0 sd"}],
+            "ladder": {"centre": 4200.0, "sigma": 42.0}, "unspentPct": 0.1, "spentPct": 4.4,
+            "lines": [line(4170, 0.28, 0.7), {**line(4160, 0.19, 0.95), "capped": True}],
+            "weekly": {"event": "KXGOLDW-26OCT1617", "closes": AT, "quotedAt": AT, "ladder": {"centre": 4200.0, "sigma": 105.0},
+                       "lines": [], "reason": "No size at the ask"}}
+        report = render_setup_board(data)
+        block = json.loads(report.split("```analyst-sizing\n", 1)[1].split("\n```", 1)[0])
+        # The block sits in the setup's own section, after its market table.
+        self.assertLess(report.index("## Metals"), report.index("```analyst-sizing"))
+        self.assertLess(report.index("```analyst-sizing"), report.index("## Oil"))
+        self.assertEqual(report.count("```analyst-sizing"), 1)
+        # One ticket per duration: the daily event, then the weekly one.
+        market, weekly = block["markets"]
+        self.assertEqual((market["market"], market["side"], market["duration"], market["pct"], market["maxPct"], market["dollars"]),
+                         ("Gold", "Short", "Daily", "4.5%", "5.5%", "$270 of $6,000"))
+        self.assertEqual(market["inputs"], [{"label": "Base", "points": "3%"},
+                                            {"label": "Dollar", "points": "+1", "note": "-0.62 corr, dollar bullish"},
+                                            {"label": "Tick", "points": "−0.5", "note": "bullish"},
+                                            {"label": "Volume", "points": "0", "note": "no reading"},
+                                            {"label": "Z-score", "points": "+0.25", "note": "-1.0 sd"}])
+        self.assertEqual(market["lines"][0], {"line": "Above 4,170", "from": "-0.7%", "buy": "No", "ask": "28¢",
+                                              "stake": "2.2% · $134", "contracts": "456", "wins": "$322"})
+        self.assertTrue(market["lines"][1]["capped"])
+        self.assertEqual((market["unspent"], market["price"], market["move"], market["vol"]), ("0.1%", "4,200", "±42 (1.0%)", "Vol moderate"))
+        self.assertTrue(weekly["duration"].startswith("Weekly · closes "))
+        self.assertEqual((weekly["move"], weekly["reason"], weekly["lines"]), ("±105 (2.5%)", "No size at the ask", []))
+        # No readable lines: the size still shows, with the reason.
+        gold["sizing"] = {**gold["sizing"], "lines": [], "reason": "Kalshi lines unavailable", "account": None, "weekly": None}
+        empty = json.loads(render_setup_board(data).split("```analyst-sizing\n", 1)[1].split("\n```", 1)[0])["markets"][0]
+        self.assertEqual((empty["pct"], empty["reason"], empty["lines"]), ("4.5%", "Kalshi lines unavailable", []))
+        # The paper ledger's running result sits above Sources.
+        data["paper"] = {"tickets": 14, "open": 2, "settled": 12, "wonTickets": 7, "returnOnStake": -0.031}
+        self.assertIn("Paper tickets: 12 settled, 7 won, -3.1% on stake after fees; 2 open.\n\nSources:", render_setup_board(data))
+        data["paper"] = {"tickets": 1, "open": 1, "settled": 0, "wonTickets": 0, "returnOnStake": None}
+        self.assertIn("Paper tickets: none settled yet; 1 open.", render_setup_board(data))
+        self.assertNotIn("Paper tickets", render_setup_board(board()))
+        # A board without sizing keeps its layout.
+        self.assertNotIn("analyst-sizing", render_setup_board(board()))
+
+    def test_a_broken_alpha_code_line_reads_neutral_and_says_why(self):
+        data = board()
+        wti = data["rows"][1]
+        wti["trade"] = {"direction": "NEUTRAL", "date": "2026-11-02", "source": "Alpha Code 97"}
+        wti["trend"] = "NEUTRAL"
+        crossed = {"side": "below", "since": "2026-11-02T16:22:35Z", "productLabel": "Top 3 Things"}
+        wti["alphaBreaks"] = {
+            "trade": {**crossed, "level": 97, "published": {"value": "BULLISH", "date": "2026-10-21", "source": "The Call"}},
+            "trend": {**crossed, "level": 91, "since": "2026-11-03T15:00:00Z", "published": {"value": "BULLISH", "date": "2026-11-03", "source": "Risk Ranges"}}}
+        report = render_setup_board(data)
+        self.assertIn("| WTI | BIAS(N/A;;) | BIAS(Neutral;;;Below the Top 3 Things Trade line 97 since Nov 2 08:22 · The Call Bullish Oct 21 "
+                      "reads Neutral until reclaimed · inferred, not stated by the source) | BIAS(Neutral;;;Below the Top 3 Things Trend line 91 "
+                      "since Nov 3 07:00 · Risk Ranges Bullish Nov 3 reads Neutral until reclaimed · inferred, not stated by the source) | ", report)
+        # Status names the line each Neutral came from, on the day it broke.
+        self.assertIn("ASOF(N/A;,;Nov 2,Alpha Code 97;Nov 3,Alpha Code 91) |", report)
 
     def test_withheld_price_shows_na_and_names_the_rejected_quote(self):
         data = board()
@@ -102,6 +208,20 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertIn("| Gold | BIAS(Neutral;;) | BIAS(N/A;;) | BIAS(Bearish;;) | RR(4100;4224;;0;) | "
                       "ASOF(N/A;Sep 28,HedgAI;,;Oct 9,Risk Ranges;100) |", report)
         self.assertIn("Gold price withheld: GC=F returned 41.5, inconsistent with its Risk Range.", report)
+
+    def test_contract_mismatch_shows_the_price_without_a_range_position_and_warns(self):
+        data = board()
+        data["rows"][1].update(position=None, setup={"side": None, "reason": "Risk Range is on the December contract; January is trading"},
+                               roll={"mismatch": True, "source": "kalshi", "gapPct": 10.66,
+                                     "range": {"symbol": "NGZ26.NYM", "month": "December", "price": 3.19},
+                                     "trading": {"symbol": "NGF27.NYM", "month": "January", "price": 3.53}})
+        report = render_setup_board(data)
+        self.assertIn("RR(87.14;93.03;91.85;2;;@roll)", report)
+        self.assertIn("**WTI contract mismatch:** the Risk Range is on the December contract (3.19); Kalshi's lines centre on "
+                      "the January contract (3.53, +10.7%). The January price is shown without a range position; no setup until the range moves to January.",
+                      report)
+        data["rows"][1]["roll"]["mismatch"] = False
+        self.assertNotIn("contract mismatch", render_setup_board(data))
 
     def test_morning_research_adds_alpha_code_column_and_research_block(self):
         data = board()
@@ -189,6 +309,41 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertIn("Research read for Oct 16: Top 3 Things 05:31, The Macro Show 07:55, Risk Ranges 04:28, Market Structure 03:30, "
                       "Real-Time Alerts 08:39. Not published yet: ETF Pro.", report)
 
+    def test_cpi_and_gdp_list_what_the_products_say_about_inflation_and_growth(self):
+        data = board()
+        data["research"] = {"version": 1, "marketDate": "2026-10-16", "products": [
+            {"key": "early-look", "label": "Early Look", "status": "read", "publishedAt": "2026-10-16T12:31:00.000Z", "messageId": "1a18c949d0c80bdd"}]}
+        data["usd"] = {"value": 101.7, "research": {"findings": []}}
+        sentence = "Gold loves it; headline inflation is accelerating again"
+        data["rows"].append({"id": "cpi", "label": "CPI YoY", "group": "inflation", "forecast": {"available": True, "lower": 3.5, "base": 3.6, "upper": 3.7},
+                             "research": {"findings": [{"product": "early-look", "productLabel": "Early Look", "kind": "mention", "fit": "exact",
+                                                        "excerpt": sentence, "context": "Headline inflation is accelerating again"}]}})
+        block = research_by_section(data)["inflation"]
+        self.assertEqual(block, {"section": "inflation", "marketDate": "2026-10-16", "markets": [{"market": "CPI YoY", "entries": [
+            {"product": "Early Look", "time": "05:31", "context": "Headline inflation is accelerating again", "source": sentence, "date": "Oct 16",
+             "messageId": "1a18c949d0c80bdd"}]}]})
+        # The notes read under the forecast table, and the dollar row stays with the priced sections.
+        report = render_setup_board(data)
+        cpi = report[report.index("## CPI"):]
+        self.assertIn("| Market | Period |", cpi)
+        self.assertIn("```analyst-research\n" + json.dumps(block, ensure_ascii=False, separators=(",", ":")), cpi)
+        self.assertNotIn("US Dollar", json.dumps(block))
+
+    def test_expected_moves_list_kalshi_options_and_realized_per_event(self):
+        from prediction_setup_board import _moves_rows
+        rows = _moves_rows([
+            {"label": "Gold", "expectedMove": {"unit": "%", "gauge": "GVZ", "implied": 30.26, "realized": 24.1, "premiumPct": 25.6, "events": [
+                {"duration": "daily", "hours": 7.2, "centre": 3764, "kalshi": 0.98, "options": 1.04, "realized": 0.83, "vsOptionsPct": -5.8, "vsRealizedPct": 18.1},
+                {"duration": "weekly", "hours": 103, "centre": 3762, "kalshi": 3.81, "options": 4.1, "realized": 3.3, "vsOptionsPct": -7.1}]}},
+            {"label": "UST 10Y", "expectedMove": {"unit": "bp", "gauge": "MOVE", "implied": 90.4, "realized": 71.0, "premiumPct": 27.3, "events": []}},
+            {"label": "Copper"}])
+        self.assertEqual([row["market"] for row in rows], ["Gold", "Gold", "UST 10Y"])
+        self.assertEqual(rows[0]["kalshi"], "±1.0% · ±37")
+        self.assertEqual((rows[0]["event"], rows[0]["left"], rows[0]["implied"], rows[0]["premium"]), ("Daily", "7h", "30.3%", 25.6))
+        self.assertTrue(rows[1]["repeat"])
+        self.assertEqual((rows[1]["left"], rows[1].get("implied")), ("4d", None))
+        self.assertEqual((rows[2]["implied"], rows[2]["realized"], rows[2]["kalshi"]), ("90 bp", "71 bp", None))
+
     def test_boards_without_morning_research_keep_their_layout(self):
         report = render_setup_board(board())
         self.assertNotIn("Alpha Code", report)
@@ -231,6 +386,9 @@ class SetupBoardRenderTests(unittest.TestCase):
         # A market whose volume could not be read keeps an empty token, so its row still splits.
         self.assertIn("| BIAS(Bullish;;) | VOL(;;;;;;) | RR(", report)
         self.assertNotIn("Volume", render_setup_board(board()))
+        # Boards with price changes add the market's own price over the same windows; a missing window stays empty.
+        gold["priceChange"] = {"d1": 0.34, "d15": -2.06, "d30": None, "d90": 11.0, "through": "2026-10-08"}
+        self.assertIn("VOL(+14;-5;-15;-21;2026-10-09;GLD;-;+0.3;-2.1;;+11.0) | RR(", render_setup_board(data))
 
     def test_cpi_lists_every_nowcast_month_with_its_kalshi_event_or_na(self):
         report = render_setup_board({"rows": [{"id": "cpi", "label": "CPI YoY", "group": "inflation",
@@ -239,9 +397,9 @@ class SetupBoardRenderTests(unittest.TestCase):
                  "publishedAt": "2026-10-06T11:48:50+00:00", "eventTicker": "KXCPIYOY-26SEP"},
                 {"reportMonth": "2026-10", "available": True, "lower": 3.69, "base": 3.8, "upper": 3.91,
                  "publishedAt": "2026-10-06T11:48:50+00:00", "eventTicker": None}]}]})
-        self.assertIn("| Market | Kalshi | Low | Base | High | Published |", report)
-        self.assertIn("| CPI YoY · Sep 2026 | Sep | 3.63% | 3.74% | 3.85% | Oct 6 04:48 PDT |", report)
-        self.assertIn("| CPI YoY · Oct 2026 | N/A | 3.69% | 3.80% | 3.91% | Oct 6 04:48 PDT |", report)
+        self.assertIn("| Market | Period | Kalshi | Low | Base | High | Published |", report)
+        self.assertIn("| CPI YoY | Sep 2026 | Sep | 3.63% | 3.74% | 3.85% | Oct 6 04:48 PDT |", report)
+        self.assertIn("| CPI YoY | Oct 2026 | N/A | 3.69% | 3.80% | 3.91% | Oct 6 04:48 PDT |", report)
         self.assertIn("Sources: HedgAI Signals, Cboe volatility indices, Kalshi", report)
 
     def test_cpi_with_survey_consensus_shows_it_in_place_of_the_kalshi_contract(self):
@@ -251,10 +409,34 @@ class SetupBoardRenderTests(unittest.TestCase):
                  "publishedAt": "2026-10-16T20:11:55+00:00", "eventTicker": None, "consensus": 3.7},
                 {"reportMonth": "2026-11", "available": False, "eventTicker": "KXCPIYOY-26NOV", "consensus": None}]}],
             "sources": {"cpiConsensus": "2026-10-26T17:26:10.000Z"}})
-        self.assertIn("| Market | Consensus | Low | Base | High | Published |", report)
-        self.assertIn("| CPI YoY · Oct 2026 | 3.70% | 3.77% | 3.88% | 3.99% | Oct 16 13:11 PDT |", report)
-        self.assertIn("| CPI YoY · Nov 2026 | N/A | N/A | N/A | N/A | N/A |", report)
+        self.assertIn("| Market | Period | Consensus | Low | Base | High | Published |", report)
+        self.assertIn("| CPI YoY | Oct 2026 | 3.70% | 3.77% | 3.88% | 3.99% | Oct 16 13:11 PDT |", report)
+        self.assertIn("| CPI YoY | Nov 2026 | N/A | N/A | N/A | N/A | N/A |", report)
         self.assertIn("Trading Economics CPI consensus Oct 26 10:26 PDT", report)
+
+    def test_gdp_has_its_own_section_under_cpi_with_the_quarter_as_the_period(self):
+        report = render_setup_board({"rows": [
+            {"id": "cpi", "label": "CPI YoY", "group": "inflation", "events": [{"eventTicker": "KXCPIYOY-26NOV"}], "forecasts": [
+                {"reportMonth": "2026-11", "available": True, "lower": 3.62, "base": 3.73, "upper": 3.84,
+                 "publishedAt": "2026-11-10T20:31:00+00:00", "eventTicker": "KXCPIYOY-26NOV", "consensus": None}]},
+            {"id": "gdp", "label": "GDP QoQ", "group": "growth", "events": [{"eventTicker": "KXGDP-27JAN28"}], "forecasts": [
+                {"reportQuarter": "2026-Q4", "available": True, "base": 2.62, "publishedAt": "2026-11-12",
+                 "eventTicker": "KXGDP-27JAN28", "consensus": 2.12},
+                {"reportQuarter": "2027-Q1", "available": False, "eventTicker": "KXGDP-27APR29", "consensus": None}]}],
+            "sections": [{"id": "inflation", "label": "CPI"}, {"id": "growth", "label": "GDP"}],
+            "sources": {"gdpOutlook": "2026-11-12", "gdpOutlookLabel": "Q4 2026 Macro Themes Mid-Quarter Update"}})
+        self.assertIn("| CPI YoY | Nov 2026 | N/A | 3.62% | 3.73% | 3.84% | Nov 10 12:31 PST |\n\n## GDP\n", report)
+        self.assertIn("\n".join([
+            "## GDP", "",
+            "| Market | Period | Consensus | Low | Base | High | Published |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+            "| GDP QoQ | Q4 2026 | 2.12% | N/A | 2.62% | N/A | Nov 12 |",
+            "| GDP QoQ | Q1 2027 | N/A | N/A | N/A | N/A | N/A |"]), report)
+        self.assertIn("Q4 2026 Macro Themes Mid-Quarter Update Nov 12", report)
+        # A GDP row with nothing listed adds no line, and never joins the priced boards.
+        empty = render_setup_board({"rows": [{"id": "gdp", "label": "GDP QoQ", "group": "growth", "events": [], "forecasts": []}],
+                                     "sections": [{"id": "growth", "label": "GDP"}]})
+        self.assertNotIn("GDP", empty)
 
     def test_boards_with_price_history_add_the_z_score_to_the_market_cell(self):
         data = board()
@@ -272,13 +454,68 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertIn("| Market | Tick | Trade | Trend | Price and Risk Range | Status |", report)
 
     def test_sources_line_gives_every_publication_the_same_date_and_time(self):
-        report = render_setup_board({"rows": [], "sources": {
+        ranged = [{"id": "gold", "label": "Gold", "group": "metals", "range": {"low": 4100, "high": 4224}},
+                  {"id": "bitcoin", "label": "Bitcoin", "group": "crypto", "range": {"low": 1, "high": 2, "product": "crypto-quant"}}]
+        report = render_setup_board({"rows": ranged, "sources": {
             "riskRanges": "2026-10-15T11:37:00.000Z", "cryptoQuant": "2026-10-15T11:40:00.000Z",
             "inflationNowcast": "2026-10-14T13:29:20+00:00"}})
         self.assertIn("Sources: Risk Ranges Oct 15 04:37 PDT, Crypto Quant Oct 15 04:40 PDT, "
                       "Inflation Nowcast Oct 14 06:29 PDT, HedgAI Signals", report)
         # A publication with only a date keeps its date; no time is invented.
-        self.assertIn("Sources: Risk Ranges Oct 15, HedgAI", render_setup_board({"rows": [], "sources": {"riskRanges": "2026-10-15"}}))
+        self.assertIn("Sources: Risk Ranges Oct 15, HedgAI", render_setup_board({"rows": ranged[:1], "sources": {"riskRanges": "2026-10-15"}}))
+        # A product feed the body never draws on is not a source.
+        self.assertIn("Sources: HedgAI", render_setup_board({"rows": [], "sources": {"riskRanges": "2026-10-15"}}))
+
+    def test_sources_name_every_product_the_review_cites(self):
+        data = board()
+        data["research"] = {"version": 1, "marketDate": "2026-11-05", "products": [
+            {"key": "top-3-things", "label": "Top 3 Things", "status": "read", "publishedAt": "2026-11-05T13:44:00.000Z"},
+            {"key": "early-look", "label": "Early Look", "status": "read", "publishedAt": "2026-11-05T12:44:00.000Z"},
+            {"key": "the-macro-show", "label": "The Macro Show", "status": "missing"},
+            {"key": "the-call", "label": "The Call", "status": "read", "publishedAt": "2026-11-05T14:35:00.000Z"},
+            {"key": "real-time-alert", "label": "Real-Time Alerts", "status": "read", "publishedAt": "2026-11-05T15:39:00.000Z"},
+            {"key": "etf-pro", "label": "ETF Pro", "status": "missing"},
+            {"key": "market-structure", "label": "Market Structure", "status": "read", "publishedAt": "2026-11-05T11:30:30+00:00"},
+            {"key": "risk-ranges", "label": "Risk Ranges", "status": "read", "publishedAt": "2026-11-05T14:07:00.000Z"}]}
+        gold, wti, nasdaq, ust2y = data["rows"][:4]
+        # Quoted prose, a product's position and published data each cite their product.
+        gold["research"] = {"findings": [
+            {"product": "early-look", "productLabel": "Early Look", "kind": "mention", "fit": "exact",
+             "excerpt": "Gold remains Bearish TREND", "context": "Gold remains Bearish TREND"},
+            {"product": "etf-pro", "productLabel": "ETF Pro", "kind": "position", "side": "Short", "fit": "proxy", "instrumentLabel": "GLD"}]}
+        nasdaq["research"] = {"findings": [
+            {"product": "market-structure", "productLabel": "Market Structure", "kind": "structure", "fit": "exact",
+             "signals": [{"label": "SPX Gamma Exposure", "value": "Neutral"}], "sourceText": "Market makers remain neutral."}]}
+        ust2y["research"] = {"alphaCode": {"trade": 4.6, "trend": 4.5, "productLabel": "The Call", "unit": "%"}, "findings": []}
+        # Trade columns name their product, older editions included; the Macro Show is one product however it is spelled.
+        data["usd"]["trade"] = {"direction": "BULLISH", "date": "2026-10-28", "source": "Macro Show"}
+        gold["trade"] = {"direction": "BEARISH", "date": "2026-11-02", "source": "Early Look"}
+        wti["trade"] = {"direction": "NEUTRAL", "date": "2026-11-04", "source": "Alpha Code 97"}
+        wti["alphaBreaks"] = {"trade": {"side": "below", "level": 97, "since": "2026-11-04T16:22:35Z", "productLabel": "Top 3 Things",
+                                        "published": {"value": "BULLISH", "date": "2026-10-21", "source": "The Call"}}}
+        report = render_setup_board(data)
+        body, sources = report.split("\nSources: ", 1)
+        sources = sources.split("\n", 1)[0].split(", ")
+        listed = {_product_key(re.sub(r" [A-Z][a-z]{2} \d{1,2}(?: \d{2}:\d{2} P[DS]T)?$", "", item)) for item in sources}
+
+        # Every product the body names, read back from the rendered report itself.
+        named = set()
+        for block in re.findall(r"```analyst-research\n(.*?)\n```", body):
+            named |= {entry["product"] for market in json.loads(block)["markets"] for entry in market["entries"]}
+        named |= {fields[9] for fields in (token.split(";") for token in re.findall(r"RR\(([^)]*)\)", body)) if len(fields) == 10 and fields[9]}
+        for token in re.findall(r"ASOF\(([^)]*)\)", body):
+            named |= {part.split(",", 1)[1] for part in token.split(";")[1:]
+                      if "," in part and part.split(",", 1)[1] and not part.split(",", 1)[1].startswith(("HedgAI", "Alpha Code"))}
+        for note in re.findall(r"BIAS\([^;]*;;;([^)]*)\)", body):
+            named |= set(re.findall(r"the (.+?) (?:Trade|Trend) line", note)) | set(re.findall(r" · (.+?) (?:Bullish|Bearish|Neutral) ", note))
+        self.assertTrue({"Early Look", "ETF Pro", "Market Structure", "The Call", "Macro Show", "Top 3 Things", "Risk Ranges"} <= named)
+        missing = sorted(name for name in named if _product_key(name) not in listed)
+        self.assertEqual(missing, [], f"cited in the review but missing from Sources: {missing}")
+        # Nothing the review did not use: Real-Time Alerts was read this morning but cited nowhere.
+        self.assertNotIn("Real-Time Alerts", ", ".join(sources))
+        self.assertEqual([item for item in sources if "Macro Show" in item], ["The Macro Show Oct 28"])
+        self.assertIn("Early Look Nov 5 04:44 PST", sources)
+        self.assertIn("ETF Pro", sources)
 
     def test_saved_legacy_and_new_captures_use_their_own_renderer(self):
         sections = [{"id": "setup-board", "board": board()}]
@@ -301,12 +538,58 @@ class SetupBoardSourcesTests(unittest.TestCase):
 
     def test_each_board_input_is_its_own_source_row(self):
         items = self.project({"predictionBoard": {"status": "partial", "updatedAt": AT}}, {"predictionBoard": board()})
-        self.assertEqual(list(items), ["risk-ranges", "crypto-quant", "hedgai-signals", "tradeResearch",
+        # The Dollar's Trade cites the Macro Show, so it lists where the aggregate Trade research row stood.
+        self.assertEqual(list(items), ["risk-ranges", "crypto-quant", "hedgai-signals", "macro-show",
                                        "inflation-nowcast", "marketPrices", "volatilityIndices", "usdCorrelations", "kalshiContracts"])
         self.assertEqual(items["risk-ranges"]["status"], "ready")
         self.assertEqual(items["risk-ranges"]["publishedAt"], "2026-10-09")
         self.assertEqual(items["inflation-nowcast"]["status"], "unavailable")
         self.assertNotIn("ibGateway", items)
+
+    def test_sources_date_a_product_by_its_newest_edition_received(self):
+        data = board()
+        data["research"] = {"version": 1, "marketDate": "2026-10-10", "products": [
+            {"key": "the-macro-show", "label": "The Macro Show", "status": "missing", "latestEdition": "2026-10-09T15:25:00.000Z"},
+            {"key": "top-3-things", "label": "Top 3 Things", "status": "missing", "latestEdition": "2026-10-02T13:30:00.000Z"}]}
+        # Trade cells keep their own edition; a cited edition newer than the record is not overridden.
+        data["usd"]["trade"] = {"direction": "BULLISH", "date": "2026-10-06", "publishedAt": "2026-10-06T15:45:00.000Z", "source": "Macro Show"}
+        data["rows"][1]["trade"] = {"direction": "BEARISH", "date": "2026-10-05", "publishedAt": "2026-10-05T13:30:00.000Z", "source": "Top 3 Things"}
+        items = self.project({"predictionBoard": {"status": "ready", "updatedAt": AT}}, {"predictionBoard": data})
+        self.assertEqual(items["the-macro-show"]["publishedAt"], "2026-10-09T15:25:00.000Z")
+        self.assertEqual(items["top-3-things"]["publishedAt"], "2026-10-05T13:30:00.000Z")
+        self.assertEqual(data["usd"]["trade"]["publishedAt"], "2026-10-06T15:45:00.000Z")
+
+    def test_sources_panel_lists_every_product_the_review_cites(self):
+        data = board()
+        data["research"] = {"version": 1, "marketDate": "2026-10-10", "products": [
+            {"key": "top-3-things", "label": "Top 3 Things", "status": "read", "publishedAt": "2026-10-10T13:44:00.000Z"},
+            {"key": "early-look", "label": "Early Look", "status": "read", "publishedAt": "2026-10-10T12:44:00.000Z"},
+            {"key": "the-macro-show", "label": "The Macro Show", "status": "missing"},
+            {"key": "real-time-alert", "label": "Real-Time Alerts", "status": "read", "publishedAt": "2026-10-10T15:39:00.000Z"}]}
+        data["usd"]["trade"] = {"direction": "BULLISH", "date": "2026-10-03", "source": "Macro Show"}
+        data["rows"][0]["research"] = {"findings": [{"product": "early-look", "productLabel": "Early Look", "kind": "mention",
+                                                     "fit": "exact", "excerpt": "Gold remains Bearish TREND"}]}
+        data["rows"][1]["trade"] = {"direction": "BEARISH", "date": "2026-10-09", "source": "Top 3 Things"}
+        items = self.project({"predictionBoard": {"status": "ready", "updatedAt": AT}}, {"predictionBoard": data})
+        self.assertEqual(list(items)[3:6], ["top-3-things", "early-look", "the-macro-show"])
+        self.assertEqual({key: (items[key]["label"], items[key]["status"], items[key].get("publishedAt")) for key in list(items)[3:6]}, {
+            # Cited only by an Oct 9 Trade, but this morning's edition was read: the row dates what was pulled.
+            "top-3-things": ("Top 3 Things", "ready", "2026-10-10T13:44:00.000Z"),
+            "early-look": ("Early Look", "ready", "2026-10-10T12:44:00.000Z"),
+            "the-macro-show": ("The Macro Show", "ready", "2026-10-03")})
+        # Read this morning but cited nowhere in the review: not a source.
+        self.assertNotIn("real-time-alert", items)
+        self.assertNotIn("tradeResearch", items)
+        # Not published yet today: the cited edition, at its send time when the Trade carries one.
+        data["usd"]["trade"]["publishedAt"] = "2026-10-03T14:26:00.000Z"
+        timed = self.project({"predictionBoard": {"status": "ready", "updatedAt": AT}}, {"predictionBoard": data})
+        self.assertEqual(timed["the-macro-show"]["publishedAt"], "2026-10-03T14:26:00.000Z")
+        del data["usd"]["trade"]["publishedAt"]
+        # A failed Trade feed still shows, beside the products the review could cite.
+        data["sourceStatus"]["securityIntelligence"] = "failed"
+        failed = self.project({"predictionBoard": {"status": "partial", "updatedAt": AT}}, {"predictionBoard": data})
+        self.assertEqual(failed["tradeResearch"]["status"], "unavailable")
+        self.assertIn("early-look", failed)
 
     def test_running_review_shows_board_inputs_checking(self):
         items = self.project({}, {}, state="running")

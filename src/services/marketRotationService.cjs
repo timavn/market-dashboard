@@ -4,7 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const catalog = require('../constants/marketRotationCatalog.json');
 const { mergeMarketRotationSnapshots, restoreMarketRotationSnapshot, ageMarketRotationSnapshot, nextMarketRotationExpiry } = require('../utils/marketRotationReference.cjs');
-const REFERENCE_FILE_PATH = path.join(__dirname, '../../data/market-rotation-reference/last-verified-v1.json');
+// Runtime state lives in a folder git has never tracked, so switching branches cannot overwrite it.
+const REFERENCE_FILE_PATH = path.join(__dirname, '../../data/runtime-reference/market-rotation-v1.json');
+const LEGACY_REFERENCE_FILE_PATH = path.join(__dirname, '../../data/market-rotation-reference/last-verified-v1.json');
 const { chartUrl } = require('./marketDailyService.cjs');
 const { parseDailyChart, validParsed } = require('./marketDailyMetrics.cjs');
 
@@ -80,12 +82,15 @@ function createMarketRotationService({
   fetchImpl = global.fetch, now = Date.now, concurrency = 6, refreshMs = 60_000,
   requestTimeoutMs = 6_000, overallTimeoutMs = 25_000,
   referenceFilePath = fetchImpl === global.fetch ? REFERENCE_FILE_PATH : null,
+  legacyReferenceFilePath = referenceFilePath === REFERENCE_FILE_PATH ? LEGACY_REFERENCE_FILE_PATH : null,
 } = {}) {
   const width = Math.max(1, Math.min(8, Math.trunc(concurrency) || 6));
   let snapshot = null;
   if (referenceFilePath) {
     try {
-      const stored = JSON.parse(fs.readFileSync(referenceFilePath, 'utf8'));
+      // The first start after the move carries the retained snapshot forward from the old tracked file.
+      const source = legacyReferenceFilePath && !fs.existsSync(referenceFilePath) ? legacyReferenceFilePath : referenceFilePath;
+      const stored = JSON.parse(fs.readFileSync(source, 'utf8'));
       if (stored.schemaVersion === 1) snapshot = restoreMarketRotationSnapshot(stored.snapshot, Number(now()));
     } catch { /* No verified reference has been stored yet. */ }
   }

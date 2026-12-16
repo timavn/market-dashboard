@@ -9,7 +9,7 @@ import localTrust from './src/services/security/localTrust.cjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 export const PUBLIC_SETTINGS = Object.freeze([
   'REACT_APP_ANALYST_SHADOW_MODE', 'REACT_APP_API_BASE_URL', 'REACT_APP_BACKEND_URL',
-  'REACT_APP_DASHBOARD_SESSION_RETENTION', 'REACT_APP_IBKR_DISCOVER_TIMEOUT_MS',
+  'REACT_APP_DASHBOARD_SESSION_RETENTION', 'REACT_APP_IBKR_ACCOUNT_LABELS', 'REACT_APP_IBKR_DISCOVER_TIMEOUT_MS',
   'REACT_APP_IBKR_REFRESH_TIMEOUT_MS', 'REACT_APP_IBKR_STREAM_ENABLED',
   'REACT_APP_SECURITY_INTELLIGENCE_V2_ENABLED',
 ]);
@@ -106,8 +106,6 @@ export default defineConfig(async ({ command, mode }) => {
   const define = Object.fromEntries(PUBLIC_SETTINGS.map((name) => [
     `process.env.${name}`, JSON.stringify(env[name]) ?? 'undefined',
   ]));
-  // Legacy optional providers cannot receive server credentials in a bundle.
-  for (const name of ['ALPHA_VANTAGE', 'FINNHUB', 'POLYGON']) define[`process.env.REACT_APP_${name}_KEY`] = 'undefined';
   const proxy = {
     '/api': { target: 'http://127.0.0.1:3001', changeOrigin: true },
     '/ws': { target: 'http://127.0.0.1:3001', changeOrigin: true, ws: true,

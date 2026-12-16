@@ -71,7 +71,16 @@ const STATEMENT_NODE_TAGS = [
   'CashTransaction', 'CashTransactions', 'CashReport', 'CashBalance',
   'StatementOfFunds', 'StatementOfFundsLine', 'StmtFunds', 'StmtFundsLine', 'StatementOfFundsActivity',
   'NetAssetValueByCurrency', 'NetAssetValue', 'EquitySummary',
+  'EquitySummaryInBase', 'EquitySummaryByReportDateInBase',
 ];
+
+// IBKR's end-of-day account value, one row per report date ("Net Asset Value (NAV) in Base" in the Flex query).
+function normalizeFlexNavDay(row) {
+  const normalized = normalizeObjectKeys(row);
+  const date = String(exactText(normalized, ['reportdate', 'date']) || '').match(/^(\d{4})-?(\d{2})-?(\d{2})/);
+  const total = pickNumber(normalized, ['total']);
+  return date && total != null ? { date: `${date[1]}-${date[2]}-${date[3]}`, total } : null;
+}
 
 function createNodeLookup(root, tagNames = STATEMENT_NODE_TAGS) {
   const wanted = new Set(tagNames.map(tag => tag.toLowerCase()));
@@ -433,10 +442,28 @@ function normalizeFlexFundsLine(row, options = {}) {
     currency: exactText(normalized, ['currency', 'currencyprimary']),
     amount,
     amountMicros: moneyMicros(amount),
+    // IBKR's running cash balance after this line; the Ending Balance line closes the statement's cash.
+    balance: pickNumber(normalized, ['balance']),
+    levelOfDetail: exactText(normalized, ['levelofdetail']),
     occurredAt: base.occurredAt,
     rawFingerprint: base.fingerprint,
     source: 'ibkr_flex_statement_of_funds_control',
   };
+}
+
+// An account's value at the statement's end: its open positions at IBKR's marks plus the Statement of Funds
+// ending cash balance. Accruals (interest and dividends not yet paid) are not in the Activity query and are left out.
+function flexAccountNav(account) {
+  const lines = (account?.statementOfFunds || []).filter((line) => (
+    /^ending balance$/i.test(String(line.description || '').trim()) && Number.isFinite(line.balance)
+  ));
+  const ending = lines.find((line) => /base/i.test(String(line.levelOfDetail || ''))) || (lines.length === 1 ? lines[0] : null);
+  const rawDate = String(account?.toDate || '').trim();
+  const date = /^\d{8}$/.test(rawDate) ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}` : rawDate.slice(0, 10);
+  if (!ending || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const positions = (account.positions || []).reduce((sum, position) => sum + (Number.isFinite(position.marketValue) ? position.marketValue : 0), 0);
+  const round2 = (value) => Math.round(value * 100) / 100;
+  return { date, positions: round2(positions), cash: round2(ending.balance), total: round2(positions + ending.balance) };
 }
 
 function computeFlexExposure({ positions = [], cashValue = null, nlv = null, targetCashBufferPct = 0 } = {}) {
@@ -547,6 +574,8 @@ function parseFlexStatementDocument(parsed, { targetCashBufferPct = 0 } = {}) {
     const nlvRows = nodes.collect(['NetAssetValueByCurrency', 'NetAssetValue', 'EquitySummary']);
     const cashValue = cashRows.map(normalizeFlexCash).find((value) => value != null) ?? null;
     const nlv = nlvRows.map(normalizeFlexNlv).find((value) => value != null) ?? null;
+    const navHistory = nodes.collect(['EquitySummaryByReportDateInBase']).map(normalizeFlexNavDay).filter(Boolean)
+      .sort((left, right) => left.date.localeCompare(right.date));
     const tradeDetails = tradeGroups.map(rowLevelOfDetail);
     const sections = {
       executions: tradeDetails.some((detail) => detail.includes('EXECUTION'))
@@ -586,6 +615,7 @@ function parseFlexStatementDocument(parsed, { targetCashBufferPct = 0 } = {}) {
       cashTransactionCount: cashTransactions.length,
       statementOfFunds,
       statementOfFundsCount: statementOfFunds.length,
+      navHistory,
       exposure: computeFlexExposure({ positions, cashValue, nlv, targetCashBufferPct }),
     };
   });
@@ -633,6 +663,7 @@ function parseFlexStatementDocument(parsed, { targetCashBufferPct = 0 } = {}) {
 
 module.exports = {
   computeFlexExposure,
+  flexAccountNav,
   parseFlexResponse,
   parseFlexStatement,
   parseFlexStatementDocument,

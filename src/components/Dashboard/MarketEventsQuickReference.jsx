@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSurfaceActivity } from '../common/PersistentSurface';
-import useDockNotification from '../../hooks/useDockNotification';
 import MarketEventsBriefingModal from './MarketEventsBriefingModal';
 import MarketEventsNavigationPopover from './MarketEventsNavigationPopover';
 import { marketEventDateTime, marketEventPacificPreviousDay, marketEventTime } from '../../utils/marketEventTime';
@@ -12,6 +11,7 @@ import {
   MARKET_EVENTS_SOURCE_URL,
   addMarketDateKeyDays,
   currentMarketEventWeek,
+  isMarketClosure,
   isMarketDateCovered,
   marketEventEtDateKey,
   useMarketEvents,
@@ -85,6 +85,9 @@ export function marketEventDetails(event) {
   const sourceTime = !Number.isNaN(sourceDate.getTime())
     ? marketEventDateTime(sourceDate)
     : 'unavailable';
+  if (isMarketClosure(event)) {
+    return [`${event.countryCode} ${event.name}`, event.detail, `Source: ${event.provider}`].filter(Boolean).join(' · ');
+  }
   return [
     `${event.countryCode} ${event.name}`,
     marketEventDateTime(event.startAt),
@@ -192,11 +195,13 @@ function EventRows({ events, onOpen, currentTime, rowHeight = EVENT_ROW_HEIGHT, 
         {visibleEvents.map((event) => {
           const released = isMarketEventReleased(event, currentTime);
           return (
-          <li key={event.id} title={marketEventDetails(event)} className={released ? 'is-released' : undefined}>
-            <time dateTime={event.startAt} title={marketEventDateTime(event.startAt)} aria-label={marketEventDateTime(event.startAt)}>
+          <li key={event.id} title={marketEventDetails(event)} className={isMarketClosure(event) ? 'is-closure' : undefined}>
+            {isMarketClosure(event) && event.allDay
+              ? <time dateTime={marketEventEtDateKey(event.startAt)} aria-label="All day">Closed</time>
+              : <time dateTime={event.startAt} title={marketEventDateTime(event.startAt)} aria-label={marketEventDateTime(event.startAt)}>
               {marketEventTime(event.startAt)}
               {marketEventPacificPreviousDay(event.startAt) && <sup title="Pacific time is on the previous calendar day">−1d</sup>}
-            </time>
+            </time>}
             <b>{event.countryCode}</b>
             <span>{event.name}</span>
             {fitContent && <EventFigures event={event} released={released} />}
@@ -252,31 +257,6 @@ function WeekAgenda({ events, days, coverage, onOpen, currentTime, fitContent = 
   );
 }
 
-function SourceFooter({ data, view }) {
-  if (view === 'next') {
-    return (
-      <footer className="market-events-quick-reference__sources">
-        Schedule, consensus &amp; prior: <a href={data.sourceUrl} target="_blank" rel="noreferrer">{data.provider} ↗</a>
-      </footer>
-    );
-  }
-  const actuals = data.actuals;
-  const actualsNote = actuals?.status === 'unavailable'
-    ? ' (temporarily unavailable)'
-    : actuals?.observedAt ? ` · checked ${marketEventTime(actuals.observedAt)}` : '';
-  return (
-    <footer className="market-events-quick-reference__sources">
-      <span>
-        Schedule, consensus &amp; prior: <a href={data.sourceUrl} target="_blank" rel="noreferrer">{data.provider} ↗</a>
-      </span>
-      <span>
-        Actuals: <a href={actuals?.sourceUrl || MARKET_EVENTS_NEXT_SOURCE_URL} target="_blank" rel="noreferrer">
-          {actuals?.provider || MARKET_EVENTS_NEXT_PROVIDER} ↗</a>{actualsNote}
-      </span>
-    </footer>
-  );
-}
-
 function weekDays(todayKey, week) {
   const coverage = currentMarketEventWeek(`${todayKey}T12:00:00Z`, week);
   return Array.from({ length: 5 }, (_, index) => addMarketDateKeyDays(coverage.from, index + 1))
@@ -302,6 +282,25 @@ function calendarState(resource, currentTime, week) {
   return { status: 'verified', data: resource.data, reason: null };
 }
 
+// Closures already looked at in the dock popover; the button stops being blue
+// once each of today's closures has been seen. Stored per browser only.
+const SEEN_CLOSURES_KEY = 'marketEvents.seenClosures.v1';
+function readSeenClosures() {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(SEEN_CLOSURES_KEY) || '[]');
+    return Array.isArray(value) ? value.filter(id => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function writeSeenClosures(ids) {
+  try {
+    window.localStorage.setItem(SEEN_CLOSURES_KEY, JSON.stringify(ids));
+  } catch {
+    // Without storage the button simply stays blue for today's closures.
+  }
+}
+
 const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
   const [todayKey, setTodayKey] = useState(() => (
     marketEventEtDateKey(now()) || marketEventEtDateKey(new Date())
@@ -315,7 +314,20 @@ const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
   const currentResource = useMarketEvents({ week: 'this' });
   const nextResource = useMarketEvents({ week: 'next', active: view === 'next' });
   const resource = view === 'next' ? nextResource : currentResource;
-  const openCalendar = useCallback(() => { setView('this'); setSelectedDay(null); }, []);
+  const [seenClosures, setSeenClosures] = useState(readSeenClosures);
+  const todayClosureIdsRef = useRef([]);
+  const openCalendar = useCallback(() => {
+    setView('this');
+    setSelectedDay(null);
+    const ids = todayClosureIdsRef.current;
+    if (!ids.length) return;
+    setSeenClosures(previous => {
+      if (ids.every(id => previous.includes(id))) return previous;
+      // Keep only today's ids so the list never grows.
+      writeSeenClosures(ids);
+      return ids;
+    });
+  }, []);
 
   useEffect(() => { setSelectedDay(null); }, [active, todayKey, view]);
 
@@ -361,12 +373,6 @@ const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
     return () => clearInterval(interval);
   }, [awaitingActual, refreshCurrent]);
 
-  const { hasNotification, dismiss } = useDockNotification({
-    channel: 'market-events',
-    scope: todayKey,
-    notificationIds: todayEvents.map(event => event.id),
-  });
-
   const calendar = (
     <section className={`market-events-quick-reference ${compact ? 'market-events-quick-reference--agenda-popover' : 'usd-card-section usd-card-section--market-events'}`} aria-label="Market events quick reference">
       <header className="market-events-quick-reference__header">
@@ -404,7 +410,6 @@ const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
           />
         )}
       </div>
-      {compact && state.status === 'verified' && <SourceFooter data={state.data} view={view} />}
       {active && selectedDay && <MarketEventsBriefingModal day={selectedDay} days={days} state={state}
         provider={sourceProvider} sourceUrl={sourceUrl}
         onDayChange={setSelectedDay} onClose={closeBriefing} onRetry={resource.refresh} />}
@@ -412,12 +417,15 @@ const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
   );
 
   if (!compact) return calendar;
-  const count = todayEvents.length;
+  // A closure or early close today turns the dock button blue; releases never do.
+  const todayClosures = todayEvents.filter(isMarketClosure);
+  todayClosureIdsRef.current = todayClosures.map(event => event.id);
+  const unseenClosure = todayClosures.some(event => !seenClosures.includes(event.id));
+  const count = todayEvents.length - todayClosures.length;
   const detail = todayCovered
-    ? `${count} high-impact event${count === 1 ? '' : 's'} today · PT (ET) · Forex Factory · Source updated ${marketEventDateTime(currentState.data.sourceUpdatedAt)}`
+    ? `${todayClosures.length ? `${todayClosures.map(event => `${event.countryCode} ${event.name}`).join('; ')} · ` : ''}${count} high-impact event${count === 1 ? '' : 's'} today · PT (ET) · Forex Factory · Source updated ${marketEventDateTime(currentState.data.sourceUpdatedAt)}`
     : currentState.status === 'loading' ? 'Loading verified calendar' : 'Calendar unavailable';
-  return <MarketEventsNavigationPopover detail={detail} briefingOpen={Boolean(selectedDay)}
-    hasNotification={hasNotification} onNotificationDismiss={dismiss} onOpen={openCalendar}>
+  return <MarketEventsNavigationPopover detail={detail} closure={unseenClosure} briefingOpen={Boolean(selectedDay)} onOpen={openCalendar}>
     {calendar}
   </MarketEventsNavigationPopover>;
 };

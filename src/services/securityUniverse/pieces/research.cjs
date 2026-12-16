@@ -8,12 +8,25 @@ const { available, flagged, unavailable, withStatus } = require('../fields.cjs')
 const SOURCE = 'Security intelligence';
 // A published trade the archive has not re-read within this long may be missing.
 const ARCHIVE_MAX_AGE_MS = 15 * 60_000;
+// ETF Pro prints a range for each ETF it lists, once a week. An edition older than
+// two weeks no longer describes where the security trades.
+const DAY_MS = 86_400_000;
 
 function emptyResearch(reason) {
   return withStatus({ trade: unavailable(reason, { source: SOURCE }), trend: unavailable(reason, { source: SOURCE }),
     tail: unavailable('no-published-tail-source'), riskRange: unavailable(reason, { source: SOURCE }),
-    signalStrength: unavailable(reason, { source: SOURCE }), signalStrengthShorts: unavailable(reason, { source: SOURCE }),
-    statedTrend: unavailable(reason, { source: SOURCE }), alphaCode: unavailable(reason, { source: SOURCE }) });
+    signalStrength: unavailable(reason, { source: SOURCE }),
+    statedTrend: unavailable(reason, { source: SOURCE }), alphaCode: unavailable(reason, { source: SOURCE }),
+    alphaCodeLines: unavailable(reason, { source: SOURCE }) });
+}
+
+// Where the price stands against this security's own printed Trade and Trend lines, today.
+// An inferred read of a printed level, kept beside the published fields, never replacing them.
+function watchedLines(watch, symbol) {
+  const lines = ['trade', 'trend'].map(duration => watch?.lines?.[`${symbol}|${duration}`]).filter(Boolean);
+  if (!lines.length) return unavailable('no-watched-alpha-code', { source: 'Alpha Code watch' });
+  return available(Object.fromEntries(lines.map(line => [line.duration, { level: line.level, side: line.side || null, since: line.since || null, printedDate: line.printedDate || line.marketDate || null,
+    breaks: (line.breaks || []).length }])), { source: 'Alpha Code watch', asOf: watch.updatedAt || null, basis: 'inferred' });
 }
 
 // Trade as the Predictive Markets board and every other surface pick it
@@ -54,9 +67,11 @@ function statedField(readings, symbol, field, missing) {
 function descriptorField(descriptor, extra = {}) {
   if (!descriptor || flagged(descriptor)) return unavailable('research-reading-unverified', { source: SOURCE });
   const source = descriptor.sourceLabel || descriptor.sourceId || SOURCE;
-  if (descriptor.status !== 'available') return unavailable(descriptor.reason || 'unavailable', { source, asOf: descriptor.sourceDate || null });
+  if (descriptor.status !== 'available') return unavailable(descriptor.reason || 'unavailable', { source, asOf: descriptor.sourceDate || null,
+    ...(descriptor.conflictingRanges ? { conflictingRanges: descriptor.conflictingRanges } : {}) });
   return available(descriptor.value, { source, sourceId: descriptor.sourceId || null, asOf: descriptor.sourceDate || null,
-    publishedAt: descriptor.publishedAt || null, ...extra });
+    publishedAt: descriptor.publishedAt || null,
+    ...(descriptor.secondary ? { secondary: true, corroboratedBy: descriptor.corroboratedBy || [] } : {}), ...extra });
 }
 
 // Which instrument a decision range was published for. A reading routed to this
@@ -68,10 +83,14 @@ function rangeInstrument(entry, descriptor, symbol, price = null) {
   if (descriptor?.status !== 'available') return {};
   const lrr = Number(descriptor.lrr ?? descriptor.value?.lrr);
   const hrr = Number(descriptor.hrr ?? descriptor.value?.hrr);
+  // A secondary product's range (Early Look, Investing Ideas, a tracker) is never decision
+  // eligible; its own same-day rows printing exactly these bounds are the evidence instead.
   const references = (Array.isArray(entry?.directReferences) ? entry.directReferences : []).filter(reference => reference
-    && !flagged(reference) && reference.decisionEligible === true && reference.productId === descriptor.sourceId
+    && !flagged(reference) && (reference.decisionEligible === true || descriptor.secondary === true) && reference.productId === descriptor.sourceId
     && reference.marketDate === descriptor.sourceDate && Number(reference.value?.lrr) === lrr && Number(reference.value?.hrr) === hrr);
-  const keys = [...new Set(references.map(reference => String(reference.matchedText || '').trim().toUpperCase()).filter(Boolean))];
+  // "RUSSELL 2000 (RUT)" and "RUT" are one printed instrument.
+  const printedKey = text => { const key = String(text || '').trim().toUpperCase(); return key.match(/\(([A-Z0-9./^-]{1,12})\)\s*$/)?.[1] || key; };
+  const keys = [...new Set(references.map(reference => printedKey(reference.matchedText)).filter(Boolean))];
   if (keys.length !== 1) return { sourceInstrument: null, match: 'unverified' };
   const instrument = EQUIVALENCE.rewrittenAtIngest?.[descriptor.sourceId]?.[keys[0]] || keys[0];
   const same = instrument === symbol || (EQUIVALENCE.sameInstrument[symbol] || []).includes(instrument);
@@ -81,24 +100,51 @@ function rangeInstrument(entry, descriptor, symbol, price = null) {
     scaleCheck: ratio === null ? 'not-checked' : offScale ? 'range-scale-differs-from-price' : 'consistent' };
 }
 
+// The weekly range for a security the daily Risk Range sheet does not carry, only ever beside
+// a daily range that is missing and only from the current session's own edition.
+function weeklyRangeField(weekly, symbol, price, marketDate) {
+  const lrr = Number(weekly?.lrr);
+  const hrr = Number(weekly?.hrr);
+  const asOf = String(weekly?.asOf || '');
+  if (!(lrr > 0) || !(hrr > lrr) || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return null;
+  if (asOf !== marketDate) return null;
+  const ratio = Number.isFinite(price) && price > 0 ? price / ((lrr + hrr) / 2) : null;
+  const offScale = ratio !== null && (ratio < 0.5 || ratio > 2);
+  return available({ lrr, hrr }, { source: 'ETF Pro', sourceId: 'etf-pro', asOf, cadence: 'weekly', sourceMessageId: weekly.messageId || null, sourceInstrument: symbol,
+    match: offScale ? 'proxy' : 'direct', scaleCheck: ratio === null ? 'not-checked' : offScale ? 'range-scale-differs-from-price' : 'consistent' });
+}
+
 // Trade, Trend, risk range and Signal Strength from the shared security research
 // projection (AGENTS.md): the same decision descriptors every research surface reads.
 function createResearchPiece({ loadSecurityIntelligence, loadReferencePrices = async () => new Map(), tradeArchiveStatus = () => null,
-  loadPublishedStatements = async () => null, now = Date.now } = {}) {
+  loadPublishedStatements = async () => null, loadAlphaCodeWatch = null, loadWeeklyRanges = null, now = Date.now } = {}) {
   if (typeof loadSecurityIntelligence !== 'function') throw new Error('loadSecurityIntelligence is required');
 
   async function loadMany(symbols) {
-    const [response, prices, statements] = await Promise.all([loadSecurityIntelligence({ symbols }),
+    const [response, prices, statements, watch, weeklyRanges] = await Promise.all([loadSecurityIntelligence({ symbols }),
       Promise.resolve().then(() => loadReferencePrices(symbols)).catch(() => new Map()),
-      Promise.resolve().then(() => loadPublishedStatements()).catch(() => null)]);
+      Promise.resolve().then(() => loadPublishedStatements()).catch(() => null),
+      Promise.resolve().then(() => loadAlphaCodeWatch?.()).catch(() => null),
+      Promise.resolve().then(() => loadWeeklyRanges?.()).catch(() => null)]);
     if (!response || flagged(response) || response.schemaVersion !== 2 || !response.bySymbol || typeof response.bySymbol !== 'object') {
       throw new Error('security-intelligence-unavailable');
     }
     const archive = tradeArchiveStatus?.();
     const archiveCurrent = Boolean(archive) && now() - Date.parse(archive.refreshedAt) <= ARCHIVE_MAX_AGE_MS;
+    // Risk ranges reset every session: an earlier session's range is no range at all.
+    const sessionRange = field => (field.status === 'available' && field.asOf !== response.marketDate
+      ? unavailable('range-not-from-current-session', { source: field.source, asOf: field.asOf }) : field);
+    // Fills a range the daily sheet left missing; everything else stays as read.
+    const withWeeklyRange = (symbol, research) => {
+      if (research.riskRange?.status === 'available') return research;
+      const riskRange = weeklyRangeField(weeklyRanges?.get?.(symbol), symbol, prices?.get?.(symbol) ?? null, response.marketDate);
+      if (!riskRange) return research;
+      const { status: _status, ...fields } = research;
+      return withStatus({ ...fields, riskRange });
+    };
     return new Map(symbols.map(symbol => {
       const entry = response.bySymbol[symbol];
-      if (!entry || flagged(entry) || !entry.decision) return [symbol, emptyResearch('symbol-not-in-security-intelligence')];
+      if (!entry || flagged(entry) || !entry.decision) return [symbol, withWeeklyRange(symbol, emptyResearch('symbol-not-in-security-intelligence'))];
       const { decision } = entry;
       const range = rangeInstrument(entry, decision.riskRange, symbol, prices?.get?.(symbol) ?? null);
       const sameRangeSource = decision.trend?.sourceId && decision.trend.sourceId === decision.riskRange?.sourceId
@@ -111,19 +157,19 @@ function createResearchPiece({ loadSecurityIntelligence, loadReferencePrices = a
         ? statedField(statements[field === 'trend' ? 'trends' : 'alphaCodes'], symbol, field, missing)
         : unavailable('published-research-archive-unavailable', { source: 'Published research archive' }));
       const riskRange = descriptorField(decision.riskRange, range);
-      return [symbol, withStatus({
+      return [symbol, withWeeklyRange(symbol, withStatus({
         trade,
         trend: descriptorField(decision.trend, sameRangeSource ? range : {}),
         tail: unavailable('no-published-tail-source'),
-        riskRange: riskRange.status === 'available'
+        riskRange: sessionRange(riskRange.status === 'available'
           ? { ...riskRange, value: { lrr: decision.riskRange.lrr ?? riskRange.value?.lrr ?? null, hrr: decision.riskRange.hrr ?? riskRange.value?.hrr ?? null } }
-          : riskRange,
+          : riskRange),
         signalStrength: descriptorField(decision.signalStrength),
-        signalStrengthShorts: descriptorField(decision.signalStrengthShorts),
         // What the prose states, beside the Risk Range Trend that sizes positions.
         statedTrend: stated('trend', 'no-stated-trend'),
         alphaCode: stated('alphaCode', 'no-published-alpha-code'),
-      })];
+        alphaCodeLines: watchedLines(watch, symbol),
+      }))];
     }));
   }
 

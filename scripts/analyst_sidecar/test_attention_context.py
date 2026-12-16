@@ -140,6 +140,7 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         balance = {'liveVerified': True, 'freshness': 'live_with_dated_verified_history', 'asOf': ASOF,
                    'data': {'current': {'available': True, 'status': 'live', 'source': 'ibkr_live_session', 'fromCache': False,
                                         'margin': {'available': True, 'status': 'live', 'cacheOnly': True},
+                                        'exposure': {'netLiquidation': 250000.0},
                                         'capacity': {'available': True, 'status': 'live'}},
                             'interestStatus': {'available': True, 'comparison': {'status': 'verified'}}}}
         seen = []
@@ -150,6 +151,10 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['account']['verified'])
         self.assertEqual(result['account']['issues'], [])
         self.assertNotIn('margin', seen[0][0]['current'])
+        self.assertEqual(result['account']['netLiquidation'], 250000.0)
+        balance['data']['current']['exposure']['fromCache'] = True
+        result = await self.capture(balance_reader=AsyncMock(return_value=balance), balance_exceptions=exceptions)
+        self.assertIsNone(result['account']['netLiquidation'])
 
 
 if __name__ == '__main__':

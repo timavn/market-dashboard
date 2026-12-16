@@ -11,7 +11,12 @@ const path = require('path');
 const { randomBytes } = require('crypto');
 const net = require('net');
 const { spawn, execFileSync, execFile } = require('child_process');
-const { analystHealthFailureRequiresInvalidation, createAnalystVerificationController } = require('./analystLifecycle.cjs');
+const {
+  modelProviderReachable,
+  analystContractFailuresRequireRestart,
+  analystHealthFailureRequiresInvalidation,
+  createAnalystVerificationController,
+} = require('./analystLifecycle.cjs');
 const { createLineTimer, rotateLog } = require('./logLines');
 const { CONTRACT_MESSAGE, CONTRACT_READY_MESSAGE } = require('../../src/services/analyst/analystRuntimeGate.cjs');
 const { buildSystemReadiness } = require('../../src/utils/systemReadiness.cjs');
@@ -762,7 +767,8 @@ function hasExactAnalystHermesCommandSignature(commandText, cwd) {
   const resolvedCwd = cwd ? path.resolve(cwd) : '';
   const portIndex = tokens.indexOf('--port');
   const usesAnalystBinary = tokens.includes(analystBinPath)
-    || tokens.some((token) => hermesBinPaths.has(path.resolve(resolvedCwd || root, token)));
+    || tokens.some((token) => hermesBinPaths.has(path.resolve(resolvedCwd || root, token)))
+    || usesHermesBootstrapLauncher(tokens);
   const profileIndex = tokens.indexOf('-p');
   return resolvedCwd === root
     && usesAnalystBinary
@@ -772,13 +778,30 @@ function hasExactAnalystHermesCommandSignature(commandText, cwd) {
     && portIndex >= 0
     && tokens[portIndex + 1] === String(services.analystHermes.port);
 }
+// Since `hermes update` (2026-11-02) the hermes command re-executes as Hermes's
+// bundled Python, `-I -c`, an inline script that pins ~/.hermes/hermes-agent,
+// imports hermes_bootstrap and enters hermes_cli.main, then the usual CLI args.
+// Both the supervisor's own launch and an update respawn take this shape; the
+// inline script varies by Hermes release, so only its stable markers are read
+// (ps renders its newlines as a literal \012).
+function usesHermesBootstrapLauncher(tokens) {
+  const interpreter = tokens[0] || '';
+  const toolsRoot = path.join(os.homedir(), '.hermes/tools') + path.sep;
+  if (!path.resolve(interpreter).startsWith(toolsRoot) || !/^python3(\.\d+)?$/.test(path.basename(interpreter))) return false;
+  if (tokens[1] !== '-I' || tokens[2] !== '-c') return false;
+  const script = tokens.join(' ');
+  return script.includes(`sys.path.insert(0, '${path.join(os.homedir(), '.hermes/hermes-agent')}')`)
+    && /import hermes_bootstrap(?![\w.])/.test(script)
+    && (script.includes("runpy.run_module('hermes_cli.main',") || script.includes('from hermes_cli.main import main'));
+}
 function hasExactAnalystHermesRuntimeSignature(commandText) {
   const tokens = commandTokens(commandText);
   const portIndex = tokens.indexOf('--port');
   const hostIndex = tokens.indexOf('--host');
   const profileIndex = tokens.indexOf('-p');
   const usesAnalystBinary = tokens.includes(analystBinPath)
-    || tokens.some((token) => hermesBinPaths.has(path.resolve(token)));
+    || tokens.some((token) => hermesBinPaths.has(path.resolve(token)))
+    || usesHermesBootstrapLauncher(tokens);
   return usesAnalystBinary
     && profileIndex >= 0
     && tokens[profileIndex + 1] === 'analyst'
@@ -2144,7 +2167,21 @@ async function runMonitor() {
       }
       if (!state.analystContract.verified
           && ['analystSidecar', 'analystHermes'].every(name => state.children[name]?.status === 'ready' && !restartPending.has(name))) {
-        void analystVerification.check();
+        // Healthy listeners with a contract that keeps failing means Hermes
+        // itself is broken (for example, it lost its MCP tools). The restart
+        // policy and circuit breaker bound how often this can fire. Offline,
+        // the check fails for want of a network and a restart would not help.
+        if (analystContractFailuresRequireRestart({
+          consecutiveFailures: analystVerification.consecutiveFailures(),
+          failureThreshold: healthFailureThreshold,
+          error: state.analystContract.error,
+        })) {
+          void modelProviderReachable().then(online => (online
+            ? scheduleRestart('analystHermes', { reason: 'contract-check-failed' })
+            : analystVerification.check()));
+        } else {
+          void analystVerification.check();
+        }
       }
       state.supervisor.lastMonitorError = null;
       writeState(state);

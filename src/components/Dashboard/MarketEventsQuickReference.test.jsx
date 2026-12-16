@@ -105,15 +105,15 @@ describe('MarketEventsQuickReference', () => {
   });
   afterEach(() => { global.ResizeObserver = OriginalResizeObserver; });
 
-  test('keeps a notification glow in navigation and opens the current-week agenda and event briefing', () => {
+  test('keeps a plain navigation button with no highlight and opens the current-week agenda and event briefing', () => {
     useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([
       event(), event({ id: 'ff-tomorrow', name: 'Retail Sales', startAt: '2026-08-11T12:30:00.000Z' }),
     ]) }));
     render(<MarketEventsQuickReference compact now={now} />);
     const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
     expect(trigger).toHaveTextContent(/^Market Events$/);
-    expect(trigger).toHaveClass('has-notification');
-    expect(trigger).toHaveAccessibleDescription('New market events today');
+    expect(trigger).not.toHaveClass('has-notification');
+    expect(trigger).not.toHaveAttribute('aria-describedby');
     expect(trigger).toHaveAttribute('title', expect.stringContaining('Forex Factory'));
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger.querySelector('svg')).toBeNull();
@@ -123,10 +123,7 @@ describe('MarketEventsQuickReference', () => {
       top: window.innerHeight - 60, bottom: window.innerHeight - 16, left: 400, right: 520,
     });
     trigger.focus();
-    expect(trigger).toHaveClass('has-notification');
     fireEvent.click(trigger);
-    expect(trigger).not.toHaveClass('has-notification');
-    expect(trigger).not.toHaveAttribute('aria-describedby');
     const calendar = screen.getByRole('dialog', { name: 'Market Events', exact: true });
     expect(calendar).toHaveStyle({ bottom: '67px', width: '620px' });
     expect(calendar.style.top).toBe('');
@@ -154,6 +151,60 @@ describe('MarketEventsQuickReference', () => {
     fireEvent.click(trigger);
     fireEvent.pointerDown(document.body);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('a market closure today turns its row and the dock button blue; releases stay plain', () => {
+    const closure = event({ id: 'mc-0123456789abcdef01234567', kind: 'closure', name: 'Bond market closed — Veterans Day',
+      detail: 'US Treasuries and bonds do not trade; stocks are open.', category: 'closure', startAt: '2026-08-10T04:00:00.000Z',
+      allDay: true, forecast: null, previous: null, lastUpdatedAt: null, provider: 'Exchange calendar', source: 'Exchange calendar',
+      verification: 'exchange-calendar', sourceUrl: 'https://www.nyse.com/markets/hours-calendars' });
+    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([closure, event()]) }));
+    render(<MarketEventsQuickReference compact now={now} />);
+    const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
+    expect(trigger).toHaveClass('has-closure');
+    expect(trigger).toHaveAttribute('title', expect.stringContaining('US Bond market closed — Veterans Day'));
+    fireEvent.click(trigger);
+    const calendar = screen.getByRole('dialog', { name: 'Market Events', exact: true });
+    const row = within(calendar).getByText('Bond market closed — Veterans Day').closest('li');
+    expect(row).toHaveClass('is-closure');
+    expect(within(row).getByText('Closed')).toBeInTheDocument();
+    expect(within(calendar).getByText('CPI y/y').closest('li')).not.toHaveClass('is-closure');
+  });
+
+  test('the dock button stops being blue once today\'s closure has been looked at, and stays plain after a reload', () => {
+    const closure = event({ id: 'mc-0123456789abcdef01234567', kind: 'closure', name: 'Bond market closed — Veterans Day',
+      startAt: '2026-08-10T04:00:00.000Z', allDay: true, forecast: null, previous: null, lastUpdatedAt: null,
+      provider: 'Exchange calendar', source: 'Exchange calendar', verification: 'exchange-calendar' });
+    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([closure, event()]) }));
+    const { unmount } = render(<MarketEventsQuickReference compact now={now} />);
+    const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
+    expect(trigger).toHaveClass('has-closure');
+    fireEvent.click(trigger);
+    expect(trigger).not.toHaveClass('has-closure');
+    fireEvent.click(trigger);
+    expect(trigger).not.toHaveClass('has-closure');
+    unmount();
+    render(<MarketEventsQuickReference compact now={now} />);
+    expect(screen.getByRole('button', { name: 'Market Events', exact: true })).not.toHaveClass('has-closure');
+  });
+
+  test('a new closure today turns the button blue again after an earlier one was seen', () => {
+    localStorage.setItem('marketEvents.seenClosures.v1', JSON.stringify(['mc-aaaaaaaaaaaaaaaaaaaaaaaa']));
+    const closure = event({ id: 'mc-0123456789abcdef01234567', kind: 'closure', name: 'Bond market closed — Veterans Day',
+      startAt: '2026-08-10T04:00:00.000Z', allDay: true, forecast: null, previous: null, lastUpdatedAt: null,
+      provider: 'Exchange calendar', source: 'Exchange calendar', verification: 'exchange-calendar' });
+    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([closure, event()]) }));
+    render(<MarketEventsQuickReference compact now={now} />);
+    expect(screen.getByRole('button', { name: 'Market Events', exact: true })).toHaveClass('has-closure');
+  });
+
+  test('a week with no closure today keeps the dock button plain', () => {
+    const closure = event({ id: 'mc-0123456789abcdef01234567', kind: 'closure', name: 'Bond market closed — Veterans Day',
+      startAt: '2026-08-11T04:00:00.000Z', allDay: true, forecast: null, previous: null, lastUpdatedAt: null,
+      provider: 'Exchange calendar', source: 'Exchange calendar', verification: 'exchange-calendar' });
+    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([closure, event()]) }));
+    render(<MarketEventsQuickReference compact now={now} />);
+    expect(screen.getByRole('button', { name: 'Market Events', exact: true })).not.toHaveClass('has-closure');
   });
 
   test('keeps every compact agenda event under its ET day without capacity clipping', () => {
@@ -203,7 +254,7 @@ describe('MarketEventsQuickReference', () => {
     // Released without a posted figure: marked pending, never an invented value.
     expect(cpi).toHaveTextContent(/Actual\s*—/);
     expect(cpi).not.toHaveTextContent(/Actual\s*\d/);
-    expect(cpi).toHaveClass('is-released');
+    expect(cpi).not.toHaveClass('is-released');
     expect(cpi).toHaveAttribute('title', expect.stringContaining('Source: Forex Factory'));
     expect(cpi).toHaveAttribute('title', expect.stringContaining('Source updated: Aug 10, 2026 08:30 PT (11:30 ET)'));
     expect(cpi).not.toHaveAttribute('title', expect.stringMatching(/\b(?:AM|PM)\b/));
@@ -214,10 +265,10 @@ describe('MarketEventsQuickReference', () => {
     const report = within(calendar).getByTitle(/US BoE Monetary Policy Report/);
     expect(report).not.toHaveTextContent(/Actual|Consensus|Prior|unavailable/i);
     expect(within(calendar).queryByText(/^Source:/)).not.toBeInTheDocument();
-    expect(within(calendar).getByRole('link', { name: 'Forex Factory ↗' }))
-      .toHaveAttribute('href', 'https://www.forexfactory.com/calendar/rss');
-    expect(within(calendar).getByRole('link', { name: 'Trading Economics ↗' }))
-      .toHaveAttribute('href', 'https://tradingeconomics.com/calendar');
+    // No sources footer in the dock popover (user-specified 2026-11-22).
+    expect(within(calendar).queryByText(/Schedule, consensus/)).not.toBeInTheDocument();
+    expect(within(calendar).queryByRole('link', { name: 'Forex Factory ↗' })).not.toBeInTheDocument();
+    expect(within(calendar).queryByRole('link', { name: 'Trading Economics ↗' })).not.toBeInTheDocument();
   });
 
   test('links a released actual to the Trading Economics page it was read from', () => {
@@ -237,14 +288,15 @@ describe('MarketEventsQuickReference', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Market Events', exact: true }));
     const calendar = screen.getByRole('dialog', { name: 'Market Events', exact: true });
     const cpi = within(calendar).getByTitle(/US CPI y\/y/);
-    expect(cpi).toHaveClass('is-released');
+    expect(cpi).not.toHaveClass('is-released');
     expect(cpi).toHaveAttribute('title', expect.stringContaining('Actual source: Trading Economics'));
     const actual = within(cpi).getByRole('link', { name: /Actual\s*2\.9%/ });
     expect(actual).toHaveAttribute('href', 'https://tradingeconomics.com/united-states/inflation-cpi');
-    expect(within(calendar).getByText(/checked 08:58 \(11:58\)/)).toBeInTheDocument();
+    // The sources footer that showed when actuals were last checked is gone from the popover.
+    expect(within(calendar).queryByText(/checked 08:58/)).not.toBeInTheDocument();
   });
 
-  test('turns an upcoming event blue when its release time passes', () => {
+  test('shows the pending actual, with no highlight, when an event\'s release time passes', () => {
     jest.useFakeTimers();
     try {
       let currentTime = FIXED_NOW.getTime();
@@ -256,12 +308,12 @@ describe('MarketEventsQuickReference', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Market Events', exact: true }));
       const row = () => within(screen.getByRole('dialog', { name: 'Market Events', exact: true }))
         .getByTitle(/US CPI y\/y/);
-      expect(row()).not.toHaveClass('is-released');
       expect(row()).not.toHaveTextContent(/Actual/);
 
       currentTime += 30 * 60 * 1000;
       act(() => { jest.advanceTimersByTime(30 * 60 * 1000 + 500); });
-      expect(row()).toHaveClass('is-released');
+      expect(row()).toHaveTextContent(/Actual\s*—/);
+      expect(row()).not.toHaveClass('is-released');
     } finally {
       jest.useRealTimers();
     }
@@ -370,94 +422,15 @@ describe('MarketEventsQuickReference', () => {
     expect(trigger).not.toHaveClass('has-notification');
   });
 
-  test('notifies for late events by the Eastern date even when their UTC date is tomorrow', () => {
+  test('counts late events by the Eastern date even when their UTC date is tomorrow', () => {
     useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([
       event({ id: 'ff-late-today', startAt: '2026-08-11T03:59:00.000Z' }),
       event({ id: 'ff-early-tomorrow', startAt: '2026-08-11T04:00:00.000Z' }),
     ]) }));
     render(<MarketEventsQuickReference compact now={now} />);
     const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
-    expect(trigger).toHaveClass('has-notification');
+    expect(trigger).not.toHaveClass('has-notification');
     expect(trigger).toHaveAttribute('title', expect.stringContaining('1 high-impact event today'));
-  });
-
-  test('keeps dismissal through polling and reloads, and notifies only for a newly added event today', () => {
-    const todayEvent = event();
-    const tomorrowEvent = event({ id: 'ff-tomorrow', startAt: '2026-08-11T12:30:00.000Z' });
-    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([todayEvent, tomorrowEvent]) }));
-    const { unmount } = render(<MarketEventsQuickReference compact now={now} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Market Events', exact: true }));
-    unmount();
-
-    const { rerender } = render(<MarketEventsQuickReference compact now={now} />);
-    const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
-    expect(trigger).not.toHaveClass('has-notification');
-
-    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([
-      tomorrowEvent,
-      event({ id: 'ff-tomorrow-new', startAt: '2026-08-11T14:30:00.000Z' }),
-      todayEvent,
-    ], { sourceUpdatedAt: '2026-08-10T15:45:00.000Z' }) }));
-    rerender(<MarketEventsQuickReference compact now={now} />);
-    expect(trigger).not.toHaveClass('has-notification');
-
-    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([
-      todayEvent,
-      event({ id: 'ff-today-new', name: 'Fed Chair Speaks', startAt: '2026-08-10T17:00:00.000Z' }),
-    ]) }));
-    rerender(<MarketEventsQuickReference compact now={now} />);
-    expect(trigger).toHaveClass('has-notification');
-    fireEvent.click(trigger);
-    expect(trigger).not.toHaveClass('has-notification');
-    expect(trigger).toHaveTextContent(/^Market Events$/);
-  });
-
-  test('notifies again when the next Eastern day begins and its events become today', () => {
-    jest.useFakeTimers();
-    try {
-      let clock = new Date('2026-08-11T03:59:00.000Z');
-      const events = [
-        event(),
-        event({ id: 'ff-next-et-day', startAt: '2026-08-11T12:30:00.000Z' }),
-      ];
-      const clockNow = () => clock;
-      useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot(events, {
-        fetchedAt: clock.toISOString(), sourceUpdatedAt: clock.toISOString(),
-      }) }));
-      const { rerender } = render(<MarketEventsQuickReference compact now={clockNow} />);
-      const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
-      expect(trigger).toHaveClass('has-notification');
-      fireEvent.click(trigger);
-      expect(trigger).not.toHaveClass('has-notification');
-      fireEvent.click(trigger);
-
-      clock = new Date('2026-08-11T04:04:00.000Z');
-      useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot(events, {
-        fetchedAt: clock.toISOString(), sourceUpdatedAt: clock.toISOString(),
-      }) }));
-      act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
-      rerender(<MarketEventsQuickReference compact now={clockNow} />);
-      expect(trigger).toHaveClass('has-notification');
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  test('does not notify for a newly received event until its snapshot is verified and fresh', () => {
-    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([event()]) }));
-    const { rerender } = render(<MarketEventsQuickReference compact now={now} />);
-    const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
-    fireEvent.click(trigger);
-    const events = [event(), event({ id: 'ff-new-unverified' })];
-    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot(events, {
-      fetchedAt: '2026-08-10T13:00:00.000Z', sourceUpdatedAt: '2026-08-10T13:00:00.000Z',
-    }) }));
-    rerender(<MarketEventsQuickReference compact now={now} />);
-    expect(trigger).not.toHaveClass('has-notification');
-
-    useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot(events) }));
-    rerender(<MarketEventsQuickReference compact now={now} />);
-    expect(trigger).toHaveClass('has-notification');
   });
 
   test.each([
@@ -471,7 +444,7 @@ describe('MarketEventsQuickReference', () => {
     expect(trigger).not.toHaveClass('has-notification');
   });
 
-  test.each(['offline', 'stale', 'cache-only', 'seed', 'mock'])('does not notify from %s calendar data', availability => {
+  test.each(['offline', 'stale', 'cache-only', 'seed', 'mock'])('withholds %s calendar data', availability => {
     useMarketEvents.mockReturnValue(resource({ availability, data: verifiedSnapshot([event()]) }));
     render(<MarketEventsQuickReference compact now={now} />);
     const trigger = screen.getByRole('button', { name: 'Market Events', exact: true });
@@ -486,13 +459,12 @@ describe('MarketEventsQuickReference', () => {
     expect(screen.queryByRole('grid')).not.toBeInTheDocument();
   });
 
-  test('keeps a dismissed notification quiet and removes expanded events when verification is lost', () => {
+  test('removes expanded events when verification is lost', () => {
     useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([event()]) }));
     const { rerender } = render(<MarketEventsQuickReference compact now={now} />);
     fireEvent.click(screen.getByRole('button', { name: 'Market Events', exact: true }));
     useMarketEvents.mockReturnValue(resource({ data: verifiedSnapshot([event()], { fetchedAt: '2026-08-10T13:00:00Z' }) }));
     rerender(<MarketEventsQuickReference compact now={now} />);
-    expect(screen.getByRole('button', { name: 'Market Events', exact: true })).not.toHaveClass('has-notification');
     expect(screen.queryByText('CPI y/y')).not.toBeInTheDocument();
     expect(screen.getByText('Calendar unavailable')).toBeInTheDocument();
   });
@@ -848,7 +820,7 @@ describe('MarketEventsQuickReference', () => {
     expect(within(screen.getByRole('dialog')).getByRole('article')).toHaveTextContent('CPI y/y');
   });
 
-  test('keeps next-week notification state independent of this week and opens its briefing', () => {
+  test('opens a next-week briefing from the navigation calendar', () => {
     const current = resource({ data: verifiedSnapshot() });
     const next = resource({ data: verifiedSnapshot([
       event({ id: 'ff-next-week', name: 'Next-week Retail Sales', startAt: '2026-08-17T12:30:00.000Z' }),

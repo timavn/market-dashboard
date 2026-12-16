@@ -158,8 +158,8 @@ const DashboardGuide = () => (
       <h3>Daily market strip</h3>
       <MethodStatement label="Dashboard formula">
         <p>
-          Four fixed panels show breadth, winners and losers, sector leadership, and outliers in the existing
-          strip. The S&amp;P 500 universe is represented by State Street’s published SPY equity holdings;
+          Seven fixed panels show breadth, sector leadership, themes, factors, winners and losers, rates, and
+          currency in the existing strip. The S&amp;P 500 universe is represented by State Street’s published SPY equity holdings;
           separate share classes count separately. Advancing/declining counts, median return, and winners/losers
           require verified quotes for the complete roster. Moving-average and 52-week statistics use holdings with
           a complete history for that window; an asterisk identifies partial history coverage and its tooltip gives
@@ -174,10 +174,10 @@ const DashboardGuide = () => (
           available in the strip’s details.
         </p>
         <p>
-          Relative volume compares completed regular-session intervals at the same session time. The 40-session
-          gain comparison uses the same elapsed trading interval, with its cutoff disclosed in the reading.
-          Open-to-now reversals compare the opening gap and the latest return with the previous close.
-          Against-sector readings identify a stock moving in the opposite direction from its sector ETF.
+          Rates shows benchmark government bond yields from CNBC’s Tradeweb feed with their change in basis
+          points, curve spreads calculated only from two yields delivered together, and the MOVE index. Currency
+          shows the dollar index and each currency’s move against the dollar from Yahoo Finance; the majors are
+          ranked only when all six are delivered together.
           Every reading uses verified provider observations; failed or expired current data clears from the strip.
         </p>
       </MethodStatement>

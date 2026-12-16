@@ -1,0 +1,27 @@
+/* Portfolio Audit: the Daily Review's ruled tables in the Portfolio Review's centred layout: blue uppercase
+   headings in the middle, centred cells, fixed column widths so the position tables line up. */
+.analyst-audit .analyst-daily__header { justify-content: center; }
+.analyst-audit .analyst-daily__header h2, .analyst-audit .analyst-daily__card h3 { justify-content: center; font-weight: 400;
+  text-transform: uppercase; letter-spacing: 0.025em; color: var(--portfolio-review-blue, #2563eb); }
+.analyst-audit .analyst-daily__card h3 small { text-transform: none; letter-spacing: 0; }
+.analyst-panel-v2 .analyst-audit table.analyst-audit__table :is(th, td), .analyst-audit table.analyst-audit__table :is(th, td) {
+  text-align: center; vertical-align: middle; white-space: normal; overflow-wrap: normal; }
+.analyst-panel-v2 .analyst-audit table.analyst-audit__table th, .analyst-audit table.analyst-audit__table th { font-weight: 400; }
+.analyst-panel-v2 .analyst-audit table.analyst-audit__table.is-fixed, .analyst-audit table.analyst-audit__table.is-fixed { table-layout: fixed; }
+.analyst-panel-v2 .analyst-audit table.analyst-audit__table td.analyst-audit__label, .analyst-audit table.analyst-audit__table td.analyst-audit__label {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analyst-audit__call { white-space: nowrap; }
+.analyst-audit__sep, .analyst-audit__muted { color: var(--dashboard-muted-text, #667085); }
+.analyst-audit__line { margin: 0 0 8px; text-align: center; }
+/* Headline: statuses down the side, Long and Short across, sized to its text and centred. */
+.analyst-audit table.analyst-audit__headline { width: max-content; max-width: 100%; margin: 0 auto 10px; border-collapse: collapse; }
+.analyst-audit table.analyst-audit__headline :is(th, td) { padding: 3px 16px; white-space: nowrap; text-align: center;
+  border: 1px solid var(--analyst-border, #dbe1e8); }
+.analyst-audit table.analyst-audit__headline thead td { border: 0; }
+.analyst-audit table.analyst-audit__headline th { font-weight: 400; color: var(--dashboard-muted-text, #667085); background: #f8fafc; }
+.analyst-audit table.analyst-audit__headline tbody td { font-weight: 600; }
+.analyst-audit__muted .analyst-audit__call { white-space: normal; }
+/* A table of a few short columns: sized to its text with an even cushion in each cell, centred. */
+.analyst-panel-v2 .analyst-audit table.analyst-audit__table.is-narrow, .analyst-audit table.analyst-audit__table.is-narrow { width: max-content; max-width: 100%; margin: 0 auto; }
+.analyst-panel-v2 .analyst-audit table.analyst-audit__table.is-narrow :is(th, td), .analyst-audit table.analyst-audit__table.is-narrow :is(th, td) { padding-left: 22px; padding-right: 22px; }
+.analyst-audit__below { margin: -2px 0 6px; text-align: center; color: var(--dashboard-muted-text, #667085); }

@@ -53,6 +53,9 @@ test('never credits another instrument’s code to a tracked market', () => {
   assert.deepEqual(codes('Brent, meanwhile, is still Bullish TRADE and TREND with an Alpha Code = 99/93 ($99 = TRADE, $93 = TREND)'),
     [{ market: 'brent', instrument: null, trade: 99, trend: 93 }]);
   assert.deepEqual(kinds('Brent Oil is still Bullish TRADE and TREND', 'signal').map(({ market }) => market), ['brent']);
+  // Natural Gas is its own market, never Oil's.
+  assert.deepEqual(kinds('Oil is Bearish TREND while Natural Gas is still Bullish TRADE and TREND', 'signal').map(({ market }) => market).sort(),
+    ['natgas', 'wti']);
   assert.deepEqual(codes('Dr. KOSPI failed its TRADE (Alpha Code for KOSPI = 68/71)'), []);
   assert.deepEqual(codes('NVDA lifted SPY’s +0.7% return, breaking out to Bullish TRADE and TREND with an Alpha Code = 217208'), []);
   assert.deepEqual(codes('Alpha Code for QQQ = 720705 (TRADE = 720, TREND = 705)', { ...references, QQQ: undefined }), []);
@@ -216,4 +219,40 @@ test('a long statement is shown in full and keeps the clauses between mentions',
     { product: 'top-3-things', references }).filter((item) => item.market === 'nasdaq100');
   assert.equal(qqq.context.includes('…'), false);
   assert.equal(qqq.context.includes('we keep buying the dips in Healthcare'), true);
+});
+
+test('Crypto Quant ranges go to each coin’s own market, and “ripple” in prose is not XRP', () => {
+  const quant = structuredFindings({ data: { cryptos: {
+    BTC: { buyTrade: 56661, sellTrade: 64705, trend: 'BEARISH' }, SOL: { buyTrade: 64, sellTrade: 74, trend: 'BEARISH' },
+    XRP: { buyTrade: 0.85, sellTrade: 0.97, trend: 'BEARISH' }, AVAX: { buyTrade: 5.92, sellTrade: 7.21, trend: 'BEARISH' } } } }, 'crypto-quant');
+  assert.deepEqual(quant.map(({ market, low, high, trend }) => ({ market, low, high, trend })), [
+    { market: 'bitcoin', low: 56661, high: 64705, trend: 'Bearish' },
+    { market: 'solana', low: 64, high: 74, trend: 'Bearish' },
+    { market: 'xrp', low: 0.85, high: 0.97, trend: 'Bearish' },
+  ]);
+  const refs = { ...references, solana: 69, xrp: 0.94 };
+  const mentioned = (text) => [...new Set(extractFromText(text, { product: 'the-call', references: refs }).map((item) => item.market))];
+  assert.deepEqual(mentioned('Shorts in XRP and Solana (SOL) remain on.'), ['xrp', 'solana']);
+  assert.deepEqual(mentioned('The ripple effect of higher rates is still working through housing.'), []);
+});
+
+test('statements about inflation are CPI notes; growth, productivity and jobs are GDP notes', () => {
+  const topics = (text) => extractFromText(text, { product: 'early-look', references })
+    .filter((item) => ['cpi', 'gdp'].includes(item.market)).map(({ market, kind, context }) => ({ market, kind, context }));
+  assert.deepEqual(topics('Gold loves it; headline inflation is accelerating again – that is the call'),
+    [{ market: 'cpi', kind: 'mention', context: 'Headline inflation is accelerating again' }]);
+  assert.deepEqual(topics('Jobless claims rose to 260K and US growth is slowing'),
+    [{ market: 'gdp', kind: 'mention', context: 'Jobless claims rose to 260K and US growth is slowing' }]);
+  assert.deepEqual(topics('#GrowthSlowing and #InflationAccelerating is #Quad3').map((item) => item.market), ['cpi', 'gdp']);
+  assert.deepEqual(topics('CPI tomorrow; Productivity and Unemployment on Thursday').map((item) => [item.market, item.context]),
+    [['cpi', 'CPI tomorrow'], ['gdp', 'Productivity and Unemployment on Thursday']]);
+  assert.deepEqual(topics('Tightening into a slowdown').map((item) => item.market), ['gdp']);
+  // A company's or a style's growth is not the economy's, and PMs are not PMIs.
+  for (const text of ['Earnings growth of 14% beat', 'Growth stocks over Value again', 'Revenue growth reaccelerated at NVDA', 'PMs keep asking about it',
+    'New unit productivity slipped to 91%', 'Productivity programs become a tailwind', 'BULLISH: Quadratic Deflation ETF (BNDD), Utilities (XLU)']) {
+    assert.deepEqual(topics(text), [], text);
+  }
+  const research = buildMorningResearch({ marketDate: '2026-12-01',
+    snapshots: { 'early-look': { date: '2026-12-01', article: { bodyText: 'Core PCE is sticky. Gold is fine.' } } } });
+  assert.deepEqual(research.markets.cpi.findings.map((item) => [item.productLabel, item.context]), [['Early Look', 'Core PCE is sticky.']]);
 });

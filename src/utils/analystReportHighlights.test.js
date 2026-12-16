@@ -3,8 +3,8 @@ import { analystReportHighlightRanges } from './analystReportHighlights';
 const keys = (value, context) => analystReportHighlightRanges(value, context).map(range => value.slice(range.start, range.end));
 
 test('salient account, position book, scan coverage and dates are blue', () => {
-  const value = 'Account U25779973 has a fresh 71-position book. The engine scan covered 1,829 indexed publications on Oct 5, 2026 07:17 PDT.';
-  expect(keys(value)).toEqual(['U25779973', '71', '1,829', 'Oct 5, 2026 07:17 PDT']);
+  const value = 'Account U11112222 has a fresh 71-position book. The engine scan covered 1,829 indexed publications on Oct 5, 2026 07:17 PDT.';
+  expect(keys(value)).toEqual(['U11112222', '71', '1,829', 'Oct 5, 2026 07:17 PDT']);
   expect(keys('The engine scanned 1,829 registered publication snapshots spanning 28 Jul 2025–5 Oct 2026.'))
     .toEqual(['1,829', '28 Jul 2025', '5 Oct 2026']);
 });
@@ -20,7 +20,7 @@ test('both publication date orders and ISO calendar days receive emphasis', () =
 });
 
 test('URLs and literal code stay untouched, and account column context supports captured identifiers', () => {
-  expect(keys('https://example.com/U25779973/2026-10-05 `71 positions`')).toEqual([]);
+  expect(keys('https://example.com/U11112222/2026-10-05 `71 positions`')).toEqual([]);
   expect(keys('Account123', 'Account')).toEqual(['Account123']);
   expect(keys('71', 'Position count')).toEqual(['71']);
 });

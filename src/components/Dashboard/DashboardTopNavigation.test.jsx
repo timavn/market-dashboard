@@ -570,3 +570,21 @@ test('centers a menu over its dock trigger', () => {
   // Trigger center 340 minus half the 224px menu.
   expect(screen.getByRole('menu', { name: 'Playbook' })).toHaveStyle({ left: '228px', width: '224px' });
 });
+
+test('Performance opens a menu of accounts and a lone Research option keeps the Research name', () => {
+  const individual = jest.fn();
+  const research = jest.fn();
+  render(<DashboardTopNavigation systemReadinessStatus="online" items={[
+    { id: 'performance-individual', group: 'records', menu: 'performance', label: 'Individual', onSelect: individual },
+    { id: 'performance-roth', group: 'records', menu: 'performance', label: 'Roth IRA', onSelect: jest.fn() },
+    { id: 'performance-kalshi', group: 'records', menu: 'performance', label: 'Kalshi', onSelect: jest.fn() },
+    { id: 'research-kalshi', group: 'records', menu: 'records-research', label: 'Kalshi', title: 'Kalshi research', onSelect: research },
+  ]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Performance' }));
+  const menu = screen.getByRole('menu', { name: 'Performance' });
+  expect(within(menu).getAllByRole('menuitemcheckbox').map((item) => item.textContent.replace('✓', ''))).toEqual(['Individual', 'Roth IRA', 'Kalshi']);
+  fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: 'Individual' }));
+  expect(individual).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Research' }));
+  expect(research).toHaveBeenCalled();
+});

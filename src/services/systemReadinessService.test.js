@@ -481,15 +481,15 @@ describe('IBKR sidecar process readiness', () => {
           dependenciesInsideWorkspace: true,
         },
       }),
-      readyzResult: fulfilled({ ok: true, connected: true, status: 'ready', accounts: ['U25779973'] }),
+      readyzResult: fulfilled({ ok: true, connected: true, status: 'ready', accounts: ['U11112222'] }),
       statusResult: fulfilled({
         connected: true,
         status: 'connected',
-        accounts: ['U25779973'],
+        accounts: ['U11112222'],
         time: now.toISOString(),
       }),
       portfolioResult: fulfilled({}),
-      expectedAccounts: ['U25779973', 'U25465536'],
+      expectedAccounts: ['U11112222', 'U33334444'],
       now,
     });
 
@@ -499,7 +499,7 @@ describe('IBKR sidecar process readiness', () => {
       errorCode: 'IBKR_PARTIAL_ACCOUNT_COVERAGE',
       accountCoverageStatus: 'partial_account_coverage',
       summary: 'Gateway has partial account coverage (1 of 2 expected).',
-      detail: 'Connected: U25779973. Missing live: U25465536.',
+      detail: 'Connected: U11112222. Missing live: U33334444.',
     });
   });
 
@@ -526,7 +526,7 @@ describe('IBKR sidecar process readiness', () => {
         time: now.toISOString(),
       }),
       portfolioResult: fulfilled({}),
-      expectedAccounts: ['U25779973', 'U25465536'],
+      expectedAccounts: ['U11112222', 'U33334444'],
       now,
     });
 
@@ -535,7 +535,7 @@ describe('IBKR sidecar process readiness', () => {
       errorCode: 'IBKR_PARTIAL_ACCOUNT_COVERAGE',
       accountCoverageStatus: 'partial_account_coverage',
       summary: 'Gateway has partial account coverage (0 of 2 expected).',
-      detail: 'Connected: none. Missing live: U25779973, U25465536.',
+      detail: 'Connected: none. Missing live: U11112222, U33334444.',
     });
   });
 

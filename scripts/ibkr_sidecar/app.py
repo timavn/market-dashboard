@@ -30,6 +30,7 @@ from gateway_connection_governor import (
 from stream_manager import PERSISTENT_CONNECT, QUOTE_WAIT_SEC, StreamManager
 from numeric_values import strict_finite_float, strict_market_data_type
 from open_order_snapshot import fresh_open_orders
+from option_chain import MAX_SYMBOLS as OPTION_BOARD_MAX_SYMBOLS, read_option_board
 
 APP_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = APP_DIR.parent.parent.resolve()
@@ -88,6 +89,7 @@ SIDECAR_LOCK_PATH = Path(
 _sidecar_lock_handle = None
 _pnl_singleflight_lock = asyncio.Lock()
 _open_orders_snapshot_lock = asyncio.Lock()
+_executions_snapshot_lock = asyncio.Lock()
 _pnl_inflight: Dict[str, asyncio.Task] = {}
 LIVE_SESSION_VERIFY_TIMEOUT_SEC = float(os.environ.get("IBKR_LIVE_SESSION_VERIFY_TIMEOUT_SEC", "2.5"))
 FUNDING_ACCOUNT_UPDATE_TIMEOUT_SEC = float(
@@ -693,6 +695,10 @@ class InstrumentIn(BaseModel):
 class QuotesRequest(BaseModel):
     instruments: List[InstrumentIn] = Field(default_factory=list)
     forceRefresh: bool = False
+
+
+class OptionBoardRequest(BaseModel):
+    symbols: List[str] = Field(default_factory=list, max_length=OPTION_BOARD_MAX_SYMBOLS)
 
 
 class HistoricalRequest(BaseModel):
@@ -7678,6 +7684,24 @@ async def quotes(body: QuotesRequest) -> JSONResponse:
     )
 
 
+@app.post("/options/board")
+async def options_board(body: OptionBoardRequest) -> JSONResponse:
+    """Option quotes for the Analyst's Options Review: contract lookups, snapshots and daily history only, never an order."""
+    health = await ensure_connected()
+    if not health["ok"]:
+        return JSONResponse(
+            {"ok": False, "status": health["status"], "message": health.get("message"), "rows": []},
+            status_code=200,
+        )
+    if not stream_manager:
+        return JSONResponse(
+            {"ok": False, "status": "stream_manager_unavailable", "message": "IBKR stream is not running", "rows": []},
+            status_code=200,
+        )
+    symbols = [symbol for symbol in body.symbols if re.fullmatch(r"[A-Za-z][A-Za-z0-9.]{0,9}", symbol or "")]
+    return JSONResponse(await read_option_board(stream_manager, symbols))
+
+
 @app.post("/historical")
 async def historical(body: HistoricalRequest) -> JSONResponse:
     health = await ensure_connected()
@@ -8147,6 +8171,42 @@ async def portfolio_open_orders(account: Optional[str] = Query(None)) -> JSONRes
         return JSONResponse({"ok": False, "status": "unavailable", "complete": False,
                              "liveVerified": False, "orders": [], "message": str(exc) or "Open orders unavailable"},
                             headers={"Cache-Control": "no-store"})
+
+
+@app.get("/portfolio/executions")
+async def portfolio_executions(account: Optional[str] = Query(None)) -> JSONResponse:
+    """Today's fills for the Analyst's Daily Review, read fresh from the broker. Read-only."""
+    headers = {"Cache-Control": "no-store"}
+    health = await ensure_connected()
+    if not health["ok"]:
+        return JSONResponse(
+            {"ok": False, "complete": False, "liveVerified": False, "status": health["status"],
+             "message": health.get("message"), "executions": []},
+            status_code=200, headers=headers,
+        )
+    try:
+        accounts = [str(value) for value in ib.managedAccounts() if value]
+        if not accounts or account and account not in accounts:
+            raise ValueError("Managed account could not be verified")
+        selected = [account] if account else accounts
+        async with _executions_snapshot_lock:
+            started_at = now_iso()
+            rows: List[Dict[str, Any]] = []
+            # One account-filtered request per account; a failed account fails the whole read,
+            # so a partial list is never presented as the day's trading.
+            for selected_account in selected:
+                evidence = await request_fresh_account_execution_evidence(ib, selected_account)
+                rows.extend(evidence["rows"])
+        observed_at = now_iso()
+        return JSONResponse({"ok": True, "status": "live", "liveVerified": True, "complete": True,
+                             "source": "ibkr_executions", "from_cache": False,
+                             "account": account, "accounts": selected, "executions": rows,
+                             "requestedAt": started_at, "asOf": observed_at, "fetched_at": observed_at},
+                            headers=headers)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "status": "unavailable", "complete": False, "liveVerified": False,
+                             "executions": [], "errorCode": getattr(exc, "code", None) or "EXECUTIONS_UNAVAILABLE",
+                             "message": str(exc) or "Executions unavailable"}, headers=headers)
 
 
 def _safe_pnl_float(value: Any) -> Optional[float]:

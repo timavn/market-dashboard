@@ -13,6 +13,7 @@ import re
 import time
 from typing import Any, Optional
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from pdf_worker_client import PdfWorkerError, check_cancelled, native_pdf, run_pdf_operation
 import httpx
@@ -25,6 +26,10 @@ MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_PDF_PAGES = int(os.environ.get("ANALYST_MAX_PDF_PAGES", "500"))
 MAX_SELECTED_PAGE_BYTES = int(os.environ.get("ANALYST_MAX_SELECTED_PAGE_BYTES", str(8 * 1024 * 1024)))
 PDF_FETCH_TIMEOUT_SECONDS = float(os.environ.get("ANALYST_PDF_FETCH_TIMEOUT_SEC", "45"))
+MAX_NOTE_CHARS = 200_000
+MAX_CSV_CHARS = 1_000_000
+# How a pasted note is named in Recent imports and in citations (user-specified 2026-12-01).
+MANUAL_TEXT_TITLE = "Manual Text Entry"
 TEXTRACT_PAGE_LIMIT = int(os.environ.get("ANALYST_TEXTRACT_PAGE_LIMIT", "40"))
 DATE_PATTERNS = (
     re.compile(r"\b(20\d{2})[-_/ .](0?[1-9]|1[0-2])[-_/ .](0?[1-9]|[12]\d|3[01])\b"),
@@ -357,6 +362,66 @@ class PdfLibrary:
             "warnings": pdf_result["warnings"],
         }
 
+    def add_note(self, text: str, filename: Optional[str] = None) -> dict[str, Any]:
+        """Index text pasted into the source library (a movers list, a page of a product not subscribed to) as
+        generic Analyst knowledge dated today in New York, so research search returns it like any other source."""
+        body = normalize_text(text)
+        if not body:
+            raise PdfValidationError("Paste some text first.", "empty_note")
+        # An uploaded CSV is read as text under its own file name.
+        csv_name = Path(str(filename or "")).name.strip()[:120]
+        if csv_name and not csv_name.lower().endswith(".csv"):
+            raise PdfValidationError("Only .csv files are read as text.", "invalid_text_file")
+        limit = MAX_CSV_CHARS if csv_name else MAX_NOTE_CHARS
+        if len(body) > limit:
+            raise PdfValidationError(f"The text exceeds the {limit:,} character maximum.", "note_too_large")
+        digest = sha256(body.encode("utf-8")).hexdigest()
+        title = csv_name or MANUAL_TEXT_TITLE
+        existing = self._find_committed_digest(digest)
+        if existing:
+            return {"importId": existing, "status": "duplicate", "filename": title, "sha256": digest}
+        publication_date = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+        import_id = stable_id("import", "note", digest, utc_now_iso())
+        source_uri = f"note://manual/{digest}"
+        document = NormalizedDocument.from_payload({
+            "documentId": stable_id("doc", source_uri),
+            "product": "generic",
+            "publicationDate": publication_date,
+            "title": title,
+            "sourceUri": source_uri,
+            "text": body,
+            "parserVersion": "analyst-pasted-text-v1",
+            "section": "CSV" if csv_name else MANUAL_TEXT_TITLE,
+            "metadata": {"importId": import_id, "pastedText": True},
+        })
+        indexed = self.index.upsert_documents([document])
+        # The job keeps the text itself: nothing else holds a pasted note.
+        self._record_job({"importId": import_id, "status": "committed", "stagingKey": source_uri, "filename": title, "sha256": digest,
+                          "detectedProduct": "generic", "detectedPublicationDate": publication_date, "pageCount": None,
+                          "confirmedProduct": "generic", "confirmedPublicationDate": publication_date, "sourceUri": source_uri,
+                          "indexed": indexed, "pastedText": body})
+        return {"importId": import_id, "status": "committed", "filename": title, "sha256": digest, "product": "generic",
+                "publicationDate": publication_date, "indexed": indexed}
+
+    def notes_on(self, day: Optional[str] = None) -> list[dict[str, Any]]:
+        """The text of every note pasted or uploaded on one New York date (today by default), oldest first."""
+        day = day or datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+        with self.index.connect() as connection:
+            rows = connection.execute(
+                "SELECT filename, sha256, analysis_json, created_at FROM import_jobs "
+                "WHERE status = 'committed' AND staging_key LIKE 'note://manual/%' AND detected_date = ? ORDER BY created_at",
+                (day,)).fetchall()
+        notes = []
+        for filename, digest, analysis, created_at in rows:
+            try:
+                text = json.loads(analysis or "{}").get("pastedText")
+            except ValueError:
+                text = None
+            if isinstance(text, str) and text.strip():
+                notes.append({"filename": filename, "sha256": digest, "publicationDate": day, "createdAt": created_at,
+                              "sourceUri": f"note://manual/{digest}", "text": text})
+        return notes
+
     def _record_job(self, analysis: dict[str, Any]) -> None:
         now = utc_now_iso()
         with self.index.connect() as connection:
@@ -430,6 +495,8 @@ class PdfLibrary:
         for row in rows:
             result = dict(row)
             result["analysis"] = json.loads(result.pop("analysis_json") or "{}")
+            # A pasted note's text stays in its job; the list names it only.
+            result["analysis"].pop("pastedText", None)
             output.append(result)
         return output
 

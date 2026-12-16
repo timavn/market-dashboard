@@ -9,7 +9,7 @@ const { createPortfolioCloseReview } = require('./analystPortfolioClose.cjs');
 const { logRunSettlement } = require('./analystRunTimeline.cjs');
 const materialEvidence = value => Array.isArray(value) ? value.map(materialEvidence) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([key]) => !['asOf','observedAt','updatedAt','completedAt','startedAt','generatedAt','expiresAt','durationMs','runId','attempt'].includes(key)).map(([key, entry]) => [key, materialEvidence(entry)])) : value;
 // Balance Review is retired into Portfolio Review; its launches are rejected.
-const TITLES = { 'portfolio-review': 'Portfolio Review', 'prediction-markets-review': 'Predictive Markets Review' };
+const TITLES = { 'portfolio-review': 'Portfolio Review', 'prediction-markets-review': 'Predictive Markets Review', 'daily-review': 'Daily Review', 'portfolio-audit': 'Portfolio Audit', 'options-review': 'Options Review' };
 // Scalar stage timings for enough recent runs to compare a working session.
 const DIAGNOSTIC_RUNS = 50;
 const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
@@ -31,7 +31,7 @@ const interruption = run => {
 const partialReportStatus = run => `Review interrupted: ${interruption(run)} Refresh to retry with fresh evidence.`;
 function attachDailyWorkflow({ workspace, request, now = () => new Date(), canGenerate = () => true, createRunId = randomUUID, logRun }) {
   const { router, call } = workspace;
-  const attention = createAttentionWorkflow({ call, request, now });
+  const attention = createAttentionWorkflow({ call, request, now, loadManualNotes: () => request('/internal/notes/today', { timeoutMs: 10_000 }) });
   const pending = new Map();
   const startingReviews = new Map();
   let lastPendingRestoreAt = -Infinity;
@@ -112,7 +112,7 @@ function attachDailyWorkflow({ workspace, request, now = () => new Date(), canGe
   const deletePending = (id, record) => { if (pending.get(id) === record) pending.delete(id); };
   // Portfolio and Predictive acquisition share the local broker and research
   // stores with the attention scan while they are queued or acquiring.
-  const reviewAcquiring = () => [...pending.values()].some(record => ['portfolio-review', 'prediction-markets-review'].includes(record.kind)
+  const reviewAcquiring = () => [...pending.values()].some(record => ['portfolio-review', 'prediction-markets-review', 'daily-review', 'portfolio-audit', 'options-review'].includes(record.kind)
     && (record.startPending || ['queued', 'acquiring'].includes(record.reviewPhase)));
   // One timestamped line per settled run, from phase clocks kept on its record.
   // Keyed by run, so a record restored from inventory never logs twice.
@@ -612,7 +612,16 @@ function attachDailyWorkflow({ workspace, request, now = () => new Date(), canGe
   });
   let collectorTimer;
   let collectorTick = 0;
-  return { tick, prepare, getReviewDiagnostics, portfolioCloseBaseline: () => closeReview.baseline(), scoredStanceBook: () => attention.scoredStanceBook(), start() { if (!timer) {
+  // Hermes only tries at 4:30, 5:30 and 6:30pm ET, but holdings stay frozen
+  // until the 4:00am ET pre-market open. Keep retrying the capture here for
+  // that whole span, so an IB Gateway outage at the close cannot leave the
+  // close unverified once the Gateway answers again. start() is a no-op before
+  // the capture time, while a run is in flight, once captured, and until the
+  // previous attempt's retry time.
+  let closeTimer;
+  const retryClose = () => { void closeReview.start().catch(() => {}); };
+  return { tick, prepare, getReviewDiagnostics, portfolioCloseBaseline: () => closeReview.baseline(), scoredStanceBook: () => attention.scoredStanceBook(),
+    alphaCodeWatch: () => attention.alphaCodeWatch?.() ?? null, start() { if (!timer) {
     timer = setInterval(tick, 5000); timer.unref?.();
     collectorTick = 0;
     collectorTimer = setInterval(() => {
@@ -621,7 +630,9 @@ function attachDailyWorkflow({ workspace, request, now = () => new Date(), canGe
       // promptly. Full report generation keeps the existing one-second poll.
       if (pending.size && (reviewAcquiring() || collectorTick % 4 === 0)) void collect();
     }, 250); collectorTimer.unref?.();
+    closeTimer = setInterval(retryClose, 60_000); closeTimer.unref?.();
     tick();
-  } }, stop() { clearInterval(timer); clearInterval(collectorTimer); timer = null; collectorTimer = null; } };
+    retryClose();
+  } }, stop() { clearInterval(timer); clearInterval(collectorTimer); clearInterval(closeTimer); timer = null; collectorTimer = null; closeTimer = null; } };
 }
 module.exports = { attachDailyWorkflow };

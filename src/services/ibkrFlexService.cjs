@@ -131,6 +131,53 @@ function latestSnapshot(config) {
   }
 }
 
+// One account's open positions from the newest stored statement, summed by symbol
+// (the statement lists one row per lot). The statement is tens of megabytes, so the
+// parsed result is kept until a newer statement file appears.
+let accountPositionsCache = null;
+function readAccountPositions(accountId, config = getConfig()) {
+  const dir = path.join(config.dataDir, 'snapshots');
+  let signature = '';
+  try {
+    signature = fs.readdirSync(dir).filter((name) => SNAPSHOT_FILE_PATTERN.test(name))
+      .map((name) => `${name}:${fs.statSync(path.join(dir, name)).mtimeMs}`).sort().at(-1) || '';
+  } catch { return null; }
+  if (!accountPositionsCache || accountPositionsCache.signature !== signature || accountPositionsCache.dir !== dir) {
+    const snapshot = latestSnapshot(config);
+    const accounts = new Map((snapshot?.accounts || []).map((account) => {
+      const bySymbol = new Map();
+      for (const position of account.positions || []) {
+        const symbol = String(position.symbol || '').trim().toUpperCase();
+        const quantity = Number(position.quantity);
+        if (!symbol || !Number.isFinite(quantity)) continue;
+        const held = bySymbol.get(symbol) || { symbol, quantity: 0, marketValue: 0, assetCategory: position.assetCategory || null };
+        held.quantity += quantity;
+        held.marketValue += Number(position.marketValue) || 0;
+        bySymbol.set(symbol, held);
+      }
+      const etDate = (iso) => (Number.isFinite(Date.parse(iso || ''))
+        ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null);
+      return [account.accountId, {
+        accountId: account.accountId,
+        asOf: flexStatementDate(account.reportDate || account.toDate || snapshot.toDate),
+        fetchedAt: snapshot.fetchedAt || null,
+        positions: [...bySymbol.values()].filter((position) => position.quantity !== 0),
+        // Daily account values, present once the Flex query carries "Net Asset Value (NAV) in Base".
+        navHistory: Array.isArray(account.navHistory) ? account.navHistory : [],
+        // Money in and out: the Statement of Funds deposit and withdrawal lines, which carry cash transfers (an IRA's
+        // funding) that Cash Transactions leaves out. Transfers to the account's own segment come in pairs and cancel.
+        flows: ((account.statementOfFunds || []).some((row) => ['DEP', 'WITH'].includes(row.lineType))
+          ? account.statementOfFunds.filter((row) => ['DEP', 'WITH'].includes(row.lineType))
+          : (account.cashTransactions || []).filter((row) => row.transactionType === 'Deposits/Withdrawals'))
+          .map((row) => ({ date: etDate(row.occurredAt), amount: Number(row.amount) }))
+          .filter((row) => row.date && Number.isFinite(row.amount)),
+      }];
+    }));
+    accountPositionsCache = { signature, dir, accounts };
+  }
+  return accountPositionsCache.accounts.get(accountId) || null;
+}
+
 // History checks compare executions across every stored statement, and each
 // daily statement repeats almost a year of them. Holding every statement whole
 // grows without limit. For history, drop the sections no check reads, share
@@ -307,6 +354,9 @@ async function fetchFlexStatementWithPolicy({
   useQueryPeriod = null,
   requestTextImpl = requestText,
   maxPolls = 5,
+  generationWaitMs = 120_000,
+  // false: return the parsed statement without storing it (the account-value backfill asks for single past days).
+  persist = true,
 } = {}, { acceptPublishedThroughDate = false, validateSnapshot = null } = {}) {
   const config = getConfig();
   requireSyncConfig(config);
@@ -334,12 +384,27 @@ async function fetchFlexStatementWithPolicy({
     let statementXml = null;
     let statementDocument = null;
     let lastResponse = null;
+    // 1019 is IBKR's "Statement generation in progress". A year-long statement takes longer to build than maxPolls
+    // quick polls allow, which failed every automatic sync for a day (2026-12-05), so that reply keeps waiting with
+    // growing pauses, up to generationWaitMs in all, without using up the ordinary polls.
+    let generationWaitedMs = 0;
+    let generationPolls = 0;
     for (let attempt = 0; attempt < maxPolls; attempt += 1) {
       const xml = await requestTextImpl(buildGetStatementUrl(config, response.referenceCode, response.url));
       const maybeStatus = parseFlexResponse(xml);
-      if (maybeStatus.status && String(maybeStatus.status).toLowerCase() === 'fail') {
+      const pollStatus = String(maybeStatus.status || '').toLowerCase();
+      // "Warn" 1019 is never parsed as a statement.
+      if (pollStatus === 'fail' || pollStatus === 'warn') {
         lastResponse = maybeStatus;
-        await delay(750);
+        const generating = String(maybeStatus.errorCode) === '1019';
+        if (generating && generationWaitedMs < generationWaitMs) {
+          const pause = Math.min(2_000 * 2 ** Math.min(generationPolls++, 4), 20_000, generationWaitMs - generationWaitedMs);
+          generationWaitedMs += pause;
+          attempt -= 1;
+          await delay(pause);
+          continue;
+        }
+        await delay(pollStatus === 'warn' ? 2_000 : 750);
         continue;
       }
       statementXml = xml;
@@ -429,9 +494,15 @@ async function fetchFlexStatementWithPolicy({
 
     // Raw XML may contain sensitive statement data and is deliberately never
     // retained. Store only normalized evidence plus an immutable report hash.
+    if (!persist) return snapshot;
     const immutablePath = reportPath(config, storageKey, reportHash);
     if (!fs.existsSync(immutablePath)) atomicWriteJson(immutablePath, snapshot);
     atomicWriteJson(snapshotPath(config, storageKey), snapshot);
+    try {
+      require('./ibkrFlexNavHistory.cjs').recordStatement(snapshot, { dataDir: config.dataDir });
+    } catch (error) {
+      console.warn('[ibkr-flex] account value not recorded:', error.message);
+    }
 
     return snapshot;
   } catch (error) {
@@ -1271,11 +1342,13 @@ function commitPredictionPnlBackfill(previewHash) {
 }
 
 let activityTimer = null;
+let activityRetryTimer = null;
 function startFlexActivitySync({
   onSnapshot = null, logger = console, intervalMs = 24 * 60 * 60 * 1000,
-  startupMinIntervalMs = 6 * 60 * 60 * 1000, now = Date.now,
+  startupMinIntervalMs = 6 * 60 * 60 * 1000, checkMs = 60 * 60 * 1000, now = Date.now, retries = 3, retryMs = 60 * 60 * 1000,
 } = {}) {
   if (activityTimer) return;
+  let retriesLeft = retries;
   const tick = async () => {
     const config = getConfig();
     if (!config.enabled || !config.configured) return;
@@ -1283,26 +1356,46 @@ function startFlexActivitySync({
     if (state?.authoritativeEnabled !== true) return;
     try {
       const result = await syncFlexActivity();
+      retriesLeft = retries;
       if (result.status === 'synced' && typeof onSnapshot === 'function') await onSnapshot(result);
     } catch (error) {
       logger.warn?.(`[IBKR Flex] automatic activity sync paused: ${scrubFlexError(error).message}`);
+      // One failed request used to cost a whole day of statements. Try again a few
+      // times, an hour apart, before leaving it to the next daily run.
+      if (retriesLeft > 0) {
+        retriesLeft -= 1;
+        clearTimeout(activityRetryTimer);
+        activityRetryTimer = setTimeout(tick, retryMs);
+        activityRetryTimer.unref?.();
+      } else {
+        retriesLeft = retries;
+      }
     }
   };
-  // A restart soon after a successful sync has nothing new to fetch, and every
-  // request counts against IBKR's Flex allowance. The daily timer still runs.
-  let sinceLastSuccessMs = Number.NaN;
-  try {
-    const state = readJsonIfExists(activityStatePath(getConfig()));
-    sinceLastSuccessMs = Number(now()) - Date.parse(state?.lastSuccessfulSyncAt || '');
-  } catch { /* An unreadable state is handled by the sync itself. */ }
-  if (!(sinceLastSuccessMs >= 0 && sinceLastSuccessMs < startupMinIntervalMs)) tick();
-  activityTimer = setInterval(tick, intervalMs);
+  // A statement covers through yesterday, so a day's values arrive with the next day's sync. The check runs every
+  // hour rather than on a 24-hour timer, which restarted with every stack restart and left whole days unsynced. A
+  // sync is due once the last one is at least startupMinIntervalMs old and either the stored statement ends before
+  // yesterday (Eastern) or a full interval has passed. Every request counts against IBKR's Flex allowance.
+  const due = () => {
+    try {
+      const state = readJsonIfExists(activityStatePath(getConfig()));
+      const sinceLastSuccessMs = Number(now()) - Date.parse(state?.lastSuccessfulSyncAt || '');
+      if (!(sinceLastSuccessMs >= 0)) return true;
+      const yesterday = new Date(Number(now()) - 24 * 60 * 60 * 1000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+      const behind = !(String(state?.lastThroughDate || '') >= yesterday);
+      return sinceLastSuccessMs >= startupMinIntervalMs && (behind || sinceLastSuccessMs >= intervalMs);
+    } catch { return true; /* An unreadable state is handled by the sync itself. */ }
+  };
+  if (due()) tick();
+  activityTimer = setInterval(() => { if (due()) tick(); }, Math.min(intervalMs, checkMs));
   activityTimer.unref?.();
 }
 
 function stopFlexActivitySync() {
   if (activityTimer) clearInterval(activityTimer);
   activityTimer = null;
+  clearTimeout(activityRetryTimer);
+  activityRetryTimer = null;
 }
 
 function getReconciliation({ date = todayLocal() } = {}) {
@@ -1364,6 +1457,7 @@ module.exports = {
   getConfig,
   getReconciliation,
   publicConfigStatus,
+  readAccountPositions,
   previewPredictionPnlBackfill,
   previewStoredPredictionPnlBackfill,
   readFlexActivityTrades,

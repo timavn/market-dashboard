@@ -9,7 +9,8 @@ import './DashboardTopNavigation.css';
 
 const PORTFOLIO_ITEM_IDS = new Set(['portfolio', 'exposureLab', 'balance']);
 const OCCLUDING_ITEM_IDS = ['process', 'dashboardGuide', 'exposureGuide'];
-const MENU_LABELS = { research: 'Playbook', portfolio: 'Portfolio' };
+const NAMED_MENUS = new Set(['performance', 'records-research']);
+const MENU_LABELS = { research: 'Playbook', portfolio: 'Portfolio', performance: 'Performance', 'records-research': 'Research' };
 const inboxNotificationIds = (result) => result.findings
   .filter((finding) => (finding?.unread === true || finding?.unread === 1) && typeof finding.id === 'string')
   .map((finding) => finding.id);
@@ -39,12 +40,17 @@ const DashboardTopNavigation = ({
   const menuId = useId();
   const navigationItems = Array.isArray(items) ? items.filter(Boolean) : [];
   const activeIds = new Set(Array.isArray(activeItemIds) ? activeItemIds : activeItemId ? [activeItemId] : []);
-  const primaryItems = navigationItems.filter((item) => item.group !== 'utility');
+  const primaryItems = navigationItems.filter((item) => item.group !== 'utility' && !item.menu);
   const utilityItems = navigationItems.filter((item) => item.group === 'utility')
     .sort((left, right) => Number(right.id === 'analyst') - Number(left.id === 'analyst'));
   const researchItems = primaryItems.filter((item) => !PORTFOLIO_ITEM_IDS.has(item.id));
   const portfolioItems = primaryItems.filter((item) => PORTFOLIO_ITEM_IDS.has(item.id));
-  const menuItemsByGroup = { research: researchItems, portfolio: portfolioItems };
+  const menuItemsByGroup = {
+    research: researchItems,
+    portfolio: portfolioItems,
+    performance: navigationItems.filter((item) => item.menu === 'performance'),
+    'records-research': navigationItems.filter((item) => item.menu === 'records-research'),
+  };
   const openMenuItems = menuItemsByGroup[menuOpen] || [];
   // The open Analyst already polls the inbox and announces each change, but
   // only while visible: a Process or guide window pauses its event stream.
@@ -245,8 +251,9 @@ const DashboardTopNavigation = ({
   const renderMenuTrigger = (group) => {
     const options = menuItemsByGroup[group];
     if (!options.length) return null;
-    // A menu of one adds a click; the tab opens its lone destination itself.
-    if (options.length === 1) return renderItem(options[0]);
+    // A menu of one adds a click; the tab opens its lone destination itself. Performance and Research keep their
+    // own names while they hold one option.
+    if (options.length === 1) return renderItem(NAMED_MENUS.has(group) ? { ...options[0], label: MENU_LABELS[group] } : options[0]);
     const isActive = options.some((item) => activeIds.has(item.id));
     const expanded = menuOpen === group;
     return (
@@ -285,6 +292,8 @@ const DashboardTopNavigation = ({
       <nav className="dashboard-top-navigation dashboard-bottom-navigation" aria-label="Workspace navigation" data-testid="dashboard-top-navigation">
         <div className="dashboard-top-navigation__links" data-navigation-group="primary">
           {renderMenuTrigger('portfolio')}
+          {renderMenuTrigger('performance')}
+          {renderMenuTrigger('records-research')}
           <MarketEventsQuickReference compact />
         </div>
         {/* Playbook closes the dock, after The Analyst and Systems. */}

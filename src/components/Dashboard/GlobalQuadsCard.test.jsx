@@ -82,13 +82,12 @@ describe('expanded country preview', () => {
       'South Korea', 'Australia', 'Brazil',
     ]);
     const canada = within(table).getByRole('row', { name: /Canada/ });
-    expect(within(canada).getByRole('link', { name: '2' })).toHaveAttribute('title', expect.stringContaining('Estimate'));
-    expect(within(canada).getByRole('link', { name: '2' })).toHaveAttribute('href', expect.stringContaining('/api/hedgeye/global-quads/source/a'));
+    expect(within(canada).getByText('2')).toHaveAttribute('title', expect.stringContaining('Estimate'));
+    expect(within(table).queryByRole('link')).not.toBeInTheDocument();
     expect(within(table).getByRole('row', { name: /India/ })).toHaveTextContent('3');
     ['South Korea', 'Australia', 'Brazil'].forEach(country => {
       const row = within(table).getByRole('row', { name: new RegExp(country) });
-      expect(within(row).getByRole('link', { name: '3' })).toHaveAttribute('title', 'Hedgeye · As of Aug 27, 2026 · Estimate');
-      expect(within(row).getByRole('link', { name: '3' })).toHaveAttribute('href', expect.stringContaining('/api/hedgeye/global-quads/source/a'));
+      expect(within(row).getByText('3')).toHaveAttribute('title', 'Hedgeye · As of Aug 27, 2026 · Estimate');
     });
   });
 
@@ -156,6 +155,6 @@ test('keeps all sourced quarters and separates actuals from estimates',()=>{
   expect(screen.getByRole('columnheader',{name:'Estimates'})).toHaveAttribute('colspan','3');
   ['2Q26','3Q26E','4Q26E','1Q27E'].forEach(label=>expect(screen.getByRole('columnheader',{name:label})).toBeInTheDocument());
   expect(screen.getByRole('rowheader',{name:'United States'})).toBeInTheDocument();
-  expect(screen.getByRole('link',{name:'1'})).toHaveAttribute('title',expect.stringContaining('Actual'));
-  expect(screen.getByRole('link',{name:'4'})).toHaveAttribute('title',expect.stringContaining('Estimate'));
+  expect(screen.getByText('1')).toHaveAttribute('title',expect.stringContaining('Actual'));
+  expect(screen.getByText('4')).toHaveAttribute('title',expect.stringContaining('Estimate'));
 });

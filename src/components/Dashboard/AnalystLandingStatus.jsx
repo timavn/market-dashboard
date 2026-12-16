@@ -97,13 +97,13 @@ const Item = ({ label, children, tone, title }) => <span className="analyst-land
   {label} <span className={tone ? `is-${tone}` : undefined}>{children}</span>
 </span>;
 
-// "Monday, November 2nd, '26": the market day the line describes, in New York time.
+// "Monday, November 2nd": the market day the line describes, in New York time.
 export function landingDate(date) {
   const day = new Date(`${date}T12:00:00Z`);
   const n = day.getUTCDate();
   const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th';
   const part = options => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(day);
-  return `${part({ weekday: 'long' })}, ${part({ month: 'long' })} ${n}${suffix}, '${date.slice(2, 4)}`;
+  return `${part({ weekday: 'long' })}, ${part({ month: 'long' })} ${n}${suffix}`;
 }
 
 const QuadItem = ({ label, value, missing }) => <Item label={label} title={value?.title || missing} tone={value && `q${value.quad}`}>{value ? `Q${value.quad}` : '—'}</Item>;

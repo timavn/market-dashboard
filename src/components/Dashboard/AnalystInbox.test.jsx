@@ -23,7 +23,7 @@ const currentHolding = (asOf, weightPct = 1.25) => ({
 });
 
 const attention = (id, overrides = {}) => ({ id, unread: 1, payload: {
-  attentionVersion: 1, state: 'open', kind: 'operational', priority: 0, fingerprint: `${id}-revision`,
+  attentionVersion: 1, state: 'open', kind: 'account', priority: 0, fingerprint: `${id}-revision`,
   publicationTime: '2026-09-22T15:30:00Z', presentation: {
     subject: 'IB Gateway', date: '2026-09-22', rows: [
       { label: 'Issue', text: 'IB Gateway is disconnected.' },
@@ -33,18 +33,17 @@ const attention = (id, overrides = {}) => ({ id, unread: 1, payload: {
   }, ...overrides,
 } });
 
-test('existing source exclusion warnings disappear while evidenced publication discrepancies remain', () => {
+test('source warnings and publication discrepancies are Systems issues, never Inbox items', () => {
   const warnings = ['Monthly Inflation Nowcast', 'Bitcoin Tracker', 'IBKR account exposure', 'Risk Ranges', 'Portfolio research archive']
-    .map((label, index) => attention(`excluded-${index}`, { managedBy: 'review-sources',
+    .map((label, index) => attention(`excluded-${index}`, { kind: 'operational', managedBy: 'review-sources',
       presentation: { subject: label, rows: [{ label: 'Problem', text: `${label} was excluded from this saved review.` }] } }));
-  const discrepancy = attention('source-discrepancy', { managedBy: 'review-sources', sourceDiscrepancy: true,
+  const discrepancy = attention('source-discrepancy', { kind: 'operational', managedBy: 'review-sources', sourceDiscrepancy: true,
     sourceQuality: { issues: [{ code: 'REVERSED_RISK_RANGE' }] },
     presentation: { subject: 'Early Look', rows: [{ label: 'Issue', text: 'The published lower bound exceeds the upper bound.' }] } });
-  const { rerender } = render(<AnalystInbox findings={[...warnings, discrepancy]} />);
-  expect(screen.getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['Early Look']);
-  expect(screen.queryByText(/excluded from this saved review/)).not.toBeInTheDocument();
-  rerender(<AnalystInbox findings={warnings} />);
+  render(<AnalystInbox findings={[...warnings, discrepancy]} />);
   expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+  expect(screen.queryByText(/excluded from this saved review/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/lower bound exceeds/)).not.toBeInTheDocument();
   expect(screen.getByText('No new items requiring attention.')).toBeInTheDocument();
 });
 
@@ -68,23 +67,60 @@ test('a date-only alert shows when it reached the Inbox, and the date alone only
   expect(screen.getByText('Oct 27')).toBeInTheDocument();
 });
 
-test('operational attention describes the issue and consequence without position filler and acknowledges its revision', () => {
-  const item = attention('gateway', { materialRevision: 2 });
-  const onCitation = jest.fn();
-  const onAcknowledge = jest.fn();
-  render(<AnalystInbox findings={[item]} onCitation={onCitation} onAcknowledge={onAcknowledge} />);
-  expect(screen.getByRole('heading', { name: 'IB Gateway' })).toBeInTheDocument();
-  expect(screen.queryByText('Ticker:')).not.toBeInTheDocument();
-  expect(screen.getByText('Issue:').parentElement).toHaveTextContent(/^Issue: IB Gateway is disconnected\.$/);
-  expect(screen.getByRole('group', { name: 'Alert actions' })).toHaveTextContent('Sep 22 08:30');
-  expect(screen.getAllByRole('term').map(term => term.textContent.trim())).toEqual(['Issue:', 'Impact:', 'Next step:']);
-  expect(screen.queryByText('Current position:')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Source' }));
-  expect(onCitation).toHaveBeenCalledWith(item.payload.presentation.sourceLinks[0].citation, expect.objectContaining({ anchor: screen.getByRole('button', { name: 'Source' }) }));
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-  expect(onAcknowledge).toHaveBeenCalledWith('gateway', 'gateway-revision', 2);
+test('an operational issue (a service down, evidence that could not be verified) stays out of the Inbox', () => {
+  const research = attention('attention:assessment:research', { kind: 'operational', presentation: { subject: 'Research assessment', date: '2026-11-11',
+    rows: [{ label: 'Issue', text: 'Current research and portfolio evidence could not be verified.' }] } });
+  render(<AnalystInbox findings={[attention('gateway', { kind: 'operational' }), research]} />);
+  expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+  expect(screen.queryByText('Issue:')).not.toBeInTheDocument();
+  expect(screen.getByText('No new items requiring attention.')).toBeInTheDocument();
 });
 
+test('a Go-Anywhere alert names the Roth IRA and its dated position right under Ticker', () => {
+  const roth = attention('rsp', { kind: 'portfolio', severity: 'action-required', presentation: { subject: 'RSP', date: '2026-11-18',
+    rows: [{ label: 'Account', text: 'Roth IRA' }, { label: 'Account position', text: 'Long (as of Nov 17)' },
+      { label: 'Action', text: 'Go-Anywhere Portfolio removed RSP (Long) → exit Long' }],
+    sourceLinks: [{ label: 'Go-Anywhere Portfolio', citation: { id: 'c', title: 'Go-Anywhere Portfolio', product: 'go-anywhere', sourceUri: 'gmail://message/abc' } }] } });
+  render(<AnalystInbox findings={[roth]} />);
+  const card = screen.getByRole('heading', { name: 'RSP' }).closest('article');
+  const labels = [...card.querySelectorAll('dt')].map(node => node.textContent.trim());
+  expect(labels.slice(0, 4)).toEqual(['Action:', 'Ticker:', 'Account:', 'Account position:']);
+  expect(within(card).getByText('Roth IRA')).toBeInTheDocument();
+  expect(within(card).getByText('Account position:').nextSibling).toHaveTextContent('LONG (as of Nov 17)');
+});
+
+test('the Inbox groups cards as red Alerts, yellow Signals and blue Actions', () => {
+  const red = attention('snow', { kind: 'portfolio', severity: 'action-required', presentation: { subject: 'SNOW', date: '2026-11-11',
+    rows: [{ label: 'Action', text: 'Investing Ideas removed SNOW → exit Long' }] } });
+  const vix = attention('vix', { kind: 'market', priority: 1, presentation: { subject: 'VIX', date: '2026-11-11',
+    rows: [{ label: 'Signal', text: 'VIX below 19 → Investable: buy dips, normal risk.' }] } });
+  const idea = attention('be', { kind: 'opportunity', priority: 1, presentation: { subject: 'BE', date: '2026-11-11',
+    rows: [{ label: 'Action', text: 'New Short idea → review' }] } });
+  render(<AnalystInbox findings={[vix, idea, red, attention('gateway', { kind: 'operational' })]} />);
+  expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Alerts', 'SNOW', 'Signals', 'VIX', 'Actions', 'BE']);
+  const category = name => screen.getByRole('heading', { name }).closest('article').dataset.category;
+  expect([category('SNOW'), category('VIX'), category('BE')]).toEqual(['alert', 'signal', 'action']);
+  expect(screen.getByRole('heading', { name: 'Signals' })).toHaveClass('analyst-inbox-heading--signal');
+  expect(screen.getByRole('heading', { name: 'Actions' })).toHaveClass('analyst-inbox-heading--action');
+  expect(screen.queryByRole('heading', { name: 'IB Gateway' })).not.toBeInTheDocument();
+});
+
+test('a position held past the alert that closed its view sits in a blue Untracked section, uncovered names first', () => {
+  const at = new Date().toISOString();
+  const held = (id, subject, priority, text) => attention(id, { kind: 'portfolio', priority, action: 'untracked', holdingsVerified: true, holdingsVerifiedAt: at,
+    quantity: -10, currentHolding: currentHolding(at, 1.69), presentation: { subject, date: '2026-11-20', rows: [{ label: 'Current position', text: 'Short' },
+      { label: 'Position size', text: '1.69%' }, { label: 'Action', text }, { label: 'Untracked', text: '4 days' }] } });
+  const idea = attention('be', { kind: 'opportunity', priority: 1, presentation: { subject: 'BE', date: '2026-11-21', rows: [{ label: 'Action', text: 'New Short idea → review' }] } });
+  render(<AnalystInbox findings={[held('idx', 'IDX', 2, 'Real-Time Alert Cover Nov 16 → still Short on ETF Pro.'),
+    held('odfl', 'ODFL', 1, 'Real-Time Alert Cover Nov 20 → no product view; watch closer.'), idea]} />);
+  expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Actions', 'BE', 'Untracked', 'ODFL', 'IDX']);
+  expect(screen.getByRole('heading', { name: 'Untracked' })).toHaveClass('analyst-inbox-heading--untracked');
+  const card = screen.getByRole('heading', { name: 'ODFL' }).closest('article');
+  expect(card.dataset.category).toBe('untracked');
+  expect(card).not.toHaveClass('is-action-required');
+  expect(card).toHaveTextContent('Action: Real-Time Alert Cover Nov 20 → no product view; watch closer.');
+  expect(card).toHaveTextContent('Untracked: 4 days');
+});
 test('orders urgent concerns before newer ideas and colors directional words and Quad labels', () => {
   const idea = attention('idea', { kind: 'opportunity', priority: 1, publicationTime: '2026-09-22T16:30:00Z',
     presentation: { subject: 'ABC', date: '2026-09-22', rows: [
@@ -99,6 +135,28 @@ test('orders urgent concerns before newer ideas and colors directional words and
   expect(screen.queryByText('short', { exact: true })).not.toBeInTheDocument();
 });
 
+test('a terse Context opens the card as the bold Action, above the ticker, in place of the Action row', () => {
+  const alert = attention('ttd', { kind: 'portfolio', severity: 'action-required', presentation: { subject: 'TTD', date: '2026-11-09', sourceLinks: [], rows: [
+    { label: 'Process limits', text: 'MIN 1.50% / MAX 2.50%' }, { label: 'Action', text: 'Reduce to MAX 2.50%' },
+    { label: 'Trim', text: '0.71 pts (3.21% → 2.50%)' }, { label: 'Context', text: 'Above MAX → trim to MAX.' },
+  ] } });
+  render(<AnalystInbox findings={[alert]} onCitation={jest.fn()} onAcknowledge={jest.fn()} />);
+  expect(screen.getAllByRole('term').map(term => term.textContent.trim())).toEqual(['Action:', 'Ticker:', 'Process limits:', 'Trim:']);
+  expect(screen.getByText('Action:').closest('.analyst-inbox-lead')).toHaveTextContent('Action: Above MAX → trim to MAX.');
+  expect(screen.queryByText('Reduce to MAX 2.50%')).not.toBeInTheDocument();
+  expect(screen.queryByText('Context:')).not.toBeInTheDocument();
+});
+
+test('a prose Context stays below while the Action row opens the card', () => {
+  const alert = attention('kdp', { kind: 'opportunity', presentation: { subject: 'KDP', date: '2026-11-09', sourceLinks: [], rows: [
+    { label: 'Current position', text: 'Not held' }, { label: 'Action', text: 'New Long idea → review' },
+    { label: 'Context', text: 'Margins are improving and the source started buying.' },
+  ] } });
+  render(<AnalystInbox findings={[alert]} onCitation={jest.fn()} onAcknowledge={jest.fn()} />);
+  expect(screen.getAllByRole('term').map(term => term.textContent.trim())).toEqual(['Action:', 'Ticker:', 'Current position:', 'Context:']);
+  expect(screen.getByText('Action:').closest('.analyst-inbox-lead')).toHaveTextContent('New Long idea → review');
+});
+
 test('a security card names its source products right under the position', () => {
   const citation = (title, product) => ({ id: `cite_${product}`, title, product, sourceUri: `https://mail.google.com/mail/#all/${product}` });
   const idea = attention('idea', { kind: 'opportunity', presentation: { subject: 'KDP', date: '2026-11-02', rows: [
@@ -108,16 +166,21 @@ test('a security card names its source products right under the position', () =>
     { label: 'Trade source', citation: citation('Signal Strength Shorts', 'signal-strength-shorts') },
     { label: 'Counterpoint source', citation: citation('The Call @ Hedgeye | Replay & Summary | 11/02/2026', 'the-call') },
   ] } });
-  const wti = attention('wti', { kind: 'market', presentation: { subject: 'WTI', date: '2026-11-02', rows: [{ label: 'Trade line', text: 'Broke 97 at 96.85 (06:53)' }],
+  const wti = attention('wti', { kind: 'market', presentation: { subject: 'WTI', date: '2026-11-02', rows: [{ label: 'Trade line', text: 'Broke 97 at 96.85 (08:14 PST) → Trade neutral\nReclaimed 97 at 97.17 (08:09 PST)' }],
     sourceLinks: [{ label: 'Top 3 Things Alpha Code', citation: citation('Top 3 Things: WTI Alpha Code', 'top-3-things') }] } });
   render(<AnalystInbox findings={[idea, wti, attention('gateway')]} />);
-  const labels = [...document.querySelectorAll('.analyst-inbox-copy dt')].map(term => term.textContent.trim());
-  expect(labels.slice(0, 4)).toEqual(['Ticker:', 'Current position:', 'Source:', 'Action:']);
-  expect(screen.getAllByText('Source:').map(term => term.nextSibling.textContent)).toEqual(['The Call, Signal Strength Shorts', 'Top 3 Things']);
+  const labels = [...screen.getByRole('heading', { name: 'KDP' }).closest('article').querySelectorAll('.analyst-inbox-copy dt')].map(term => term.textContent.trim());
+  expect(labels.slice(0, 4)).toEqual(['Action:', 'Ticker:', 'Current position:', 'Source:']);
+  // Signals (WTI) come before Actions (the KDP idea).
+  expect(screen.getAllByText('Source:').map(term => term.nextSibling.textContent)).toEqual(['Top 3 Things', 'The Call, Signal Strength Shorts']);
   // A product name is not a directional call.
   expect(screen.getByText('The Call, Signal Strength Shorts')).not.toHaveClass('analyst-inbox-signal--negative');
   // Operational cards are not about a security.
   expect(screen.getAllByText('Source:')).toHaveLength(2);
+  // A line's crosses stack newest first, the older ones muted beneath.
+  const crosses = [...document.querySelectorAll('.analyst-inbox-stack dd > span')];
+  expect(crosses.map(entry => entry.textContent)).toEqual(['Broke 97 at 96.85 (08:14 PST) → Trade neutral', 'Reclaimed 97 at 97.17 (08:09 PST)']);
+  expect(crosses.map(entry => entry.classList.contains('analyst-inbox-stack__older'))).toEqual([false, true]);
 });
 
 test('alerts dismissed in the last 24 hours open from one button at the bottom of the Inbox', () => {
@@ -156,7 +219,7 @@ test('fresh holdings expiry removes portfolio actions while retaining research i
     render(<AnalystInbox findings={[portfolio, idea]} />);
     expect(screen.getByRole('heading', { name: 'AMZN' })).toBeInTheDocument();
     // The position reads as its weight alone, green for Long.
-    expect(screen.getByText('Current position:').nextSibling).toHaveTextContent(/^1\.25%$/);
+    expect(screen.getByText('Current position:').nextSibling).toHaveTextContent(/^LONG 1\.25%$/);
     expect(screen.getByText('Current position:').nextSibling).toHaveClass('analyst-inbox-signal--positive');
     act(() => jest.advanceTimersByTime(65_000));
     expect(screen.queryByRole('heading', { name: 'AMZN' })).not.toBeInTheDocument();
@@ -522,12 +585,12 @@ test('shows a restored alert with a retryable acknowledgment after a save error'
 
 test('action-required items are pinned first and dismiss with one click', () => {
   const onAcknowledge = jest.fn();
-  const urgent = attention('snow', { kind: 'operational', severity: 'action-required', fingerprint: 'snow-fp', materialRevision: 2,
+  const urgent = attention('snow', { kind: 'portfolio', severity: 'action-required', fingerprint: 'snow-fp', materialRevision: 2,
     publicationTime: '2026-09-21T15:30:00Z',
     presentation: { subject: 'SNOW', date: '2026-09-21', rows: [{ label: 'Action', text: 'Investing Ideas removed SNOW from its Long list — exit the Long position' }], sourceLinks: [] } });
   render(<AnalystInbox findings={[attention('gateway'), urgent]} onCitation={jest.fn()} onAcknowledge={onAcknowledge} />);
   const headings = screen.getAllByRole('heading').map(heading => heading.textContent);
-  expect(headings.slice(0, 3)).toEqual(['Alerts', 'SNOW', 'Notifications']);
+  expect(headings.slice(0, 3)).toEqual(['Alerts', 'SNOW', 'Signals']);
   const card = screen.getByRole('heading', { name: 'SNOW' }).closest('article');
   expect(within(card).queryByRole('button', { name: /Keep/ })).not.toBeInTheDocument();
   fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
@@ -651,4 +714,72 @@ test('a Trade/Trend read from list membership looks like a stated one, with its 
   within(table).getAllByText('N/A').forEach(cell => expect(cell).toHaveClass('analyst-inbox-bias-cell is-unavailable', { exact: true }));
   expect(within(table).queryByText('from list')).not.toBeInTheDocument();
   expect(within(table).queryByText('removed')).not.toBeInTheDocument();
+});
+
+test('a Risk Range card draws the full bar with its numbers, centered under the copy, and no text row', () => {
+  const card = attention('range', { kind: 'market', presentation: { subject: 'DRAM', date: '2026-11-09', rows: [
+    { label: 'Signal', text: 'At the high end of the Risk Range (70%) → reload the Short.' },
+    { label: 'Risk Range', text: '35.12–46.65', range: { low: 35.12, high: 46.65, price: 43.2, decimals: 2, unit: '' } }] } });
+  const { container } = render(<AnalystInbox findings={[card]} />);
+  const bar = screen.getByRole('img', { name: /Price 43\.20 · Risk Range 35\.12–46\.65 · 70%/ });
+  expect(bar.closest('.analyst-inbox-range')).toBeInTheDocument();
+  for (const figure of ['35.12', '46.65', '43.20', '38.96', '42.81', '70%']) expect(within(bar).getByText(figure)).toBeInTheDocument();
+  expect(container).not.toHaveTextContent('Risk Range:');
+});
+
+test('an Alpha Code change reads Previous then New straight under its Signal, above Ticker', () => {
+  const card = attention('code', { kind: 'market', presentation: { subject: 'WTI', date: '2026-11-10', rows: [
+    { label: 'Signal', text: 'WTI Alpha Code changed.' }, { label: 'Previous', text: '97/92' }, { label: 'New', text: '95/91' }] } });
+  render(<AnalystInbox findings={[card]} />);
+  expect(screen.getAllByRole('term').map(term => term.textContent.trim())).toEqual(['Signal:', 'Previous:', 'New:', 'Ticker:']);
+  expect(screen.getByText('Previous:').parentElement).toHaveTextContent('Previous: 97/92');
+  expect(screen.getByText('New:').parentElement).toHaveTextContent('New: 95/91');
+});
+
+test('a notification leads with its Signal in the bold first line; an Action still leads when there is one', () => {
+  const signal = attention('signal', { kind: 'market', presentation: { subject: 'SPX', date: '2026-11-09', rows: [{ label: 'Gamma throttle', text: '-22.33' }, { label: 'Signal', text: 'SPX gamma Neutral → Negative.' }] } });
+  const { unmount } = render(<AnalystInbox findings={[signal]} />);
+  expect(screen.getByText('Signal:').closest('.analyst-inbox-lead')).toHaveTextContent('Signal: SPX gamma Neutral → Negative.');
+  expect(document.querySelector('.analyst-inbox-copy').firstElementChild).toHaveClass('analyst-inbox-lead');
+  unmount();
+  const action = attention('action', { kind: 'market', presentation: { subject: 'IDX', date: '2026-11-09', rows: [{ label: 'Action', text: 'Reduce to MIN' }, { label: 'Signal', text: 'Trend broke.' }] } });
+  render(<AnalystInbox findings={[action]} />);
+  expect(screen.getByText('Action:').closest('.analyst-inbox-lead')).toBeInTheDocument();
+  const signalLabel = screen.getByText('Signal:');
+  expect(signalLabel.closest('.analyst-inbox-lead')).toBeNull();
+});
+
+test('past the end of the range only the third and its percentage are blue', () => {
+  const card = attention('beyond', { kind: 'market', presentation: { subject: 'IDX', date: '2026-11-09', rows: [{ label: 'Signal', text: 'Top 1/3 RR (127%) → moving against your Short.', beyondRange: true }] } });
+  const { container } = render(<AnalystInbox findings={[card]} />);
+  expect(container.querySelector('.analyst-inbox-beyond-range')).toHaveTextContent(/^Top 1\/3 RR \(127%\)$/);
+  expect(screen.getByText('Signal:').closest('.analyst-inbox-lead')).toHaveTextContent('Signal: Top 1/3 RR (127%) → moving against your Short.');
+});
+
+test.each(['process-sizing', 'portfolio-balance', 'dashboard-health'])('an internal %s card has no Source button or Source line', product => {
+  const card = attention('internal', { kind: 'market', presentation: { subject: 'TTD', date: '2026-11-09', rows: [{ label: 'Action', text: 'Above MAX → trim to MAX.' }],
+    sourceLinks: [{ label: 'atr14 evidence', citation: { id: 'cite_internal', title: 'TTD atr14', product } }] } });
+  const { container } = render(<AnalystInbox findings={[card]} />);
+  expect(screen.queryByRole('button', { name: 'Source' })).not.toBeInTheDocument();
+  expect(container).not.toHaveTextContent('Source:');
+});
+
+test('an Action card names the company in blue under the Ticker and in its Context', async () => {
+  const idea = attention('boot', { kind: 'opportunity', priority: 1, presentation: { subject: 'BOOT', date: '2026-11-11', rows: [
+    { label: 'Action', text: 'New Short idea → review' },
+    { label: 'Context', text: 'Boot Barn (BOOT): another buy-one-get-one promotion was announced.' },
+  ] } });
+  const vix = attention('vix', { kind: 'market', priority: 1, presentation: { subject: 'VIX', date: '2026-11-11',
+    rows: [{ label: 'Signal', text: 'VIX below 19 → Investable.' }] } });
+  const loadSecurityNames = jest.fn(async symbols => Object.fromEntries(symbols.map(symbol => [symbol, 'Boot Barn Holdings, Inc.'])));
+  render(<AnalystInbox findings={[idea, vix]} loadSecurityNames={loadSecurityNames} />);
+  const card = screen.getByRole('heading', { name: 'BOOT' }).closest('article');
+  const company = await within(card).findByText('Boot Barn Holdings, Inc.');
+  expect(loadSecurityNames).toHaveBeenCalledWith(['BOOT']);
+  expect(company).toHaveClass('analyst-inbox-company-name');
+  const labels = [...card.querySelectorAll('.analyst-inbox-copy dt')].map(term => term.textContent.trim());
+  expect(labels.slice(0, 3)).toEqual(['Action:', 'Ticker:', 'Company:']);
+  expect(within(card).getByText('Boot Barn')).toHaveClass('analyst-inbox-company-name');
+  // Signals carry no Company row.
+  expect(within(screen.getByRole('heading', { name: 'VIX' }).closest('article')).queryByText('Company:')).not.toBeInTheDocument();
 });

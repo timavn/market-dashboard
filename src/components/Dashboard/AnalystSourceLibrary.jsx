@@ -14,6 +14,7 @@ import LoadingIndicator from '../common/LoadingIndicator';
 import './AnalystSourceLibrary.css';
 
 const SOURCE_SECTIONS = ['manual', 'automated'];
+const CSV_MAX_BYTES = 1_000_000;
 const uploadDay = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric',
 });
@@ -32,6 +33,7 @@ export default function AnalystSourceLibrary({ onClose, embedded = false }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [pasted, setPasted] = useState('');
   const [readiness, setReadiness] = useState(null);
   const [loadingSources, setLoadingSources] = useState(false);
   const fileRef = useRef(null);
@@ -107,6 +109,18 @@ export default function AnalystSourceLibrary({ onClose, embedded = false }) {
     setNote('');
     setBusy('Validating');
     try {
+      // A CSV is read here and indexed as text under its file name; it has no PDF pages to archive.
+      if (/\.csv$/i.test(file.name || '')) {
+        if (file.size > CSV_MAX_BYTES) throw new Error('The CSV exceeds the 1 MB maximum.');
+        const text = await file.text();
+        if (!text.trim()) throw new Error('The CSV is empty.');
+        setBusy('Indexing');
+        const saved = await analystApi.post('/sources/note', { text, filename: file.name });
+        setNote(saved.status === 'duplicate' ? 'This exact CSV is already indexed.'
+          : `Indexed for ${saved.publicationDate ? formatAnalystReportDate(saved.publicationDate) : 'the source library'}.`);
+        await refreshImports();
+        return;
+      }
       await validateAnalystPdf(file);
       const result = await stageAnalystPdf(file, (status) => setBusy(`${status[0].toUpperCase()}${status.slice(1)}`));
       setNote(result.status === 'duplicate' ? 'This exact PDF is already indexed.' : `Indexed for ${result.publicationDate ? formatAnalystReportDate(result.publicationDate) : 'the source library'}.`);
@@ -118,6 +132,26 @@ export default function AnalystSourceLibrary({ onClose, embedded = false }) {
       if (fileRef.current) fileRef.current.value = '';
     }
   }, [refreshImports]);
+
+  // Pasted text (a movers list, a page of a product not received by email) is indexed like an uploaded PDF.
+  const savePasted = useCallback(async (event) => {
+    event.preventDefault();
+    if (!pasted.trim()) return;
+    setError('');
+    setNote('');
+    setBusy('Indexing');
+    try {
+      const result = await analystApi.post('/sources/note', { text: pasted });
+      setNote(result.status === 'duplicate' ? 'This exact text is already indexed.'
+        : `Indexed for ${result.publicationDate ? formatAnalystReportDate(result.publicationDate) : 'the source library'}.`);
+      setPasted('');
+      await refreshImports();
+    } catch (nextError) {
+      setError(nextError.message);
+    } finally {
+      setBusy('');
+    }
+  }, [pasted, refreshImports]);
 
   const sources = normalizeAnalystSourceReadiness(readiness);
   const moveTabFocus = (event) => {
@@ -149,15 +183,20 @@ export default function AnalystSourceLibrary({ onClose, embedded = false }) {
           <>
             <button type="button" className="analyst-source-upload" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()}>
               {busy ? <AnalystSpinner size={16} elapsed /> : <Upload size={16} />}
-              <span>{busy ? `${busy}…` : 'Upload & index a PDF'}</span>
-              <small>PDF only · 50 MB max</small>
+              <span>{busy ? `${busy}…` : 'Upload & index a PDF or CSV'}</span>
+              <small>PDF 50 MB max · CSV 1 MB max</small>
             </button>
-            <input ref={fileRef} data-testid="analyst-pdf-input" type="file" accept="application/pdf,.pdf" hidden onChange={(event) => event.target.files?.[0] && upload(event.target.files[0])} />
+            <input ref={fileRef} data-testid="analyst-pdf-input" type="file" accept="application/pdf,.pdf,text/csv,.csv" hidden onChange={(event) => event.target.files?.[0] && upload(event.target.files[0])} />
+            <form className="analyst-source-paste" onSubmit={savePasted}>
+              <textarea aria-label="Paste text for The Analyst" rows={7} value={pasted} disabled={Boolean(busy)}
+                onChange={(event) => setPasted(event.target.value)} />
+              <button type="submit" disabled={Boolean(busy) || !pasted.trim()}>Index</button>
+            </form>
             {error && <div className="analyst-source-error" role="alert">{error}</div>}
             {note && <div className="analyst-source-note" role="status"><AnalystSemanticText>{note}</AnalystSemanticText></div>}
             <section className="analyst-source-imports">
               <h3>Recent imports</h3>
-              {!imports.length && importStatus === 'ready' && <p>No manual PDFs yet.</p>}
+              {!imports.length && importStatus === 'ready' && <p>No manual sources yet.</p>}
               {imports.map((job) => (
                 <article key={job.import_id}>
                   <div>

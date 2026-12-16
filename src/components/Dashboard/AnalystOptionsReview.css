@@ -1,0 +1,64 @@
+/* Options Review: the Predictive Markets board's compact ruled tables (10px text, blue centred section titles),
+   one bordered card per ETF, three across (user-specified 2026-12-15). Light mode only. */
+.analyst-options { container-type: inline-size; width: 100%; color: var(--analyst-ink, #172033); font-size: 10px; font-weight: 400; line-height: 1.2;
+  font-variant-numeric: tabular-nums; text-align: left; }
+.analyst-options h2 { position: relative; margin: 14px 0 6px; padding: 0; font-size: 14px; font-weight: 400; text-align: center;
+  text-transform: uppercase; color: var(--portfolio-review-blue, #2563eb); }
+.analyst-options section:first-child > h2 { margin-top: 0; }
+.analyst-options h3 span { position: absolute; right: 0; bottom: 1px; font-size: 10px; text-transform: none;
+  color: var(--dashboard-muted-text, #667085); }
+.analyst-panel-v2 .analyst-options h3, .analyst-options h3 { position: relative; margin: 10px 0 4px; font-size: 12px; font-weight: 400; letter-spacing: normal;
+  text-transform: none; color: var(--portfolio-review-blue, #2563eb); }
+
+/* Scoped past the Analyst panel's own table rules. */
+.analyst-panel-v2 .analyst-options table.analyst-options__table, .analyst-options table.analyst-options__table { width: 100%; margin: 6px 0;
+  border-collapse: collapse; table-layout: fixed; font-size: 10px; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table :is(th, td), .analyst-options table.analyst-options__table :is(th, td) {
+  padding: 2px 5px; border: 1px solid var(--analyst-border, #dbe1e8); text-align: center; vertical-align: middle; font-weight: 400;
+  font-family: inherit; font-size: inherit; color: inherit; white-space: normal; overflow-wrap: break-word; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table thead th, .analyst-options table.analyst-options__table thead th { background: #f3f4f6; overflow-wrap: normal; padding-inline: 2px; }
+
+.analyst-options .is-positive { color: var(--dashboard-positive, #059669); }
+.analyst-options .is-negative { color: var(--dashboard-negative, #dc2626); }
+.analyst-options .is-neutral, .analyst-options__na, .analyst-options__muted { color: var(--dashboard-muted-text, #667085); }
+.analyst-options__block { display: block; }
+.analyst-options b { font-weight: 500; }
+
+.analyst-options__cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.analyst-options__card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--analyst-border, #dbe1e8); border-radius: 4px; overflow: hidden; }
+.analyst-options__part { padding: 6px 8px; border-bottom: 1px solid var(--analyst-border, #dbe1e8); }
+.analyst-options__head { display: flex; justify-content: space-between; align-items: baseline; }
+.analyst-options__ticker { color: var(--portfolio-review-blue, #2563eb); font-size: 15px; }
+.analyst-options__read { font-size: 12px; font-weight: 500; }
+.analyst-options__line { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; line-height: 15px; }
+.analyst-options__line > span:last-child { text-align: right; }
+.analyst-options__line > span:first-child { white-space: nowrap; }
+/* Research: the underlying beside the instrument, or the instrument alone. Its outer edge is the card's. */
+.analyst-options__label-col { width: 48px; }
+.analyst-panel-v2 .analyst-options table.analyst-options__research tbody th, .analyst-options table.analyst-options__research tbody th { color: var(--dashboard-muted-text, #667085); }
+.analyst-panel-v2 .analyst-options table.analyst-options__research :is(th, td).is-instrument, .analyst-options table.analyst-options__research :is(th, td).is-instrument { background: #eff6ff; }
+.analyst-options__name { color: var(--portfolio-review-blue, #2563eb); font-size: 12px; }
+/* The Predictive Markets range bar at half a card's width: ends under the line, no third levels, a smaller ball. */
+.analyst-options .analyst-range-bar { grid-template-rows: 13px 12px 13px; padding: 0 4px; }
+/* An N/A row keeps the height of a dated one, so the cards stay level. */
+.analyst-options__research tbody tr { height: 33px; }
+.analyst-options__research tbody tr:last-child { height: 58px; }
+.analyst-options .analyst-range-bar__track { grid-column: 1 / -1; grid-row: 1 / 3; margin: 0 12px; }
+.analyst-options .analyst-range-bar__end { grid-row: 3; }
+.analyst-options .analyst-range-bar__level { display: none; }
+.analyst-options .analyst-range-bar__dot { width: 5px; height: 5px; }
+/* The contracts close the card: its own border is the table's outer edge. */
+.analyst-panel-v2 .analyst-options .analyst-options__card table.analyst-options__table, .analyst-options .analyst-options__card table.analyst-options__table {
+  margin: auto 0 0; border-style: hidden; }
+.analyst-panel-v2 .analyst-options .analyst-options__card table.analyst-options__table :is(th, td), .analyst-options .analyst-options__card table.analyst-options__table :is(th, td) {
+  padding: 3px 2px; overflow-wrap: normal; }
+.analyst-panel-v2 .analyst-options .analyst-options__card table.analyst-options__research, .analyst-options .analyst-options__card table.analyst-options__research { margin: 0; border-style: hidden; }
+
+/* Worked example: what the dollars buy on the left, what each is worth at expiry on the right. */
+.analyst-options__example-grid { display: grid; grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+.analyst-options__example-grid table.analyst-options__table { margin: 0; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table.is-side tbody th, .analyst-options table.analyst-options__table.is-side tbody th,
+.analyst-panel-v2 .analyst-options table.analyst-options__table.is-side thead th:first-child, .analyst-options table.analyst-options__table.is-side thead th:first-child { text-align: left; }
+.analyst-panel-v2 .analyst-options table.analyst-options__table.is-side tbody th, .analyst-options table.analyst-options__table.is-side tbody th { background: none; }
+.analyst-options table.analyst-options__table tr.is-subject :is(th, td) { background: #eff6ff; }
+@container (max-width: 760px) { :is(.analyst-options__example-grid, .analyst-options__cards) { grid-template-columns: minmax(0, 1fr); } }

@@ -32,8 +32,12 @@ const MARKETS = {
   copper: { names: ['Copper', 'Dr\\. Copper', 'Copper Spot Price'], instrument: 'copper' },
   wti: { names: ['WTI', 'WTIC', 'Crude Oil', 'Crude', 'Oil'], instrument: 'wti' },
   brent: { names: ['Brent', 'Brent Crude', 'Brent Crude Oil', 'Brent Oil'], instrument: 'brent' },
+  natgas: { names: ['Natural Gas', 'Nat Gas', 'NatGas', 'NATGAS'], instrument: 'natgas' },
   bitcoin: { names: ['Bitcoin', 'BTC', '₿TC', 'BTC-USD', 'BTCUSD'], instrument: 'bitcoin' },
   ethereum: { names: ['Ethereum', 'Ether', 'ETH', 'ETH-USD', 'ETHUSD'], instrument: 'ethereum' },
+  solana: { names: ['Solana', 'SOL', 'SOL-USD', 'SOLUSD'], instrument: 'solana' },
+  // "Ripple" is left out: it is also an ordinary word (ripple effect).
+  xrp: { names: ['XRP', 'XRP-USD', 'XRPUSD'], instrument: 'xrp' },
   sp500: { names: ['SPX', 'S&P 500', 'S&P500', 'SP500', 'S&P'], instrument: 'sp500' },
   nasdaq100: { names: ['NDX', 'Nasdaq-100', 'Nasdaq 100', 'NASDAQ-100'], instrument: 'nasdaq100' },
   ust2y: { names: ['UST 2yr', 'UST 2-year', 'UST2Y', '2yr', '2-year', 'two-year', '2-Year Treasury'], instrument: 'ust2y', yield: true },
@@ -54,15 +58,15 @@ const DOLLAR_PAIRS = ['JPY', 'YEN', 'CAD', 'CHF', 'CNY', 'CNH', 'MXN'].flatMap((
 // ETFs and currency pairs that track a market. Their levels are in their own units, so they are kept
 // with the ticker and never compared with the market's own price.
 const PROXIES = {
-  GLD: 'gold', IAU: 'gold', SLV: 'silver', CPER: 'copper', USO: 'wti', BNO: 'brent', IBIT: 'bitcoin', BITO: 'bitcoin',
-  ETHA: 'ethereum', ETHE: 'ethereum', SPY: 'sp500', QQQ: 'nasdaq100', SHY: 'ust2y', IEF: 'ust10y', TLT: 'ust30y', UUP: 'usd',
+  GLD: 'gold', IAU: 'gold', SLV: 'silver', CPER: 'copper', USO: 'wti', BNO: 'brent', UNG: 'natgas', IBIT: 'bitcoin', BITO: 'bitcoin',
+  ETHA: 'ethereum', ETHE: 'ethereum', BSOL: 'solana', XRPC: 'xrp', SPY: 'sp500', QQQ: 'nasdaq100', SHY: 'ust2y', IEF: 'ust10y', TLT: 'ust30y', UUP: 'usd',
   ...Object.fromEntries(DOLLAR_PAIRS.map(([pair]) => [pair, 'usd'])),
 };
 // Price-ETF positions move opposite to the yield the market settles on; dollar-second pairs, opposite to the dollar.
 const INVERSE_PROXIES = new Set(['SHY', 'IEF', 'TLT', ...DOLLAR_PAIRS.filter(([, inverse]) => inverse).map(([pair]) => pair)]);
 // Named instruments that end the previous market's scope in a sentence.
-const OTHER_NAMES = ['KOSPI', 'Nikkei', 'VIX', 'VXN', 'MOVE', 'Russell', 'IWM', 'RUT', 'Natural Gas', 'NATGAS',
-  'UNG', 'Yen', 'Euro', 'Pound', 'Swiss', 'Semis', 'Semiconductors', 'Software', 'Shipping', 'Gold Miners', 'Silver Miners',
+const OTHER_NAMES = ['KOSPI', 'Nikkei', 'VIX', 'VXN', 'MOVE', 'Russell', 'IWM', 'RUT',
+  'Yen', 'Euro', 'Pound', 'Swiss', 'Semis', 'Semiconductors', 'Software', 'Shipping', 'Gold Miners', 'Silver Miners',
   'Copper Miners', 'Oil Services', 'Refiners', 'Treasury Yield', 'Treasury Yields', 'Bond Yields', 'Yield Curve', 'curve', 'HYG', 'LQD',
   'PFIX'];
 // Capitalised words that are vocabulary, not instruments.
@@ -239,6 +243,37 @@ function contextFor(statement, market) {
     .replace(SHOW_TIMES, '').replace(/\s+([.,;:])(?=\s|$)/g, '$1').replace(list ? /[\s,;:.–—-]+$/ : /[\s,;:–—-]+$/, '');
   return excerptOf(text.charAt(0).toUpperCase() + text.slice(1));
 }
+
+// CPI and GDP are read against a forecast, not a price, so no instrument names them. Their notes are the statements
+// about the subject itself (user-specified 2026-12-01): inflation for CPI; growth, productivity and the labour
+// market for GDP. Acronyms match as printed; a bare "growth" counts only in an economy-wide phrasing, never a
+// company's or a style's ("earnings growth", "Growth vs Value"), and a store's productivity or a fund's name is neither.
+const TOPICS = {
+  cpi: { caps: /(?<![\w$])(?:CPI|PCE|PPI)(?!\w)/,
+    words: /\b(?:inflation|disinflation|deflation|reflation|stagflation|consumer\s+prices?\b|price\s+pressures?\b)(?!\s+(?:ETF|Fund)\b)/i },
+  gdp: { caps: /(?<![\w$])(?:GDP|GDI|NFP|ISM|PMIs?|JOLTS)(?!\w)/,
+    words: new RegExp([
+      String.raw`\b(?:(?<!\b(?:unit|store|sales)\s+)productivity(?!\s+(?:programs?|initiatives?|savings|gains\s+at)\b)|slowdown\b|unemployment|jobless\s+claims|payrolls?|labou?r\s+market|jobs\s+report|employment\s+report|retail\s+sales|industrial\s+production|consumer\s+spending|recession)`,
+      String.raw`\b(?:economic|real|nominal|US|U\.S\.|global|domestic|world|GDP|China|Chinese|European|Eurozone|Japanese|jobs?|employment|payroll|wage|consumption|output)\s+growth\b`,
+      String.raw`(?<!\b(?:earnings|revenue|sales|EPS|profit|margin|dividend|user|subscriber|unit|organic|loan|top-line|cloud|AI|capex|order|bookings)\s+)\bgrowth\s*(?:is\s+|was\s+|has\s+)?(?:slow|accelerat|decelerat|re-?accelerat|scare|outlook|cycle|nowcast|forecast|expectations|data\b|(?:and|&|\/)\s*inflation)`,
+      String.raw`\binflation\s*(?:and|&|\/)\s*growth\b`,
+    ].join('|'), 'i') },
+};
+const onTopic = (topic, text) => TOPICS[topic].caps.test(text) || TOPICS[topic].words.test(text);
+/** The part of a statement about a topic: every clause from the first to the last that speaks of it. */
+function topicContext(statement, topic) {
+  const parts = statement.split(CLAUSE_BREAK);
+  let first = -1;
+  let last = -1;
+  for (let index = 0; index < parts.length; index += 2) {
+    if (!onTopic(topic, parts[index])) continue;
+    if (first < 0) first = index;
+    last = index;
+  }
+  const kept = first < 0 ? statement : parts.slice(first, last + 1).map((part, index) => (index % 2 ? part.replace(/^\s+\.\s+$/, '. ') : part)).join('');
+  const text = kept.replace(SHOW_TIMES, '').replace(/\s+([.,;:])(?=\s|$)/g, '$1').replace(/[\s,;:–—-]+$/, '');
+  return excerptOf(text.charAt(0).toUpperCase() + text.slice(1));
+}
 const titleCase = (word) => word ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word;
 
 /**
@@ -413,6 +448,12 @@ function extractFromText(text, { product, references = {} } = {}) {
         instrumentLabel: item.label || (item.fit === 'proxy' ? item.ticker : null), product, excerpt: excerptOf(statement), kind: 'mention' });
     }
     for (const finding of findings.slice(first)) finding.context = contextFor(statement, finding.market);
+    // A statement about inflation, or about growth and jobs, is a note for CPI or GDP.
+    for (const topic of LEVELS_ROW.test(statement) ? [] : Object.keys(TOPICS)) {
+      if (!onTopic(topic, statement)) continue;
+      findings.push({ market: topic, fit: 'exact', instrument: null, instrumentLabel: null, product, excerpt: excerptOf(statement), kind: 'mention',
+        context: topicContext(statement, topic) });
+    }
   });
   return findings;
 }
@@ -481,8 +522,8 @@ function structuredFindings(snapshot, product, { riskRangeTickers = {} } = {}) {
   const findings = [];
   if (product === 'early-look') {
     // "Our Levels": immediate-term Risk Ranges with the TREND in brackets.
-    const tickers = { UST10Y: 'ust10y', UST2Y: 'ust2y', UST30Y: 'ust30y', GOLD: 'gold', SILVER: 'silver', COPPER: 'copper', WTIC: 'wti', BRENT: 'brent',
-      SPX: 'sp500', COMPQ: 'nasdaq100', NDX: 'nasdaq100', USD: 'usd', BTC: 'bitcoin', BITCOIN: 'bitcoin', ETH: 'ethereum' };
+    const tickers = { UST10Y: 'ust10y', UST2Y: 'ust2y', UST30Y: 'ust30y', GOLD: 'gold', SILVER: 'silver', COPPER: 'copper', WTIC: 'wti', BRENT: 'brent', NATGAS: 'natgas',
+      SPX: 'sp500', COMPQ: 'nasdaq100', NDX: 'nasdaq100', USD: 'usd', BTC: 'bitcoin', BITCOIN: 'bitcoin', ETH: 'ethereum', SOL: 'solana', XRP: 'xrp' };
     for (const [name, row] of Object.entries(data)) {
       const ticker = (name.match(/\(([A-Z0-9/]+)\)\s*$/) || [])[1] || name.trim();
       const market = tickers[ticker];
@@ -497,7 +538,7 @@ function structuredFindings(snapshot, product, { riskRangeTickers = {} } = {}) {
     }
   }
   if (product === 'crypto-quant') {
-    for (const [ticker, market] of [['BTC', 'bitcoin'], ['ETH', 'ethereum']]) {
+    for (const [ticker, market] of [['BTC', 'bitcoin'], ['ETH', 'ethereum'], ['SOL', 'solana'], ['XRP', 'xrp']]) {
       const row = data.cryptos?.[ticker];
       const low = Number(row?.buyTrade);
       const high = Number(row?.sellTrade);
@@ -553,15 +594,19 @@ function compare(price, levelValue) {
  * snapshots: { [productKey]: snapshot } for the market date.
  * references: { [instrument]: number } live prices (yields in percent) for checking printed levels.
  * prices: { [marketId]: number } the price each Alpha Code is compared with.
+ * latestEditions: { [productKey]: snapshot } the newest edition received of a product with none for the market date.
  */
 function buildMorningResearch({ snapshots = {}, marketDate = null, references = {}, prices = {}, riskRangeTickers = {},
-  publishedAt = () => null } = {}) {
+  publishedAt = () => null, latestEditions = {} } = {}) {
   const products = PRODUCTS.map(({ key, label }) => {
     const snapshot = snapshots[key];
     const current = snapshot && (!marketDate || snapshot.date === marketDate);
     // The email the product was read from, so its Source can show the original.
     const messageId = current ? snapshot.gmailMessageId || snapshot.sourceMessageId || null : null;
-    return { key, label, date: snapshot?.date || null, publishedAt: current ? publishedAt(snapshot) : null, messageId, status: current ? 'read' : 'missing' };
+    // Dates the product in Sources only; its contents stay out of today's findings.
+    const earlier = !current && marketDate && latestEditions[key]?.date < marketDate ? latestEditions[key] : null;
+    return { key, label, date: snapshot?.date || null, publishedAt: current ? publishedAt(snapshot) : null, messageId, status: current ? 'read' : 'missing',
+      ...(earlier ? { latestEdition: publishedAt(earlier) || earlier.date } : {}) };
   });
   const findings = [];
   for (const product of products) {
@@ -610,4 +655,4 @@ function buildMorningResearch({ snapshots = {}, marketDate = null, references = 
 // ETF tickers to quote; currency pairs have no price feed, so their levels are never kept.
 const PROXY_TICKERS = Object.keys(PROXIES).filter((ticker) => !DOLLAR_PAIRS.some(([pair]) => pair === ticker));
 
-module.exports = { PRODUCTS, PROXY_TICKERS, buildMorningResearch, contextFor, extractFromText, positionFindings, structuredFindings, statements };
+module.exports = { PRODUCTS, PROXY_TICKERS, buildMorningResearch, contextFor, extractFromText, positionFindings, structuredFindings, statements, topicContext };

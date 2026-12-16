@@ -2,24 +2,25 @@ _config_version: 39
 timezone: America/Los_Angeles
 
 model:
-  default: gpt-6.1-sol
-  provider: openai-codex
-  base_url: https://chatgpt.com/backend-api/codex
-  api_mode: codex_responses
+  default: claude-opus-5-5
+  provider: anthropic
 
-# Use Tim's Codex subscription for the primary model. Preserve the existing
-# separately billed OpenAI API Luna fallback and its isolated credential.
+# Claude Opus 5.5 on the Anthropic API is the primary model; its key is
+# ANTHROPIC_API_KEY in the isolated profile's .env, outside Git. Tim's Codex
+# subscription (GPT-6.1 Sol) stays as the fallback for Anthropic outages.
 fallback_providers:
-  - provider: openai-api
-    model: gpt-5.6-luna
+  - provider: openai-codex
+    model: gpt-6.1-sol
+    base_url: https://chatgpt.com/backend-api/codex
+    api_mode: codex_responses
 
 agent:
   gateway_timeout: 1800
   api_max_retries: 3
-  # Reviews synthesize server-verified facts; reserve maximum-effort reasoning
-  # for an explicitly requested deep investigation rather than every tool turn.
-  reasoning_effort: high
-  service_tier: fast
+  # Reviews synthesize server-verified facts, so Opus 5.5 runs at its default
+  # medium effort and standard speed; fast mode doubles the token price.
+  reasoning_effort: medium
+  service_tier: normal
   tool_use_enforcement: auto
   task_completion_guidance: false
   parallel_tool_call_guidance: false

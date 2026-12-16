@@ -130,6 +130,7 @@ function productsPayload({
       'bitcoin-trend-tracker': { status, date: '2026-07-29' },
       'momo-tracker': { status, date: '2026-07-29' },
       'signal-strength': { status, date: '2026-07-29' },
+      // A stored row for the retired short list; the panel never lists it.
       'signal-strength-shorts': { status, date: '2026-07-29' },
       'portfolio-solutions': { status, date: '2026-07-29' },
       'the-macro-show': { status, date: '2026-07-29' },
@@ -581,7 +582,7 @@ describe('SystemReadinessPanel', () => {
     const productsList = screen.getByRole('list', {
       name: 'Hedgeye products pulled by the dashboard',
     });
-    expect(within(productsList).getAllByText('Closed')).toHaveLength(15);
+    expect(within(productsList).getAllByText('Closed')).toHaveLength(14);
   });
 
   test('puts attention product reasons behind a second disclosure', async () => {
@@ -669,7 +670,7 @@ describe('SystemReadinessPanel', () => {
       name: 'Expand AI checklist',
     }));
     const aiChecklist = screen.getByRole('list', { name: 'AI checklist' });
-    expect(within(aiChecklist).getAllByText('2026-07-29')).toHaveLength(2);
+    expect(within(aiChecklist).getAllByText('2026-07-29')).toHaveLength(3);
   });
 
   test('shows the exact Analyst issue in the expanded checklist', async () => {

@@ -154,6 +154,8 @@ const USD_INDEX_BIAS = {
   source: 'Early Look',
 };
 
+afterEach(() => jest.useRealTimers());
+
 describe('Exception-First header', () => {
   test('renders published arrows and ranges across every asset table independently of quote availability', () => {
     const reading = { ...USD_INDEX_BIAS, lrr: 10.53, hrr: 20.81,
@@ -278,7 +280,7 @@ describe('Exception-First header', () => {
       'XLK', 'XLC', 'XLY', 'XLF', 'XLV', 'XLI', 'XLE', 'XLB', 'XLP', 'XLU', 'VNQ',
       'STOXX600', 'SX5E', 'FTSE', 'DAX', 'CAC', 'FTSEMIB', 'IBEX', 'SMI',
       'N225', 'HSI', 'CSI300', 'NIFTY50', 'SSEC', 'KOSPI', 'TAIEX', 'AXJO', 'JKSE', 'KLSE',
-      'CRB', 'CL', 'BZ', 'NG', 'RB', 'GC', 'HG', 'SI', 'PL', 'PA', 'ZC', 'ZW', 'ZS',
+      'CRB', 'CL', 'BZ', 'NG', 'RB', 'GC', 'SI', 'HG', 'PL', 'PA', 'ZC', 'ZW', 'ZS',
       'UST2Y', 'UST10Y', 'UST30Y', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s',
       'OAT10Y', 'BTP10Y', 'ACGB10Y', 'CAN10Y', 'KTB10Y', 'IG_OAS', 'HY_OAS',
       'BTC', 'ETH', 'BNB', 'XRP', 'SOL', 'ADA', 'DOGE', 'LINK', 'TRX',
@@ -290,7 +292,7 @@ describe('Exception-First header', () => {
         ['SPX', 'RSP', 'MID', 'RUT', 'NDX', 'SMH', 'XLF', 'VNQ'],
         ['STOXX600', 'SX5E', 'FTSE', 'DAX', 'CAC', 'FTSEMIB', 'IBEX', 'SMI'],
         ['N225', 'HSI', 'CSI300', 'NIFTY50', 'KOSPI', 'TAIEX', 'AXJO', 'JKSE'],
-        ['CRB', 'CL', 'BZ', 'NG', 'GC', 'HG', 'SI', 'ZC', 'ZS'],
+        ['CRB', 'CL', 'BZ', 'NG', 'GC', 'SI', 'HG', 'ZC', 'ZS'],
         ['UST2Y', 'UST10Y', 'UST30Y', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s', 'IG_OAS', 'HY_OAS'],
         ['BTC', 'ETH', 'BNB', 'XRP', 'SOL', 'ADA', 'DOGE', 'LINK', 'TRX'],
       ]);
@@ -475,14 +477,17 @@ describe('Exception-First header', () => {
     expect(row).toHaveClass('is-refresh-delayed');
     expect(within(row).getByText('21.5')).toBeInTheDocument();
     const marker = within(row).getByRole('button', { name: /Refresh delayed · last verified/i });
-    expect(marker).toHaveTextContent('D');
+    // Its retained close is older than the previous session: a red C.
+    expect(marker).toHaveTextContent('C');
     expect(marker).toHaveAccessibleName(expect.stringContaining(CURRENT_VIX.asOf));
     expect(marker).not.toHaveAccessibleName(expect.stringContaining(lastVerifiedAt));
     expect(within(row).queryByText('NO LIVE SERIES')).not.toBeInTheDocument();
   });
 
   test('marks a Yahoo Nasdaq quote delayed immediately and preserves its observation time', () => {
-    const now = Date.now();
+    // Mid-session on a trading day: once the market is shut the marker is C, not D.
+    const now = Date.parse('2026-12-15T17:00:00Z');
+    jest.useFakeTimers({ now });
     const nasdaq = {
       symbol: 'NDX',
       name: 'Nasdaq 100',
@@ -888,7 +893,7 @@ describe('Exception-First header', () => {
 
     const spxRow = within(usSection).getByRole('row', { name: /S&P 500/ });
     const spxCells = within(spxRow).getAllByRole('cell');
-    ['S&P 500', '7,464D', '1.25%', '2.50%', '3.50%', '9.75%', '12.25%', '0.00%', '22.75%'].forEach((value, index) => {
+    ['S&P 500', '7,464C', '1.25%', '2.50%', '3.50%', '9.75%', '12.25%', '0.00%', '22.75%'].forEach((value, index) => {
       expect(spxCells[index]).toHaveTextContent(value);
     });
     expect(spxCells[2]).toHaveClass('is-positive');
@@ -904,7 +909,7 @@ describe('Exception-First header', () => {
     expect(spxCells[1]).toHaveAttribute('data-quote-status', 'delayed');
     expect(within(spxCells[1]).getByRole('button', {
       name: /Yahoo Finance · Delayed · Jul 16, 2026/,
-    })).toHaveTextContent('D');
+    })).toHaveTextContent('C');
 
     const marketBackdropStatus = onDashboardStatusChange.mock.calls.at(-1)[0]
       .find(({ id }) => id === 'market-backdrop');
@@ -1093,7 +1098,7 @@ describe('Exception-First header', () => {
       .getByRole('row', { name: /2s10s Curve/ });
     const cells = within(row).getAllByRole('cell');
     expect(cells.map((cell) => cell.textContent)).toEqual([
-      '2s10s Curve', '-42.5D', '2.75%D', '8.70%', '11.64%',
+      '2s10s Curve', '-42.5C', '2.75%D', '8.70%', '11.64%',
       '15.51%', '27.25%', '5.13%', '9.57%',
     ]);
     expect(cells[2]).toHaveClass('is-positive');
@@ -1131,7 +1136,7 @@ describe('Exception-First header', () => {
     const row = within(screen.getByRole('region', { name: 'Rates' }))
       .getByRole('row', { name: /Germany 10Y/ });
     expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
-      'Germany 10Y', '2.970D', '—', '—', '—', '—', '—', '—', '—',
+      'Germany 10Y', '2.970C', '—', '—', '—', '—', '—', '—', '—',
     ]);
   });
 

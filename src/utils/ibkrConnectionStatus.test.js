@@ -87,28 +87,28 @@ describe('getIbkrConnectionDisplay', () => {
 describe('getPreferredIbkrAccount', () => {
   it('keeps an explicit saved account when it is available', () => {
     const result = getPreferredIbkrAccount(
-      { ibkr: { accounts: ['U25465536', 'U25779973'] } },
-      'U25465536',
+      { ibkr: { accounts: ['U33334444', 'U11112222'] } },
+      'U33334444',
     );
-    expect(result).toBe('U25465536');
+    expect(result).toBe('U33334444');
   });
 
   it('keeps an explicit saved account through a transient discovery gap', () => {
     const result = getPreferredIbkrAccount(
-      { ibkr: { accounts: ['U25465536'] } },
-      'U25779973',
+      { ibkr: { accounts: ['U33334444'] } },
+      'U11112222',
     );
-    expect(result).toBe('U25779973');
+    expect(result).toBe('U11112222');
   });
 
   it('prefers the streamed portfolio account when there is no explicit saved selection', () => {
     const result = getPreferredIbkrAccount({
       ibkr: {
-        accounts: ['U25465536', 'U25779973'],
-        sidecar: { stream: { portfolio_account: 'U25779973' } },
+        accounts: ['U33334444', 'U11112222'],
+        sidecar: { stream: { portfolio_account: 'U11112222' } },
       },
     });
-    expect(result).toBe('U25779973');
+    expect(result).toBe('U11112222');
   });
 });
 
@@ -173,18 +173,18 @@ describe('getPortfolioSidebarBanner', () => {
 
   it('returns empty banner for connected account with no positions', () => {
     const result = getPortfolioSidebarBanner({
-      portfolioData: { dataSource: 'ibkr_api', empty: true, accountId: 'U25779973' },
-      selectedAccount: 'U25779973',
+      portfolioData: { dataSource: 'ibkr_api', empty: true, accountId: 'U11112222' },
+      selectedAccount: 'U11112222',
     });
     expect(result?.type).toBe('empty');
-    expect(result?.message).toMatch(/U25779973/);
+    expect(result?.message).toMatch(/U11112222/);
     expect(result?.message).not.toMatch(/Connect IB Gateway/);
   });
 
   it('returns null when connected with holdings', () => {
     const result = getPortfolioSidebarBanner({
       portfolioData: { dataSource: 'ibkr_api', empty: false },
-      selectedAccount: 'U25465536',
+      selectedAccount: 'U33334444',
     });
     expect(result).toBeNull();
   });
@@ -192,7 +192,7 @@ describe('getPortfolioSidebarBanner', () => {
   it('does not treat ibkr_api empty as offline', () => {
     const result = getPortfolioSidebarBanner({
       portfolioData: { dataSource: 'ibkr_api', empty: true },
-      selectedAccount: 'U25779973',
+      selectedAccount: 'U11112222',
     });
     expect(result?.type).toBe('empty');
   });
@@ -241,11 +241,11 @@ describe('getIbkrPortfolioStatusDot dependency aggregation', () => {
         source: 'ibkr_interest_validation',
         available: true,
         accountMatched: true,
-        requestedAccount: 'U25779973',
+        requestedAccount: 'U11112222',
         generatedAt: new Date(now).toISOString(),
         modelStatus: 'learning',
       },
-      selectedAccount: 'U25779973',
+      selectedAccount: 'U11112222',
       now,
     });
 
@@ -267,7 +267,7 @@ describe('getIbkrPortfolioStatusDot dependency aggregation', () => {
       source: 'ibkr_interest_validation',
       available: true,
       accountMatched: true,
-      requestedAccount: 'U25779973',
+      requestedAccount: 'U11112222',
       generatedAt: new Date(now).toISOString(),
       modelStatus: 'validated',
     };
@@ -282,7 +282,7 @@ describe('getIbkrPortfolioStatusDot dependency aggregation', () => {
         portfolioData: livePortfolio(),
         loading: false,
         interestValidation,
-        selectedAccount: 'U25779973',
+        selectedAccount: 'U11112222',
         now,
       });
       expect(status.sources.find((source) => source.id === 'interest-validation'))
@@ -303,7 +303,7 @@ describe('getIbkrPortfolioStatusDot dependency aggregation', () => {
       loading: false,
       interestValidation: null,
       interestValidationLoading: true,
-      selectedAccount: 'U25779973',
+      selectedAccount: 'U11112222',
       now: Date.now(),
     });
 

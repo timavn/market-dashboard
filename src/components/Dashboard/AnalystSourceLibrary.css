@@ -91,6 +91,13 @@
 .analyst-source-upload:hover:not(:disabled) { background: #f8f9fb; }
 .analyst-source-upload:disabled { opacity: 0.65; cursor: default; }
 .analyst-source-upload small { grid-column: 1 / -1; color: #7b8795; font-size: 7px; }
+.analyst-source-paste { display: grid; gap: 6px; margin-top: 8px; }
+.analyst-source-paste textarea { box-sizing: border-box; width: 100%; min-height: 96px; padding: 8px; resize: vertical; color: #172033; background: #fff;
+  border: 1px solid #cfd9e3; border-radius: 0; font: inherit; line-height: 1.45; }
+.analyst-source-paste textarea:focus-visible, .analyst-source-paste button:focus-visible { outline: 2px solid #647185; outline-offset: -2px; }
+.analyst-source-paste button { justify-self: center; padding: 5px 12px; color: #465469; background: #fff; border: 1px solid #cfd9e3; border-radius: 0; font: inherit; cursor: pointer; }
+.analyst-source-paste button:hover:not(:disabled) { background: #f8f9fb; }
+.analyst-source-paste button:disabled { opacity: 0.55; cursor: default; }
 .analyst-source-imports { margin-top: 16px; }
 .analyst-source-imports h3 { margin: 0; padding: 5px 7px; background: #eef0f3; border: 1px solid #d6dee6; font-size: 8px; font-weight: 700; }
 .analyst-source-imports > p { padding: 0 7px; color: #7b8795; }

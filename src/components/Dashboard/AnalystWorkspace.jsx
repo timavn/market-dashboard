@@ -6,6 +6,7 @@ import { Message, SourceLibrary } from './AnalystConversationPanel';
 import { useSurfaceActivity } from '../common/PersistentSurface';
 import { PortfolioResearchUpdates, PortfolioReviewPlaceholder } from './AnalystPortfolioBrief';
 import AnalystInbox from './AnalystInbox';
+import { MarketDataService } from '../../services/api/marketDataService';
 import { safeResearchUrl } from '../../utils/researchSourceUrl';
 import useAnalystInbox from '../../hooks/useAnalystInbox';
 import { balanceReviewMessages } from './balanceReviewPresentation';
@@ -22,14 +23,20 @@ import { hydrateAnalystCapturedCitations } from '../../services/analyst/analystC
 import useAnalystCapturedHistory from '../../hooks/useAnalystCapturedHistory';
 import useAnalystReportContainment from '../../hooks/useAnalystReportContainment';
 
+// The display name from the central security record, per ticker; null when it has none.
+const loadSecurityNames = symbols => MarketDataService.getSecurityRecords(symbols, { fields: 'identity' }).then(result => Object.fromEntries(symbols.map(symbol => {
+  const identity = result?.rows?.[symbol]?.identity || {};
+  const field = [identity.displayName, identity.name].find(item => item?.status === 'available' && typeof item.value === 'string' && item.value.trim());
+  return [symbol, field ? field.value.trim() : null];
+})));
 const loadHorizonStats = symbols => api.request(`/horizon-stats?symbols=${encodeURIComponent(symbols.join(','))}`).then(result => result.rows || {});
 
-const reviews = [['portfolio-review', 'Portfolio Review'], ['prediction-markets-review', 'Predictive Markets Review']];
+const reviews = [['portfolio-review', 'Portfolio Review'], ['prediction-markets-review', 'Predictive Markets Review'], ['daily-review', 'Daily Review'], ['portfolio-audit', 'Portfolio Audit'], ['options-review', 'Options Review']];
 // Balance Review is retired into Portfolio Review. Saved Balance chats stay
 // readable and deletable, but cannot be launched or refreshed.
 const retiredReviewKinds = ['balance-review'];
 const isReviewKind = kind => reviews.some(([review]) => review === kind) || retiredReviewKinds.includes(kind);
-const sourcesAnchoredReview = kind => ['portfolio-review', 'prediction-markets-review'].includes(kind);
+const sourcesAnchoredReview = kind => ['portfolio-review', 'prediction-markets-review', 'daily-review', 'portfolio-audit', 'options-review'].includes(kind);
 // Dated Analyst chats are filed under the user's Pacific calendar day.
 const pacificDay = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -104,8 +111,11 @@ const balancePrimaryReady = conversation => {
 // Landing actions keep the review titles as accessible names; the visible
 // labels are shorter and the shortcut keys work while focus is in the panel.
 const landingActions = [
-  { kind: 'portfolio-review', label: 'Portfolio review', key: 'P' },
-  { kind: 'prediction-markets-review', label: 'Predictive markets', key: 'M' },
+  { kind: 'portfolio-review', label: 'Portfolio Review', key: 'P' },
+  { kind: 'daily-review', label: 'Daily Review', key: 'D' },
+  { kind: 'options-review', label: 'Options Review', key: 'O' },
+  { kind: 'prediction-markets-review', label: 'Predictive Markets', key: 'M' },
+  { kind: 'portfolio-audit', label: 'Portfolio Audit', key: 'A' },
 ];
 const landingTabs = [['chats', 'Chats'], ['inbox', 'Inbox'], ['sources', 'Sources']];
 const ResponseDots = ({ phase, since }) => <div className={`analyst-running-dots${phase ? ' has-phase' : ''}`} role="status" aria-label="Response running" aria-description={phase}><AnalystSpinner size={18} elapsed since={since} />{phase && <small className="sr-only">{phase}</small>}</div>;
@@ -138,7 +148,8 @@ const SidebarStatus = ({ row, conversation, starting, deleting }) => {
     : balanceReady ? sidebarCountLabel({ ...conversation, message_count: undefined })
       : phase || (loading ? 'Responding…' : sidebarCountLabel(row));
   return <small>{loading
-    ? <AnalystSpinner size={10} className="analyst-conversation-running-icon" text={label} elapsed since={row.activeTurn?.created_at} />
+    // A delete is quick: the ring alone, no seconds counting beside them.
+    ? <AnalystSpinner size={10} className="analyst-conversation-running-icon" text={label} elapsed={!deleting} since={row.activeTurn?.created_at} />
     : <span className="analyst-conversation-status-text">{label}</span>}</small>;
 };
 // Retain navigation through API restarts, without retaining report, source, or
@@ -172,6 +183,13 @@ const verifiedMissing = error => ['ANALYST_CONVERSATION_NOT_FOUND', 'ANALYST_CON
 const recoverableRead = error => transientReadError(error) || (error.code === 'HTTP_404' && !error.serverCode);
 const recoveryDelay = attempt => Math.min(1000 * 2 ** attempt, 15_000);
 const EVENT_SOURCE_CLOSED = 2;
+// Saved turn errors end by offering a retry; the note's own Retry already does.
+const responseFailureLabel = error => String(error || '').replace(/\s*Retry is available\.?\s*$/i, '') || 'Response interrupted.';
+const sendFailureLabel = error => {
+  if (error.code === 'ANALYST_STARTING') return 'Not sent · Analyst connecting';
+  if (error.code === 'ANALYST_REQUEST_TIMEOUT') return 'Not sent · Timed out';
+  return error.code ? `Not sent · ${error.message}` : 'Not sent · Analyst unreachable';
+};
 // A repeated click must land on the disabled row being deleted, never on the row below it.
 const DELETE_ROW_HOLD_MS = 1000;
 // An Inbox Source docks in the empty space left of the Analyst window when there is room for it.
@@ -291,19 +309,20 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
     const card = citationAnchor.closest('.analyst-inbox-finding');
     card?.setAttribute('data-cited', '');
     // A docked popover sits centered beside the Analyst window, no taller than it, and ignores scrolling:
-    // to its right when there is room (user-specified 2026-11-18), else to its left.
+    // in the open space to its left when there is room (user-specified 2026-12-11; it was the right side
+    // from 2026-11-18), else to its right. It never covers the card it belongs to.
     const dock = () => {
       const analyst = surface.parentElement.getBoundingClientRect();
       const gap = 12;
       const margin = 8;
       const right = Math.min(DOCKED_SOURCE_WIDTH, window.innerWidth - analyst.right - gap - margin);
       const left = Math.min(DOCKED_SOURCE_WIDTH, analyst.left - gap - margin);
-      const onRight = right >= DOCKED_SOURCE_MIN_WIDTH;
-      const width = onRight ? right : left;
+      const onLeft = left >= DOCKED_SOURCE_MIN_WIDTH;
+      const width = onLeft ? left : right;
       if (width < DOCKED_SOURCE_MIN_WIDTH) return false;
       surface.classList.add('is-docked');
       surface.style.width = `${width}px`;
-      surface.style.left = `${onRight ? analyst.right + gap : analyst.left - gap - width}px`;
+      surface.style.left = `${onLeft ? analyst.left - gap - width : analyst.right + gap}px`;
       surface.style.maxHeight = `${analyst.height}px`;
       surface.style.top = `${analyst.top + (analyst.height - surface.offsetHeight) / 2}px`;
       return true;
@@ -385,8 +404,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
   const pendingRequest = useRef(saved('outbox', null));
   const recoveredRequests = useRef(new Set());
   const recoveryReads = useRef(new Map());
-  const [requestRecoveryFailed, setRequestRecoveryFailed] = useState(null);
-  const [confirmingRequest, setConfirmingRequest] = useState(false);
+  const [sendNote, setSendNote] = useState(null);
   const followReply = useRef(false);
   const removed = useRef(new Set());
   // Rows the user is deleting. Only the trash button adds to this set.
@@ -585,6 +603,10 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
                 });
                 return next;
               });
+              // The full list leaves out a saved row only once it is archived or
+              // deleted, or before a fresh acceptance lands. Its own read tells
+              // which, and only that answer evicts it.
+              if (!query) outstanding.forEach(row => { if (!deleting.current.has(row.id)) void load(row.id).catch(() => {}); });
               setHistoryReadFailed(false);
               setHistoryError('');
               // A search result is not a complete history snapshot.
@@ -614,7 +636,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
       }
     })();
     return entry.promise;
-  }, [query, read, rememberSidebar]);
+  }, [query, read, rememberSidebar, load]);
   const listRef = useRef(list);
   listRef.current = list;
   useEffect(() => {
@@ -959,9 +981,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
       if (removed.current.has(id)) return;
       if (deletedByEvent.current.has(id)) { await deleted(); return; }
       if (wasSelected && navigation.current === nav) choose(id);
-      setDeleteErrors(old => ({ ...old, [id]: stillSaved
-        ? 'Couldn’t delete the conversation. It’s still saved. Try again.'
-        : 'Couldn’t confirm deletion. Try again.' }));
+      setDeleteErrors(old => ({ ...old, [id]: stillSaved ? 'Not deleted' : 'Delete unconfirmed' }));
     } finally {
       deleting.current.delete(id);
       deletedByEvent.current.delete(id);
@@ -975,7 +995,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
     if (!accepted?.id) return;
     update(accepted);
     receiveSidebar(accepted);
-    setRequestRecoveryFailed(current => current?.requestId === request.requestId ? null : current);
+    setSendNote(current => current?.requestId === request.requestId ? null : current);
     if (pendingRequest.current?.requestId === request.requestId) { pendingRequest.current = null; save('outbox', null); }
     if (selectedRef.current === request.conversationId) setError('');
     const key = request.conversationId || 'landing';
@@ -1018,30 +1038,30 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
     recoveryReads.current.set(request.requestId, read);
     return read;
   }, [forget]);
-  const settleMissingRequest = useCallback(request => {
-    setRequestRecoveryFailed(current => current?.requestId === request.requestId ? null : current);
-    if (selectedRef.current === request.conversationId) setError('The message was not accepted. Retry.');
-  }, []);
-  const failRequestConfirmation = useCallback(request => {
-    setRequestRecoveryFailed(request);
-    if (selectedRef.current === request.conversationId) {
-      setError('Couldn’t confirm whether the message was accepted. Retry confirmation.');
+  // A message that did not go through is an unsent draft: it goes back in the
+  // composer with its reason, and sending it again reuses its request ID, so
+  // the server returns the original if it did arrive.
+  const noteUnsent = useCallback((request, label) => {
+    const key = request.conversationId || 'landing';
+    if (!draftsRef.current[key]?.trim()) {
+      const next = { ...draftsRef.current, [key]: request.text };
+      draftsRef.current = next; setDrafts(next); save('drafts', next);
     }
+    setSendNote({ ...request, label, separate: draftsRef.current[key].trim() !== request.text });
   }, []);
-  const confirmRequest = async request => {
-    if (confirmingRequest) return;
-    setConfirmingRequest(true);
-    const nav = navigation.current;
-    try {
-      const accepted = await recoverRequest(request);
-      if (accepted) receiveSubmission(request, accepted, nav);
-      else settleMissingRequest(request);
-    } catch { failRequestConfirmation(request); }
-    finally { setConfirmingRequest(false); }
-  };
+  const settleMissingRequest = useCallback(request => {
+    noteUnsent(request, 'Not sent');
+    // Say so once. The request ID stays for a late arrival, without reopening
+    // this on every reload or restoring a draft the user has since cleared.
+    if (pendingRequest.current?.requestId === request.requestId) {
+      pendingRequest.current = { ...pendingRequest.current, settled: true };
+      save('outbox', pendingRequest.current);
+    }
+  }, [noteUnsent]);
+  const failRequestConfirmation = useCallback(request => noteUnsent(request, 'Delivery unconfirmed'), [noteUnsent]);
   useEffect(() => {
     const request = pendingRequest.current;
-    if (!active || !request || sendInFlight.current || recoveredRequests.current.has(request.requestId)) return;
+    if (!active || !request || request.settled || sendInFlight.current || recoveredRequests.current.has(request.requestId)) return;
     recoveredRequests.current.add(request.requestId);
     const nav = navigation.current;
     void recoverRequest(request).then(accepted => {
@@ -1247,7 +1267,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
     setPendingSend({ ...pendingRequest.current, navigation: nav, message: { id: `pending:${requestId}`, role: 'user', text } });
     if (clearSubmittedDraft) editDraft(key, '');
     followReply.current = true;
-    setSending(true); setError('');
+    setSending(true); setError(''); setSendNote(null);
     composer.current?.focus();
     const accept = accepted => {
       receiveSubmission(submission, accepted, nav);
@@ -1266,9 +1286,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
       if (confirmed) accept(confirmed);
       else {
         if (clearSubmittedDraft && !draftsRef.current[key]) editDraft(key, rawDraft);
-        if (!confirmationPending) {
-          if (navigation.current === nav) setError(e.message);
-        }
+        if (!confirmationPending) noteUnsent(submission, sendFailureLabel(e));
       }
     }
     finally {
@@ -1395,7 +1413,8 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
   for (const group of groups) group.items = placeDailyChats(group.items);
   const terminalError = conversation?.lastTurn && ['failed', 'interrupted'].includes(conversation.lastTurn.state) && !(reference && conversation.lastTurn.request_id?.startsWith('daily-')) ? conversation.lastTurn : null;
   const lastPrompt = conversation?.messages.find(m => m.turn_id === terminalError?.id && m.role === 'user')?.text;
-  const selectedRecoveryFailure = requestRecoveryFailed?.conversationId === selected ? requestRecoveryFailed : null;
+  // Editing the returned draft ends the note; a separate unsent message keeps it.
+  const visibleSendNote = sendNote?.conversationId === selected && (sendNote.separate || draft.trim() === sendNote.text) ? sendNote : null;
   const landing = !selected && !selectedSend && !launchingReview;
   // A starting review has no saved row yet; its pending opening carries the title.
   const selectedTitle = conversation?.title || launchingReview?.title || [...rows, ...pendingDisplayRows].find(row => row.id === selected)?.title || '';
@@ -1414,13 +1433,13 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
           <button type="button" className="analyst-chat-back" aria-label="Back to The Analyst" onClick={() => choose(null)}><ArrowLeft size={14} /><span>The Analyst</span></button>
           {selectedTitle && <span className="analyst-chat-title">{selectedTitle}</span>}
         </header>}
-        <div ref={transcript} onScroll={e => { const node = e.currentTarget; followReply.current = !sourcesAnchoredReview(selectedKind) && responsePending && node.scrollHeight - node.scrollTop - node.clientHeight < 80; scrolls.current[selected || 'landing'] = node.scrollTop; clearTimeout(scrollSaveTimer.current); scrollSaveTimer.current = setTimeout(() => save('scrolls', scrolls.current), 150); }} className={`analyst-transcript analyst-transcript-v2${selected || selectedSend || launchingReview ? '' : ' is-landing'}${sourcesAnchoredReview(launchingReview?.kind || selectedKind) ? ' is-composer-width' : ''}`} role="log" aria-label="Conversation" aria-live="polite">
+        <div ref={transcript} onScroll={e => { const node = e.currentTarget; followReply.current = !sourcesAnchoredReview(selectedKind) && responsePending && node.scrollHeight - node.scrollTop - node.clientHeight < 80; scrolls.current[selected || 'landing'] = node.scrollTop; clearTimeout(scrollSaveTimer.current); scrollSaveTimer.current = setTimeout(() => save('scrolls', scrolls.current), 150); }} className={`analyst-transcript analyst-transcript-v2${selected || selectedSend || launchingReview ? '' : ' is-landing'}${sourcesAnchoredReview(launchingReview?.kind || selectedKind) ? ' is-composer-width' : ''}${(launchingReview?.kind || selectedKind) === 'prediction-markets-review' ? ' is-prediction-review' : ''}${(launchingReview?.kind || selectedKind) === 'daily-review' ? ' is-daily-review' : ''}${(launchingReview?.kind || selectedKind) === 'portfolio-audit' ? ' is-portfolio-audit' : ''}${(launchingReview?.kind || selectedKind) === 'options-review' ? ' is-options-review' : ''}`} role="log" aria-label="Conversation" aria-live="polite">
           {launchingReview ? <div className="analyst-message-list">
-            {/* The Refresh bar holds its place from the first frame, so Sources never drops when the review opens. */}
+            {/* The Refresh stack holds its place from the first frame, so Sources never drops when the review opens. */}
             {sourcesAnchoredReview(launchingReview.kind) && <div className="analyst-review-refresh">
               <span className="analyst-review-refresh-reserved" aria-hidden="true">As of —</span>
-              <button type="button" className="analyst-review-refresh-button" aria-label={`Refresh ${selectedTitle}`} disabled>
-                <RefreshCw size={11} aria-hidden="true" /><span>Refresh</span>
+              <button type="button" className="analyst-review-refresh-button" aria-label={`Refresh ${selectedTitle}`} title="Refresh" disabled>
+                <RefreshCw size={12} aria-hidden="true" />
               </button>
             </div>}
             <AnalystReviewSources reviewKind={launchingReview.kind} loading phase="Starting…" />
@@ -1434,8 +1453,8 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
                   {snapshotAt ? <span>As of <time dateTime={snapshotAt}>{formatAnalystReportDate(snapshotAt, { year: false })}</time></span>
                     : <span className="analyst-review-refresh-reserved" aria-hidden="true">As of —</span>}
                   <button type="button" className="analyst-review-refresh-button" aria-label={`Refresh ${selectedTitle}`}
-                    disabled={!refreshable || running || refreshingIds.includes(selected)} onClick={() => refreshReview(conversation)}>
-                    <RefreshCw size={11} aria-hidden="true" /><span>Refresh</span>
+                    title="Refresh" disabled={!refreshable || running || refreshingIds.includes(selected)} onClick={() => refreshReview(conversation)}>
+                    <RefreshCw size={12} aria-hidden="true" />
                   </button>
                 </div>}
                 {isReview && <AnalystReviewSources reviewKind={selectedKind} sources={reviewSources.sources} loading={reviewSources.loading}
@@ -1465,11 +1484,15 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
               </div>}
         </div>
         <footer className="analyst-composer-wrap">
-          {terminalError && !responsePending && <div className="analyst-inline-error" role="alert"><span>{terminalError.error || 'Response interrupted.'}</span><button disabled={sending || running} onClick={retryResponse}>Retry</button></div>}
-          {error && <div className="analyst-inline-error" role="alert"><span>{error}</span>{selectedRecoveryFailure
-            ? <button type="button" disabled={confirmingRequest} onClick={() => confirmRequest(selectedRecoveryFailure)}>Retry confirmation</button>
-            : pendingRequest.current?.conversationId === selected && <button type="button" disabled={sending || running} onClick={() => submit(pendingRequest.current.text)}>Retry</button>}</div>}
-          {Object.entries(deleteErrors).map(([id, message]) => <div key={id} className="analyst-inline-error" role="alert"><span>{message}</span><button type="button" aria-label={`Retry deleting conversation: ${entities[id]?.title || rows.find(row => row.id === id)?.title || 'Conversation'}`} onClick={() => deleteConversation(id)}>Retry delete</button></div>)}
+          {terminalError && !responsePending && <div className="analyst-composer-note" role="alert"><span>{responseFailureLabel(terminalError.error)}</span><button type="button" disabled={sending || running} onClick={retryResponse}>Retry</button></div>}
+          {error && <div className="analyst-composer-note" role="alert"><span>{error}</span></div>}
+          {visibleSendNote && <div className={`analyst-composer-note${visibleSendNote.separate ? ' is-quoted' : ''}`} role="alert">{visibleSendNote.separate
+            ? <><span>{visibleSendNote.label}: {visibleSendNote.text}</span><button type="button" disabled={sending || running} onClick={() => submit(visibleSendNote.text)}>Resend</button></>
+            : <span>{visibleSendNote.label} · ↵ to resend</span>}</div>}
+          {Object.entries(deleteErrors).map(([id, label]) => {
+            const title = entities[id]?.title || rows.find(row => row.id === id)?.title || 'Conversation';
+            return <div key={id} className="analyst-composer-note" role="alert"><span>{label} · {title}</span><button type="button" aria-label={`Retry deleting conversation: ${title}`} onClick={() => deleteConversation(id)}>Retry</button></div>;
+          })}
           <form className="analyst-composer" onSubmit={e => { e.preventDefault(); submit(); }}><textarea ref={composer} aria-label="Message The Analyst" placeholder={landing ? 'Ask about positions, exposure, regime, or a setup…' : 'Message The Analyst…'} value={draft} rows={2} disabled={Boolean(launchingReview)} onChange={e => editDraft(draftKey, e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); } }} />{landing && <span className="analyst-composer-hint" aria-hidden="true">↵ send · ⇧↵ newline</span>}{reconnecting && <span className="analyst-connection-status" role="status">Reconnecting…</span>}{running && !launchingReview ? <button type="button" className="analyst-stop-button" onClick={async () => { try { await api.request(`/conversations/${selected}/turns/${conversation.activeTurn.id}/stop`, {}); await load(selected); } catch (e) { setError(e.message); } }}><Square size={14} />Stop</button> : <button type="submit" className="analyst-send-button" disabled={sending || Boolean(launchingReview) || !draft.trim()} aria-label="Send">{landing ? <ArrowUp size={16} /> : <Send size={17} />}</button>}</form>
         </footer>
         {landing && <div className="analyst-landing-lower">
@@ -1502,7 +1525,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
               <button className={`analyst-conversation-item${row.id === selected ? ' is-active' : ''}`} aria-label={`Open conversation: ${row.title}`} disabled={rowDeleting} onClick={() => choose(row.id)}><span className="analyst-conversation-copy"><strong>{row.title}</strong><SidebarStatus row={row} conversation={entities[row.id]} starting={rowStarting} deleting={rowDeleting} /></span></button>
               <button className="analyst-conversation-delete" title="Delete conversation" aria-label={`Delete conversation: ${row.title}`} disabled={rowDeleting || rowStarting} onClick={() => deleteConversation(row.id)}><Trash2 size={12} /></button>
             </div>; })}</section>)}{historyReadFailed ? <p className="analyst-conversation-empty">History unavailable. <button type="button" onClick={() => list().catch(e => setHistoryError(e.message))}>Retry history</button></p> : !visibleRows.length && <p className="analyst-conversation-empty">{query ? 'No matching conversations.' : 'No saved conversations.'}</p>}</div>
-                : landingTab === 'inbox' ? <AnalystInbox findings={inbox.findings} error={inboxError} onCitation={openCitation} onAcknowledge={acknowledge} loadHorizonStats={loadHorizonStats} MessageComponent={Message} />
+                : landingTab === 'inbox' ? <AnalystInbox findings={inbox.findings} error={inboxError} onCitation={openCitation} onAcknowledge={acknowledge} loadHorizonStats={loadHorizonStats} loadSecurityNames={loadSecurityNames} MessageComponent={Message} />
                   : <SourceLibrary embedded />}
             </div>
           </section>
@@ -1519,14 +1542,15 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
         const href = source.sourceUri && source.product !== 'dashboard-health' ? safeResearchUrl(source.sourceUri) : null;
         // An emailed publication shows the original, clipped around its ticker, with the report link under it.
         // Older saved captures name the email only in its stored path, so the id is read from there.
-        const email = citationAnchor && source.clipTicker ? source.sourceMessageId || sourceEmailId(source.sourceUri) : null;
+        const email = citationAnchor && (source.sourceMessageId || sourceEmailId(source.sourceUri));
         return <article className="analyst-source-publication-entry" key={source.id || index} aria-busy={source.evidenceLoading || undefined}>
         {/* The anchored popover is just the publication, its date and the excerpt; its title opens the report. */}
         <strong>{citationAnchor && href && !email ? <a className="analyst-source-publication" href={href} target="_blank" rel="noopener noreferrer">{title} ↗</a> : title}</strong>
         {(source.publicationDate || source.publishedAt) && <p>{formatResearchSourceDate(source.publicationDate || source.publishedAt)}</p>}
         {!citationAnchor && source.sourceUri && source.product !== 'dashboard-health' && <p>{href ? <a className="analyst-source-publication" href={href} target="_blank" rel="noopener noreferrer">Open original report ↗</a> : source.sourceUri}</p>}
         {email ? <>
-          <AnalystSourceEmail messageId={email} ticker={source.clipTicker} title={title} excerpt={source.excerpt} highlightTexts={source.highlightTexts} />
+          {source.sourceImageUrl && <img className="analyst-source-image" src={source.sourceImageUrl} alt={`${title}, as published`} />}
+          <AnalystSourceEmail messageId={email} ticker={source.clipTicker} quote={source.clipQuote || (source.clipTicker ? undefined : source.excerpt)} title={title} excerpt={source.excerpt} highlightTexts={source.highlightTexts} />
           {href && <p className="analyst-source-email-link"><a className="analyst-source-publication" href={href} target="_blank" rel="noopener noreferrer">Open original report ↗</a></p>}
         </> : <AnalystSourceExcerpt excerpt={source.excerpt} highlightTexts={source.highlightTexts} />}
         {source.evidenceError && <p>Source evidence unavailable.</p>}

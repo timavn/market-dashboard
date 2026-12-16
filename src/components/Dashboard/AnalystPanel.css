@@ -324,9 +324,6 @@
   font-size: 6px;
 }
 .analyst-conversation-running-icon {
-  width: 10px;
-  min-width: 10px;
-  height: 10px;
   flex: 0 0 auto;
   color: inherit;
 }
@@ -845,7 +842,7 @@
   flex: 1;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 28px max(24px, calc((100% - 1080px) / 2));
+  padding: 28px max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2));
   overscroll-behavior: contain;
 }
 .analyst-panel-v2 .analyst-chat-v2 .analyst-transcript-v2 { padding-bottom: 0; }
@@ -868,7 +865,7 @@
 .analyst-panel-v2 .analyst-chat-v2.is-landing .analyst-transcript-v2.is-landing {
   flex: 0 0 auto;
   overflow: visible;
-  padding: clamp(24px, 9vh, 96px) max(24px, calc((100% - var(--landing-width)) / 2)) 14px;
+  padding: 14px max(24px, calc((100% - var(--landing-width)) / 2)) 14px;
 }
 .analyst-landing { display: grid; gap: 6px; }
 .analyst-landing-title {
@@ -881,7 +878,7 @@
 }
 .analyst-landing h1 {
   margin: 0;
-  color: var(--landing-ink);
+  color: var(--portfolio-review-blue, #2563eb);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -971,9 +968,11 @@
   padding: 8px max(24px, calc((100% - var(--landing-width)) / 2)) 28px;
   overscroll-behavior: contain;
 }
+/* One row however many reviews there are: each new button takes its own equal column. */
 .analyst-landing-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   border: 1px solid var(--landing-line);
   border-radius: 4px;
 }
@@ -1088,9 +1087,11 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  /* Centred over the conversation in every review and chat (user-specified 2026-12-10). */
+  justify-content: center;
   gap: 10px;
   min-width: 0;
-  padding: 8px max(16px, calc((100% - 820px) / 2));
+  padding: 8px 16px;
   border-bottom: 1px solid var(--analyst-line);
   background: #fff;
 }
@@ -1255,8 +1256,13 @@
 
 .dark .analyst-load-older { color: #9eb4ba; border-color: #334455; }
 
+/* A narrow window keeps the one row by dropping the key hints, so the five titles still read in full. */
+@container balance-panel (520px < width <= 680px) {
+  .analyst-landing-actions button { padding: 7px 6px; }
+  .analyst-landing-actions kbd { display: none; }
+}
 @container balance-panel (max-width: 520px) {
-  .analyst-landing-actions { grid-template-columns: minmax(0, 1fr); }
+  .analyst-landing-actions { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
   .analyst-landing-actions button { border-right: 0; border-bottom: 1px solid var(--landing-line); }
   .analyst-landing-actions button:last-child { border-bottom: 0; }
   .analyst-landing-recent th:nth-child(1), .analyst-landing-recent td:nth-child(1) { display: none; }
@@ -1264,7 +1270,7 @@
   .analyst-landing-recent th:nth-child(4), .analyst-landing-recent td:nth-child(4) { width: 20%; }
 }
 
-.analyst-composer-wrap { padding: 10px max(24px, calc((100% - 1080px) / 2)) 18px; background: linear-gradient(0deg, #fbfcfd 80%, rgba(251, 252, 253, 0)); }
+.analyst-composer-wrap { padding: 10px max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2)) 18px; background: linear-gradient(0deg, #fbfcfd 80%, rgba(251, 252, 253, 0)); }
 .analyst-composer { display: flex; align-items: flex-end; gap: 8px; padding: 9px 9px 9px 14px; background: #fff; border: 1px solid #ccd8dc; border-radius: 12px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07); }
 .analyst-composer:focus-within { border-color: #69aeb2; box-shadow: 0 0 0 3px rgba(8, 123, 128, 0.08), 0 8px 24px rgba(15, 23, 42, 0.07); }
 .analyst-composer textarea { min-height: 46px; max-height: 150px; flex: 1; resize: none; color: #172033; background: transparent; border: 0; outline: 0; font: inherit; font-size: 10px; line-height: 1.45; }
@@ -1282,8 +1288,8 @@
 .analyst-panel-v2 .analyst-composer:focus-within { border-color: #64748b; }
 /* Portfolio and Predictive reviews run edge to edge with the composer: the transcript takes the composer's gutters at
    every width, less the 2px scrollbar on the right, and the reports drop their reading-width caps. */
-.analyst-panel-v2 .analyst-transcript-v2.is-composer-width { scrollbar-gutter: stable; padding-right: calc(max(24px, calc((100% - 1080px) / 2)) - 2px); }
-.analyst-panel-v2 .analyst-transcript-v2.is-composer-width .analyst-message-list { max-width: 1080px; }
+.analyst-panel-v2 .analyst-transcript-v2.is-composer-width { scrollbar-gutter: stable; padding-right: calc(max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2)) - 2px); }
+.analyst-panel-v2 .analyst-transcript-v2.is-composer-width .analyst-message-list { max-width: var(--analyst-review-max, 1080px); }
 .analyst-panel-v2 .analyst-transcript-v2.is-composer-width :is(.analyst-message.analyst-prediction-report, .analyst-message--assistant, .analyst-portfolio-markdown, .portfolio-brief-centered) { max-width: none; }
 @media (max-width: 900px) {
   .analyst-panel-v2 .analyst-transcript-v2.is-composer-width { padding-left: 14px; padding-right: 12px; }
@@ -1305,6 +1311,12 @@
 .analyst-panel-v2 .analyst-stop-button { border-radius: 0; font-weight: 400; }
 .analyst-send-button:disabled { opacity: 0.35; }
 .analyst-inline-error, .analyst-degraded-note, .analyst-inline-note { margin: 8px 0; padding: 8px 10px; color: #8a341e; background: #fff2ed; border: 1px solid #fed7c7; border-radius: 7px; font-size: 8px; }
+.analyst-composer-note { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; color: #8a341e; font-size: 8px; }
+.analyst-composer-note > span { min-width: 0; overflow-wrap: anywhere; }
+.analyst-composer-note.is-quoted > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analyst-composer-note > button { flex: none; padding: 0; color: inherit; background: none; border: 0; font: inherit; text-decoration: underline; cursor: pointer; }
+.analyst-composer-note > button:disabled { cursor: default; opacity: 0.48; }
+.dark .analyst-composer-note { color: #f0a58a; }
 .analyst-review-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .analyst-review-error > span { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
 .analyst-review-error code { color: #a24932; font-size: 6px; white-space: nowrap; }
@@ -1624,3 +1636,5 @@
 .analyst-reference-note { margin: 10px 0 20px; padding: 10px 14px; border-left: 3px solid var(--analyst-accent); background: var(--analyst-accent-soft); color: var(--analyst-ink); font-size: 9px; line-height: 1.6; }
 .analyst-reference-note p { margin: 3px 0; }
 .analyst-reference-history { padding: 4px 0; border: 0; background: transparent; color: var(--analyst-accent); font: inherit; text-decoration: underline; cursor: pointer; }
+/* A product's published image (Market Structure's signal tiles) above its email. */
+.analyst-source-image { display: block; width: 100%; height: auto; margin-top: 8px; }

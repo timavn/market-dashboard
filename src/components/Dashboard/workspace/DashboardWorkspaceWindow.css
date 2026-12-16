@@ -40,6 +40,11 @@
   --dashboard-window-width: min(1600px, calc(100vw - 2 * var(--dashboard-window-edge)));
 }
 
+/* Performance and Research run 15% narrower than a standard window (user-specified 2026-12-05). */
+.dashboard-workspace-window.dashboard-side-panel--records {
+  --dashboard-window-width: calc(var(--dashboard-standard-panel-width) * 0.85);
+}
+
 .dashboard-workspace-window--analytics {
   --dashboard-window-width: var(--dashboard-workflow-panel-width);
 }
@@ -51,6 +56,26 @@
 .dashboard-workspace-window--analyst {
   --dashboard-window-width: var(--analyst-panel-width, 440px);
   --analyst-inbox-width: 380px;
+}
+
+/* While a review's Account and bets panels dock beside it, the window sits right of centre by the width the
+   wider Account panel takes from the bets panel (user-specified 2026-12-07). Twice the shift on the left edge
+   moves a window centred by auto margins once. */
+.dashboard-shell.dashboard-shell--modern-grid .dashboard-workspace-window--analyst {
+  left: calc(var(--dashboard-window-edge) + 2 * var(--analyst-window-shift, 0px)) !important;
+}
+
+/* A Predictive Markets board with Structure needs about 845px of table; the window grows to fit it, never shrinks. */
+/* A Predictive Markets Review takes that width from its first loading frame, so the window and its Sources
+   menu never jump when the board arrives (user-specified 2026-11-19). */
+/* A Daily Review's trading table needs the same width, from its first loading frame. */
+/* An Options Review takes the Predictive Markets Review's width, so its side panels match too (user-specified 2026-12-15). */
+.dashboard-workspace-window--analyst:has(.analyst-transcript-v2.is-prediction-review),
+.dashboard-workspace-window--analyst:has(.analyst-transcript-v2.is-options-review),
+.dashboard-workspace-window--analyst:has(.analyst-transcript-v2.is-daily-review),
+.dashboard-workspace-window--analyst:has(.analyst-transcript-v2.is-portfolio-audit),
+.dashboard-workspace-window--analyst:has(.is-range-board.has-structure.has-z) {
+  --dashboard-window-width: max(var(--analyst-panel-width, 440px), 900px);
 }
 
 .dashboard-workspace-window--analyst:has(.analyst-inbox-drawer) {

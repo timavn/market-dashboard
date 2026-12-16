@@ -123,7 +123,11 @@ function currentFutureLadder(rows, settlementDate) {
 
 function calculateSegmentCash(securitiesCashFloor, commodityResidual, shortCollateral) {
   const securitiesDeficit = Math.max(0, -securitiesCashFloor);
-  const commodityAdjustment = Math.min(securitiesDeficit, commodityResidual);
+  // IBKR charges interest on the account's combined cash, so free cash in
+  // the commodity (event-contract) segment counts against short collateral
+  // in full, not only when securities cash is negative (2026-11-29: IBKR
+  // charged no debit interest while the securities-only figure showed one).
+  const commodityAdjustment = Math.max(0, commodityResidual);
   const eligibleSecuritiesCash = securitiesCashFloor + commodityAdjustment;
   const adjustedCash = eligibleSecuritiesCash - shortCollateral;
   return {

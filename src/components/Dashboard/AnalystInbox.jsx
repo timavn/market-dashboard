@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { analystWorkspaceApi as api } from '../../services/analyst/analystClient';
 import AnalystAlertThread from './AnalystAlertThread';
 import { describeAnalystFinding } from '../../utils/analystFindingPresentation.cjs';
-import { activeAttentionFinding, attentionEvidenceFreshness, attentionPriority, isActionRequired, isAttentionFinding } from '../../utils/analystInboxAlerts.cjs';
+import { activeAttentionFinding, attentionEvidenceFreshness, attentionPriority, isActionRequired, isAttentionFinding, isSystemsIssue } from '../../utils/analystInboxAlerts.cjs';
+import AnalystPredictionRangeBar from './AnalystPredictionRangeBar';
+import './AnalystPredictionReport.css';
 import './AnalystInbox.css';
 
 const DURATIONS = ['Tick', 'Trade', 'Trend', 'Tail'];
@@ -22,6 +24,27 @@ function DirectionalText({ children }) {
       ? <span key={index} className={`analyst-inbox-signal--${tone}`}>{part}</span>
       : part;
   });
+}
+
+// A company name reads in the site's security blue wherever the card's text names it.
+// Sources often shorten it ("Boot Barn" for "Boot Barn Holdings, Inc."), so the
+// legal suffixes come off for a second, shorter match.
+const SUFFIX = /(?:,?\s+(?:inc\.?|incorporated|corp\.?|corporation|co\.?|company|ltd\.?|limited|plc|holdings?|group|n\.?v\.?|s\.?a\.?|l\.?p\.?|& co\.?))+$/i;
+function companyPatterns(name) {
+  const full = String(name || '').trim();
+  if (!full) return [];
+  const short = full.replace(SUFFIX, '').trim();
+  return [...new Set([full, short])].filter(value => value.length >= 3);
+}
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function CompanyText({ name, children }) {
+  const patterns = companyPatterns(name);
+  const text = String(children || '');
+  if (!patterns.length) return <DirectionalText>{text}</DirectionalText>;
+  const parts = text.split(new RegExp(`(${patterns.map(escapeRegExp).join('|')})`, 'gi'));
+  return parts.map((part, index) => index % 2
+    ? <span key={index} className="analyst-inbox-company-name">{part}</span>
+    : <React.Fragment key={index}><DirectionalText>{part}</DirectionalText></React.Fragment>);
 }
 
 // "Oct 23 09:41" in the viewer's local time. A midnight-UTC stamp stands in for a
@@ -48,6 +71,9 @@ const dismissedAt = finding => Date.parse((finding.payload || finding).dismissed
 
 // Security and market alerts (an Alpha Code line break) lead with their ticker; operational subjects are not tickers.
 const TICKER_KINDS = new Set(['portfolio', 'opportunity', 'market']);
+// Source is for published products. The dashboard's own calculations and health checks have none to show.
+const INTERNAL_SOURCES = new Set(['process-sizing', 'portfolio-balance', 'dashboard-health']);
+const publishedSource = link => Boolean(link?.citation) && !INTERNAL_SOURCES.has(link.citation.product);
 
 // An urgent instruction remains visible during a holdings outage; say which
 // verification it rests on instead of presenting the position as current.
@@ -62,10 +88,24 @@ function staleHoldingLabel(payload) {
 // The publication a link cites, by product: "The Call", not "The Call @ Hedgeye | Replay…".
 // Generic labels ("Trade source", "atr14 evidence") fall back to the citation's own title.
 function sourceName(link) {
-  if (link.citation?.product === 'process-sizing') return 'Volatility sizing';
   const label = String(link.label || '').replace(/\s+Alpha Code$/, '').trim();
   if (label && !/\b(?:source|evidence)$/i.test(label)) return label;
   return String(link.citation?.title || '').split(/:| @ | \| /)[0].trim() || null;
+}
+
+// The card opens on what it is about. A terse "condition → action" Context says that and replaces the
+// plainer Action row, which only restates it; prose Context stays below as explanation and the Action row leads.
+const UNDER_LEAD = ['Previous', 'New'];
+
+function leadWithAction(rows) {
+  const context = rows.find(row => row.label === 'Context' && row.text.includes('→'));
+  const lead = context || rows.find(row => row.label === 'Action');
+  // A notification has no Action; its Signal takes the same bold first line.
+  if (!lead) {
+    const signal = rows.find(row => row.label === 'Signal');
+    return signal ? [{ ...signal, lead: true }, ...rows.filter(row => row !== signal)] : rows;
+  }
+  return [{ ...lead, label: 'Action', lead: true }, ...rows.filter(row => row !== lead && !(context && row.label === 'Action'))];
 }
 
 function attentionContent(finding, now) {
@@ -80,6 +120,9 @@ function attentionContent(finding, now) {
       if (row.label === 'Current position' && !freshHoldings && finding.holdingsStale) return { ...row, text: staleHoldingLabel(payload) };
       if (row.label === 'Current position') return { ...row, text: !freshHoldings ? 'Unavailable' : holding.currentPosition.label === 'Closed' ? 'Not held' : holding.currentPosition.label };
       if (row.label === 'Position size') return { ...row, text: freshHoldings && holding.currentHolding?.label || 'Unavailable' };
+      // Another account's dated position ("Long (as of Nov 17)") reads in its side's color, like Current position.
+      const accountSide = row.label === 'Account position' && row.text.match(/^(Long|Short) (.+)$/);
+      if (accountSide) return { ...row, text: accountSide[2], side: accountSide[1] };
       return row;
     })
     // The position reads as its weight alone, colored by side ("1.97%" in green for Long);
@@ -93,16 +136,36 @@ function attentionContent(finding, now) {
     }, []);
   if (!rows.length) return null;
   // A security card names its publications at a glance, right under the position.
-  const sources = [...new Set((presentation.sourceLinks || []).filter(link => link?.citation).map(sourceName).filter(Boolean))];
+  const sources = [...new Set((presentation.sourceLinks || []).filter(publishedSource).map(sourceName).filter(Boolean))];
   if (TICKER_KINDS.has(payload.kind) && sources.length && !rows.some(row => row.label === 'Source')) {
-    const at = rows.findIndex(row => row.label === 'Current position') + 1;
+    const at = rows.findIndex(row => row.label === 'Current position' || row.label === 'Account position') + 1;
     rows.splice(at, 0, { label: 'Source', text: sources.join(', ') });
   }
-  return { ...presentation, rows, publicationDate: presentation.date || payload.publicationTime,
+  return { ...presentation, rows: leadWithAction(rows), publicationDate: presentation.date || payload.publicationTime,
     sortTime: Date.parse(payload.publicationTime) || Date.parse(presentation.date) || 0 };
 }
 
 const signed = (value, digits = 1) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(digits)}%`;
+// Four Inbox categories. Alerts (red): an instruction that contradicts a held
+// position. Actions (blue): the card tells you to do something. Signals (yellow):
+// a condition to know about, led by its Signal line. Untracked (blue): positions
+// still held after the alert that closed Hedgeye's view of them. Service and
+// evidence problems are Systems issues and never reach the Inbox.
+const INBOX_CATEGORIES = [
+  { key: 'alert', label: 'Alerts' },
+  { key: 'signal', label: 'Signals' },
+  { key: 'action', label: 'Actions' },
+  { key: 'untracked', label: 'Untracked' },
+];
+function inboxCategory({ finding, content, modern }) {
+  if (isActionRequired(finding)) return 'alert';
+  if ((finding.payload || finding).action === 'untracked') return 'untracked';
+  if (!modern) return 'action';
+  return content.rows.some(row => (row.lead && row.label === 'Action') || row.label === 'Order') ? 'action' : 'signal';
+}
+
+// These cards name the company under the Ticker.
+const NAMED_CATEGORIES = ['action', 'untracked'];
 const toneClass = tone => tone ? `analyst-inbox-signal--${tone}` : undefined;
 
 // Price windows are colored by their own sign, whichever side is held: down is
@@ -197,7 +260,7 @@ function alertSummary(finding, content, modern, date) {
   return [title, ...lines.filter(Boolean)].join('\n').slice(0, 8_000);
 }
 
-export default function AnalystInbox({ findings = [], error = '', onCitation, onAcknowledge, loadHorizonStats, MessageComponent }) {
+export default function AnalystInbox({ findings = [], error = '', onCitation, onAcknowledge, loadHorizonStats, loadSecurityNames, MessageComponent }) {
   // Alert id → its Analyst conversation; the server drops the link on dismiss.
   const [threads, setThreads] = useState({});
   const findingIds = findings.map(finding => finding.id).join(',');
@@ -215,7 +278,7 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
     const timer = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(timer);
   }, []);
-  const describe = list => list
+  const describe = list => list.filter(finding => !isSystemsIssue(finding))
     .map(finding => ({ finding, modern: isAttentionFinding(finding),
       content: isAttentionFinding(finding) ? attentionContent(finding, now) : describeAnalystFinding(finding, findings, now) }))
     .filter(({ finding, content }) => content && content.positionAction !== 'Neutral — no change'
@@ -228,7 +291,7 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
   const [showDismissed, setShowDismissed] = useState(false);
   const dismissedList = describe(findings.filter(finding => !unread(finding) && now - dismissedAt(finding) < DISMISSED_WINDOW_MS))
     .sort((a, b) => dismissedAt(b.finding) - dismissedAt(a.finding));
-  const securities = [...new Set(alerts.filter(({ modern, content }) => modern && content.rows.some(row => DURATIONS.includes(row.label)))
+  const securities = [...new Set([...alerts, ...(showDismissed ? dismissedList : [])].filter(({ modern, content }) => modern && content.rows.some(row => DURATIONS.includes(row.label)))
     .map(({ content }) => content.subject))].sort().join(',');
   useEffect(() => {
     if (!loadHorizonStats || !securities) return undefined;
@@ -236,14 +299,27 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
     loadHorizonStats(securities.split(',')).then(rows => current && setHorizonStats(previous => ({ ...previous, ...rows })), () => {});
     return () => { current = false; };
   }, [loadHorizonStats, securities]);
-  const urgent = alerts.filter(({ finding }) => isActionRequired(finding));
-  const ordinary = alerts.filter(({ finding }) => !isActionRequired(finding));
+  // Action cards name the company under the Ticker, from the central security record.
+  const [companyNames, setCompanyNames] = useState({});
+  const actionTickers = [...new Set(alerts.filter(item => item.modern && NAMED_CATEGORIES.includes(inboxCategory(item)) && TICKER_KINDS.has((item.finding.payload || item.finding).kind))
+    .map(({ content }) => content.subject).filter(subject => typeof subject === 'string' && /^[A-Z0-9.^-]{1,12}$/.test(subject)))].sort().join(',');
+  useEffect(() => {
+    const missing = actionTickers ? actionTickers.split(',').filter(symbol => !(symbol in companyNames)) : [];
+    if (!loadSecurityNames || !missing.length) return undefined;
+    let current = true;
+    loadSecurityNames(missing).then(names => current && setCompanyNames(previous => ({ ...Object.fromEntries(missing.map(symbol => [symbol, null])), ...previous, ...names })), () => {});
+    return () => { current = false; };
+  }, [loadSecurityNames, actionTickers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groups = INBOX_CATEGORIES.map(category => ({ ...category, items: alerts.filter(item => inboxCategory(item) === category.key) }))
+    .filter(group => group.items.length);
 
   return <section className="analyst-inbox" aria-label="Portfolio inbox">
     {error && <p className="analyst-inbox-error" role="alert">{error}</p>}
     {!alerts.length && <p className="analyst-inbox-empty">No new items requiring attention.</p>}
-    {urgent.length > 0 && <h2 className="analyst-inbox-urgent-heading">Alerts</h2>}
-    {[...urgent, ...ordinary].map((item, index) => card(item, index))}
+    {groups.map(group => <React.Fragment key={group.key}>
+      <h2 className={`analyst-inbox-heading analyst-inbox-heading--${group.key}`}>{group.label}</h2>
+      {group.items.map((item, index) => card(item, index))}
+    </React.Fragment>)}
     {showDismissed && dismissedList.length > 0 && <>
       <h2 className="analyst-inbox-dismissed-heading">Dismissed · last 24 hours</h2>
       {dismissedList.map((item, index) => card(item, index, dismissedAt(item.finding)))}
@@ -265,24 +341,44 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
       const updateParts = content.updateParts || [{ text: content.headline, tone: content.tone }];
       const contextLines = [content.detail, ...(content.sourceContext || [])].filter(Boolean);
       const required = isActionRequired(finding);
+      const company = ticker && NAMED_CATEGORIES.includes(inboxCategory({ finding, content, modern })) ? companyNames[ticker] || null : null;
       const stance = modern && content.stance?.calls?.length ? content.stance : null;
       // Every linked publication opens from one Source popover beside the button.
       const durations = modern ? DURATIONS.map(label => content.rows.find(row => row.label === label)).filter(Boolean) : [];
-      const rows = modern ? content.rows.filter(row => !DURATIONS.includes(row.label)) : [];
-      const citations = content.sourceLinks?.length ? content.sourceLinks.filter(link => link?.citation && link.label).map(link => link.citation)
+      const lead = modern ? content.rows.find(row => row.lead) : null;
+      // The Risk Range is drawn as its bar under the copy, with its numbers on it, not as a line of text.
+      const copyRows = modern ? content.rows.filter(row => !DURATIONS.includes(row.label) && !row.lead && !row.range) : [];
+      // An Alpha Code change reads Previous then New straight under its Signal.
+      const underLead = copyRows.filter(row => UNDER_LEAD.includes(row.label));
+      const rows = copyRows.filter(row => !UNDER_LEAD.includes(row.label));
+      const riskRange = modern ? content.rows.find(row => row.range)?.range : null;
+      const citations = content.sourceLinks?.length ? content.sourceLinks.filter(link => publishedSource(link) && link.label).map(link => link.citation)
         : payload.citation ? [payload.citation] : [];
       return <React.Fragment key={finding.id}>
-      {!dismissed && !required && index === urgent.length && urgent.length > 0 && <h2 className="analyst-inbox-ordinary-heading">Notifications</h2>}
-      <article className={`analyst-inbox-finding${finding.unread ? ' is-unread' : ''}${required ? ' is-action-required' : ''}${dismissed ? ' is-dismissed' : ''}`}>
+      <article data-category={inboxCategory({ finding, content, modern })}
+        className={`analyst-inbox-finding${finding.unread ? ' is-unread' : ''}${required ? ' is-action-required' : ''}${dismissed ? ' is-dismissed' : ''}`}>
         <h3 className="sr-only">{subject}</h3>
         <div className={durations.length ? 'analyst-inbox-body has-horizons' : 'analyst-inbox-body'}>
         {stance ? <StanceCopy ticker={subject} stance={stance} freshHoldings={attentionEvidenceFreshness(finding, now).holdings} /> : <dl className="analyst-inbox-copy">
+          {lead && <div className="analyst-inbox-lead">
+            <dt>{lead.label}: </dt><dd>{lead.beyondRange && lead.text.includes(' → ')
+              ? <><span className="analyst-inbox-beyond-range">{lead.text.split(' → ')[0]}</span> → <DirectionalText>{lead.text.split(' → ').slice(1).join(' → ')}</DirectionalText></>
+              : <DirectionalText>{lead.text}</DirectionalText>}</dd>
+          </div>}
+          {underLead.map(row => <div key={row.label}><dt>{row.label}: </dt><dd>{row.text}</dd></div>)}
           {ticker && <div className="analyst-inbox-ticker">
             <dt>Ticker: </dt><dd>{ticker}</dd>
           </div>}
-          {modern ? rows.map((row, index) => <div key={`${row.label}-${index}`}>
+          {company && <div className="analyst-inbox-company">
+            <dt>Company: </dt><dd className="analyst-inbox-company-name">{company}</dd>
+          </div>}
+          {modern ? rows.map((row, index) => row.text.includes('\n') ? <div key={`${row.label}-${index}`} className="analyst-inbox-stack">
+            {/* A history row (line crosses) stacks one entry per line, newest on top, aligned under each other. */}
+            <dt>{row.label}: </dt><dd>{row.text.split('\n').map((entry, line) => <span key={line} className={line ? 'analyst-inbox-stack__older' : undefined}>
+              <DirectionalText>{entry}</DirectionalText></span>)}</dd>
+          </div> : <div key={`${row.label}-${index}`}>
             <dt>{row.label}: </dt><dd className={row.side ? toneClass(STANCE_TONES[row.side.toUpperCase()]) : ['Unavailable', 'N/A'].includes(row.text) ? 'analyst-inbox-signal--neutral' : undefined}>
-              {row.label === 'Order' ? <OrderText>{row.text}</OrderText> : row.label === 'Source' ? row.text : <DirectionalText>{row.text}</DirectionalText>}</dd>
+              {row.side && `${row.side.toUpperCase()} `}{row.label === 'Order' ? <OrderText>{row.text}</OrderText> : row.label === 'Source' ? row.text : <CompanyText name={company}>{row.text}</CompanyText>}</dd>
           </div>) : <>
           <div className="analyst-inbox-position">
             <dt>Current position: </dt><dd><DirectionalText>{content.currentPosition.label}</DirectionalText>
@@ -314,6 +410,7 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
             </dd>
           </div>}
           </>}
+          {riskRange && <div className="analyst-inbox-range"><dd><AnalystPredictionRangeBar range={riskRange} /></dd></div>}
         </dl>}
         {durations.length > 0 && <HorizonTable durations={durations} stats={horizonStats[content.subject]} />}
         </div>

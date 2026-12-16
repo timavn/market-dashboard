@@ -15,12 +15,10 @@ const PERIOD_TITLES = { previous: 'Previous quarter', current: 'Current quarter'
 export const QuadCell = ({ value, sources = {} }) => {
   const source = sources[value?.sourceId];
   if (!source || ![1, 2, 3, 4].includes(value?.quad)) return <span className="global-quads-reading global-quads-reading--missing">—</span>;
-  return <a className={`global-quads-reading global-quads-reading--${value.quad}`}
-    href={`${process.env.REACT_APP_BACKEND_URL || 'http://localhost:3001'}${source.imageUrl}`}
-    target="_blank" rel="noreferrer"
+  return <span className={`global-quads-reading global-quads-reading--${value.quad}`}
     title={`${sourceTitle(source)} · ${value.kind === 'estimate' ? 'Estimate' : 'Actual'}`}>
     {value.quad}
-  </a>;
+  </span>;
 };
 
 function QuadTable({ columns, rows, sources, label, compact = false }) {

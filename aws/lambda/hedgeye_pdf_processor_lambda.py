@@ -43,6 +43,8 @@ from parse_signal_strength import (
 )
 from parse_the_call import extract_the_call, save_to_dynamodb as save_the_call
 from parse_volume import extract_volume_snapshot, save_to_dynamodb as save_volume
+import manual_text_entry
+from manual_text_entry import extract_manual_text_entry
 
 save_bitcoin = bitcoin_tracker_parser.save_to_dynamodb
 
@@ -225,7 +227,38 @@ def _extract_bitcoin_tracker_with_pdf_pages(
         bitcoin_tracker_parser.convert_page_to_image_bytes = original_converter
 
 
+def _save_manual_text_snapshot(
+    data: Dict[str, Any],
+    pdf_s3_key: Optional[str] = None,
+    pdf_date: Optional[str] = None,
+) -> None:
+    """One daily snapshot holding every text entered that day, one entry per stored text, in the order received."""
+    if not data or not pdf_date or not pdf_s3_key:
+        raise ValueError("Manual Text Entry snapshot requires parsed data, its date and its stored text")
+    table = dynamodb.Table(DAILY_SNAPSHOT_TABLE)
+    key = {"date": pdf_date, "snapshotType": manual_text_entry.PRODUCT_ID}
+    existing = table.get_item(Key=key, ConsistentRead=True).get("Item") or {}
+    entries = [entry for entry in (existing.get("data") or {}).get("entries") or []
+               if isinstance(entry, dict) and entry.get("sourceKey") != pdf_s3_key]
+    now = datetime.now(timezone.utc).isoformat()
+    entries.append({"sourceKey": pdf_s3_key, "kind": data.get("kind"), "rows": data.get("rows") or [], "enteredAt": now})
+    table.put_item(Item=_decimalize({
+        **key,
+        "reportType": manual_text_entry.PRODUCT_ID,
+        "data": {"entries": entries},
+        "entryCount": len(entries),
+        "scrapedAt": now,
+        "source": "manual-text-entry",
+        "sourceKind": "user-entered-text",
+        "pdfS3Key": pdf_s3_key,
+    }))
+
+
+# Products whose stored artifact is text the user entered, not a PDF: no Textract, and the date is the entry's own.
+TEXT_PRODUCTS = {manual_text_entry.PRODUCT_ID}
+
 PARSERS: Dict[str, Tuple[Extractor, Saver]] = {
+    manual_text_entry.PRODUCT_ID: (extract_manual_text_entry, _save_manual_text_snapshot),
     "risk-ranges": (
         extract_all_risk_range_data,
         _save_risk_range_candidate_snapshot,
@@ -247,7 +280,7 @@ PARSERS: Dict[str, Tuple[Extractor, Saver]] = {
 REGISTERED_PDF_PRODUCTS = {
     product["id"]
     for product in PRODUCT_REGISTRY.get("products", [])
-    if "pdf" in product.get("parserModes", [])
+    if {"pdf", "text"} & set(product.get("parserModes", []))
 }
 if set(PARSERS) != REGISTERED_PDF_PRODUCTS:
     raise RuntimeError(
@@ -256,7 +289,7 @@ if set(PARSERS) != REGISTERED_PDF_PRODUCTS:
     )
 for product_id, (extractor, _saver) in PARSERS.items():
     registered_parser_id = (
-        PRODUCTS_BY_ID.get(product_id, {}).get("parsers", {}).get("pdf")
+        PRODUCTS_BY_ID.get(product_id, {}).get("parsers", {}).get("text" if product_id in TEXT_PRODUCTS else "pdf")
     )
     if registered_parser_id != extractor.__name__:
         raise RuntimeError(
@@ -418,7 +451,7 @@ def _validate_product_data(product_id: str, data: Any) -> None:
     if not _nonempty(data):
         raise ValueError(f"{product_id} parser extracted no usable data")
     definition = PRODUCTS_BY_ID.get(product_id)
-    if not definition or "pdf" not in definition.get("parserModes", []):
+    if not definition or ("text" if product_id in TEXT_PRODUCTS else "pdf") not in definition.get("parserModes", []):
         raise ValueError(f"{product_id} has no registered PDF parser")
     rule = definition.get("validationRule")
     if rule not in PRODUCT_REGISTRY.get("validationRules", {}):
@@ -456,6 +489,12 @@ def _validate_product_data(product_id: str, data: Any) -> None:
             raise ValueError(
                 f"{product_id} parser extracted no published Trade or Trend signals"
             )
+    elif product_id in TEXT_PRODUCTS:
+        rows = data.get("rows") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not any(
+            isinstance(row, dict) and _canonical_ticker(row.get("ticker")) and row.get("products") for row in rows
+        ):
+            raise ValueError(f"{product_id} text names no security with a product")
     elif rule == "portfolio_rankings":
         rankings = data.get("rankings") if isinstance(data, dict) else None
         if not isinstance(rankings, list) or not any(
@@ -605,6 +644,8 @@ def _event_type(product_id: str, path: str) -> str:
         return "signal_strength_membership"
     if product_id == "portfolio-solutions":
         return "portfolio_rank"
+    if product_id in TEXT_PRODUCTS:
+        return "manual_listing"
     if product_id in {"the-call", "the-macro-show"}:
         return "position_reference"
     return "mention"
@@ -673,7 +714,8 @@ def build_entity_events(
 ) -> List[Dict[str, Any]]:
     published_at = str(published_at or f"{market_date}T00:00:00+00:00")
     events: Dict[str, Dict[str, Any]] = {}
-    for ticker, path, excerpt, direction, signal_value in _iter_ticker_references(data):
+    references = manual_text_entry.ticker_references(data) if product_id in TEXT_PRODUCTS else _iter_ticker_references(data)
+    for ticker, path, excerpt, direction, signal_value in references:
         identity = "|".join(
             [product_id, market_date, content_sha256, ticker, path, excerpt]
         )
@@ -1116,7 +1158,12 @@ def _process_job(job: Dict[str, Any]) -> Dict[str, Any]:
             with open(temp_path, "rb") as handle:
                 content_sha256 = hashlib.sha256(handle.read()).hexdigest()
 
-        market_date = extract_date_from_pdf(temp_path)
+        # Entered text carries no printed date: it is dated the New York day it was entered, sent with the job.
+        market_date = (
+            str(job.get("marketDate") or metadata.get("publication-date") or "")
+            if product_id in TEXT_PRODUCTS
+            else extract_date_from_pdf(temp_path)
+        )
         if not market_date or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", market_date):
             raise ValueError(f"{product_id} PDF has no valid publication date")
         _manifest_snapshot(

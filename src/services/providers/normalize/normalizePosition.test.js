@@ -85,6 +85,21 @@ describe('IBKR position normalization', () => {
     }));
   });
 
+  test('values an option per contract: the per-share mark times its multiplier', () => {
+    const put = normalizeIbkrPosition(
+      { account: 'U1', conId: 9, symbol: 'QQQ', localSymbol: 'QQQ   270129P00655000', secType: 'OPT', multiplier: '100', position: 4, avgCost: 2059.3903 },
+      { mark: 31.63, priceState: 'live', referenceClose: 30.63 },
+    );
+    expect(put.price).toBe(31.63);
+    expect(put.marketValue).toBeCloseTo(12652, 6);
+    expect(put.costBasis).toBeCloseTo(8237.5612, 6);
+    expect(put.gainLossPercent).toBeCloseTo(53.59, 1);
+    expect(put.dayGainLoss).toBeCloseTo(400, 6);
+    expect(put.dayChangePercent).toBeCloseTo(3.265, 2);
+    // A stock row that happens to carry a multiplier is left alone.
+    expect(normalizeIbkrPosition({ account: 'U1', conId: 1, symbol: 'QQQ', secType: 'STK', multiplier: '100', position: 2, avgCost: 600 }, { mark: 640 }).marketValue).toBe(1280);
+  });
+
   test('does not turn a structured mark failure into a zero value', () => {
     const failure = {
       account: 'U1',

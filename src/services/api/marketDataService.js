@@ -669,6 +669,22 @@ export class MarketDataService {
     return response.data;
   }
 
+  static async getSecurityRecords(symbols, { fields = 'research', signal } = {}) {
+    const response = await dedupedGet('/api/security-universe', { params: { symbols: symbols.join(','), fields }, signal, timeout: 30000 });
+    return response.data;
+  }
+
+  // Three labels and risk numbers for a book of signed % of NAV weights.
+  static async getPortfolioRiskMatrix(positions, { signal } = {}) {
+    const response = await apiClient.post('/api/portfolio/risk-matrix', { positions }, { signal, timeout: 60000 });
+    return response.data;
+  }
+
+  static async getRiskRangeChart(symbol, { signal } = {}) {
+    const response = await dedupedGet('/api/analyst/risk-range-history', { params: { symbol }, signal, timeout: 30000 });
+    return response.data;
+  }
+
   static async getExposureLabUniverse({ forceRefresh = false, signal = null } = {}) {
     try {
       const response = await dedupedGet(ENDPOINTS.EXPOSURE_LAB_UNIVERSE, {
@@ -1003,6 +1019,12 @@ export class MarketDataService {
 
   static async getDashboardNarrativeResearch() {
     const response = await dedupedGet('/api/dashboard/research-narrative');
+    return response.data;
+  }
+
+  // Trade for published references (Gold/Silver spot), stated Trend and Alpha Codes.
+  static async getPublishedStatements({ date } = {}) {
+    const response = await dedupedGet('/api/research/published-statements', { params: date ? { date } : undefined });
     return response.data;
   }
 

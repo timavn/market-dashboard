@@ -2471,6 +2471,53 @@ class LiveDataGuardTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["liveVerified"])
         self.assertEqual(result["data"]["quotes"], [])
 
+    async def test_market_snapshot_resolves_futures_fx_and_keeps_bare_tickers_as_stocks(self):
+        observed = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        sent = []
+
+        def row(symbol, sec_type, currency="USD", **extra):
+            return {"symbol": symbol, "secType": sec_type, "currency": currency, "bid": 10, "ask": 12, "dataType": "live",
+                    "priceState": "market_mark", "entitlementStatus": "live", "timestamp": observed, **extra}
+
+        async def request(path, **kwargs):
+            sent.extend(kwargs["json_body"]["instruments"])
+            return {"quotes": [
+                row("ES", "STK", localSymbol="ES"),
+                row("ES", "CONTFUT", localSymbol="ESZ6", lastTradeDateOrContractMonth="20261218"),
+                row("BRR", "CONTFUT", localSymbol="BTCX6", lastTradeDateOrContractMonth="20261127"),
+                row("EUR", "CASH", localSymbol="EUR.USD"),
+                row("USD", "CASH", "JPY", localSymbol="USD.JPY"),
+            ]}
+
+        result = await IbkrReader(request=request).market_snapshot(
+            ["ES", "ES=F", "/ES", "BTC=F", "EURUSD", "USD/JPY", "XX=F"]
+        )
+        self.assertEqual(sent, [
+            {"symbol": "ES", "secType": "STK", "exchange": "SMART", "currency": "USD"},
+            {"symbol": "ES", "secType": "CONTFUT", "exchange": "CME", "currency": "USD"},
+            {"symbol": "BRR", "secType": "CONTFUT", "exchange": "CME", "currency": "USD"},
+            {"symbol": "EUR", "secType": "CASH", "exchange": "IDEALPRO", "currency": "USD"},
+            {"symbol": "USD", "secType": "CASH", "exchange": "IDEALPRO", "currency": "JPY"},
+        ])
+        quotes = {quote["symbol"]: quote for quote in result["data"]["quotes"]}
+        self.assertEqual(set(quotes), {"ES", "ES=F", "BTC=F", "EURUSD", "USD/JPY"})
+        self.assertEqual((quotes["ES"]["secType"], quotes["ES"]["localSymbol"]), ("STK", "ES"))
+        self.assertEqual((quotes["ES=F"]["localSymbol"], quotes["ES=F"]["expiry"]), ("ESZ6", "20261218"))
+        self.assertEqual(result["status"], "partial")
+        self.assertIn("No IBKR futures contract is mapped for: XX=F", result["warnings"])
+
+    async def test_market_snapshot_keeps_dotted_share_classes_as_stocks_and_names_missing_spot_crypto(self):
+        sent = []
+
+        async def request(path, **kwargs):
+            sent.extend(kwargs["json_body"]["instruments"])
+            return {"quotes": [], "errors": ["BTC: quote_timeout"]}
+
+        result = await IbkrReader(request=request).market_snapshot(["BRK.B", "BTC-USD"])
+        self.assertEqual([(row["symbol"], row["secType"]) for row in sent], [("BRK.B", "STK"), ("BTC", "CRYPTO")])
+        self.assertEqual(result["status"], "unavailable")
+        self.assertTrue(any("PAXOS spot" in warning and "BTC-USD" in warning for warning in result["warnings"]))
+
     async def test_portfolio_retries_a_missing_mark_and_keeps_only_verified_live_value(self):
         observed = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         quote_calls = 0
@@ -3068,6 +3115,34 @@ class PdfTests(TempIndexTestCase):
                     render_selected_page("s3://market-dashboard-csv-data/analyst-research/test.pdf", 1)
                 self.assertEqual(oversized.exception.code, "page_image_oversize")
 
+    def test_pasted_text_is_indexed_as_generic_knowledge_and_listed_without_its_body(self):
+        text = "Daily movers\nSignal Strength shorts: SFM, BROS\nLongs: XLU"
+        saved = self.library.add_note(text)
+        self.assertEqual((saved["status"], saved["product"], saved["filename"]), ("committed", "generic", "Manual Text Entry"))
+        self.assertRegex(saved["publicationDate"], r"^20\d{2}-\d{2}-\d{2}$")
+        hit = self.index.search("Signal Strength shorts BROS")[0]
+        self.assertIn("Signal Strength shorts: SFM, BROS", hit["excerpt"])
+        self.assertEqual(hit["citation"]["title"], "Manual Text Entry")
+        job = self.library.list_jobs()[0]
+        self.assertEqual((job["status"], job["filename"]), ("committed", "Manual Text Entry"))
+        self.assertNotIn("pastedText", job["analysis"])
+        self.assertEqual(json.loads(self.library.get_job(saved["importId"])["analysis_json"])["pastedText"], text)
+        # The same text again is a duplicate; nothing pasted is an error.
+        self.assertEqual(self.library.add_note(text + "  ")["status"], "duplicate")
+        # The dashboard reads the day's notes back with their text; another day returns none.
+        today = self.library.notes_on()
+        self.assertEqual([(note["sha256"], note["sourceUri"], note["publicationDate"]) for note in today],
+                         [(saved["sha256"], f"note://manual/{saved['sha256']}", saved["publicationDate"])])
+        self.assertTrue(today[0]["text"])
+        self.assertEqual(self.library.notes_on("2000-01-03"), [])
+        with self.assertRaises(PdfValidationError):
+            self.library.add_note("   ")
+        # An uploaded CSV is the same text under its own file name; other file types are refused.
+        sheet = self.library.add_note("ticker,side\nSFM,short", "exports/movers.csv")
+        self.assertEqual((sheet["status"], sheet["filename"]), ("committed", "movers.csv"))
+        self.assertEqual(self.index.search("SFM short ticker side")[0]["citation"]["title"], "movers.csv")
+        with self.assertRaisesRegex(PdfValidationError, "csv"):
+            self.library.add_note("x", "notes.txt")
 
 if __name__ == "__main__":
     unittest.main()

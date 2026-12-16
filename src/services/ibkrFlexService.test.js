@@ -7,6 +7,7 @@ const {
   fetchFlexStatement,
   getReconciliation,
   publicConfigStatus,
+  readAccountPositions,
   previewPredictionPnlBackfill,
   previewStoredPredictionPnlBackfill,
   readFlexActivityTrades,
@@ -23,7 +24,7 @@ function setFlexEnv(dataDir) {
   process.env.IBKR_FLEX_ACTIVITY_ENABLED = 'true';
   process.env.IBKR_FLEX_TOKEN = 'super-secret-flex-token';
   process.env.IBKR_FLEX_ACTIVITY_QUERY_ID = '123456';
-  process.env.IBKR_FLEX_ACTIVITY_EXPECTED_ACCOUNTS = 'U25779973';
+  process.env.IBKR_FLEX_ACTIVITY_EXPECTED_ACCOUNTS = 'U11112222';
   process.env.IBKR_FLEX_ACTIVITY_USE_QUERY_PERIOD = 'false';
   process.env.IBKR_FLEX_DATA_DIR = dataDir;
   process.env.IBKR_FLEX_TARGET_CASH_BUFFER_PCT = '0';
@@ -33,36 +34,36 @@ function statementXml() {
   return `
     <FlexQueryResponse>
       <FlexStatements>
-        <FlexStatement accountId="U25779973" fromDate="2026-06-23" toDate="2026-06-23" currency="USD">
+        <FlexStatement accountId="U11112222" fromDate="2026-06-23" toDate="2026-06-23" currency="USD">
           <NetAssetValueByCurrency currency="USD" total="100000" />
           <CashReport currency="USD" endingCash="20000" />
           <OpenPosition symbol="SPY" assetCategory="STK" quantity="100" marketValue="65000" currency="USD" />
           <OpenPosition symbol="QQQ" assetCategory="STK" quantity="-40" marketValue="-18000" currency="USD" />
-          <Trade accountId="U25779973" assetCategory="FOP" symbol="ES" localSymbol="FES_082126_7700_YES" conid="913869765" putCall="C" buySell="BUY" quantity="500" tradePrice="0.28" ibCommission="-5" netCash="-145" tradeDate="20260623" dateTime="20260623;143000" execID="FLEX-1" transactionID="TX-1" />
+          <Trade accountId="U11112222" assetCategory="FOP" symbol="ES" localSymbol="FES_082126_7700_YES" conid="913869765" putCall="C" buySell="BUY" quantity="500" tradePrice="0.28" ibCommission="-5" netCash="-145" tradeDate="20260623" dateTime="20260623;143000" execID="FLEX-1" transactionID="TX-1" />
         </FlexStatement>
       </FlexStatements>
     </FlexQueryResponse>`;
 }
 
 function completeActivityStatement(fromDate = '2026-01-01', toDate = '2026-01-31') {
-  return `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U25779973" fromDate="${fromDate}" toDate="${toDate}" currency="USD">
-    <Trades levelOfDetail="EXECUTION"><Trade accountId="U25779973" conid="913869765" symbol="FES" localSymbol="FES_082126_7700_YES" exchange="FORECASTX" putCall="C" buySell="BUY" quantity="10" tradePrice="0.25" proceeds="-2.50" netCash="-2.60" costBasis="2.50" fifoPnlRealized="0" ibCommission="-0.10" tradeDate="20260115" dateTime="20260115;100000" execID="E1" /></Trades>
-    <Trades levelOfDetail="CLOSED_LOT"><Trade accountId="U25779973" conid="913869765" symbol="FES" localSymbol="FES_082126_7700_YES" exchange="FORECASTX" quantity="10" proceeds="10" costBasis="2.60" fifoPnlRealized="7.40" tradeID="L1" /></Trades>
-    <OptionExercisesAssignmentsExpirations><OptionEAE accountId="U25779973" conid="913869765" symbol="FES" localSymbol="FES_082126_7700_YES" transactionType="Expiration" quantity="10" proceeds="10" costBasis="2.60" fifoPnlRealized="7.40" tradeID="O1" tradeDate="20260131" /></OptionExercisesAssignmentsExpirations>
-    <CashTransactions><CashTransaction accountId="U25779973" conid="913869765" symbol="FES" amount="10" transactionID="C1" date="20260131" /></CashTransactions>
-    <StatementOfFunds><StatementOfFundsLine accountId="U25779973" conid="913869765" symbol="FES" amount="10" transactionID="F1" date="20260131" /></StatementOfFunds>
-    <OpenPositions><OpenPosition accountId="U25779973" conid="913869765" symbol="FES" quantity="0" marketValue="0" /></OpenPositions>
+  return `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U11112222" fromDate="${fromDate}" toDate="${toDate}" currency="USD">
+    <Trades levelOfDetail="EXECUTION"><Trade accountId="U11112222" conid="913869765" symbol="FES" localSymbol="FES_082126_7700_YES" exchange="FORECASTX" putCall="C" buySell="BUY" quantity="10" tradePrice="0.25" proceeds="-2.50" netCash="-2.60" costBasis="2.50" fifoPnlRealized="0" ibCommission="-0.10" tradeDate="20260115" dateTime="20260115;100000" execID="E1" /></Trades>
+    <Trades levelOfDetail="CLOSED_LOT"><Trade accountId="U11112222" conid="913869765" symbol="FES" localSymbol="FES_082126_7700_YES" exchange="FORECASTX" quantity="10" proceeds="10" costBasis="2.60" fifoPnlRealized="7.40" tradeID="L1" /></Trades>
+    <OptionExercisesAssignmentsExpirations><OptionEAE accountId="U11112222" conid="913869765" symbol="FES" localSymbol="FES_082126_7700_YES" transactionType="Expiration" quantity="10" proceeds="10" costBasis="2.60" fifoPnlRealized="7.40" tradeID="O1" tradeDate="20260131" /></OptionExercisesAssignmentsExpirations>
+    <CashTransactions><CashTransaction accountId="U11112222" conid="913869765" symbol="FES" amount="10" transactionID="C1" date="20260131" /></CashTransactions>
+    <StatementOfFunds><StatementOfFundsLine accountId="U11112222" conid="913869765" symbol="FES" amount="10" transactionID="F1" date="20260131" /></StatementOfFunds>
+    <OpenPositions><OpenPosition accountId="U11112222" conid="913869765" symbol="FES" quantity="0" marketValue="0" /></OpenPositions>
   </FlexStatement></FlexStatements></FlexQueryResponse>`;
 }
 
 function executionControlledActivityStatement(fromDate = '2026-01-01', toDate = '2026-01-31') {
-  return `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U25779973" fromDate="${fromDate}" toDate="${toDate}" currency="USD">
-    <Trades><Trade levelOfDetail="EXECUTION" accountId="U25779973" conid="913869765" symbol="CPIY" localSymbol="CPIY_0126_3.5_YES" exchange="FORECASTX" putCall="C" buySell="BUY" quantity="10" tradePrice="0.25" proceeds="-2.50" netCash="-2.60" cost="2.50" fifoPnlRealized="0" ibCommission="-0.10" taxes="0" tradeDate="2026-01-15" dateTime="2026-01-15;100000" ibExecID="E1" tradeID="T1" />
-    <Trade levelOfDetail="EXECUTION" accountId="U25779973" conid="913869765" symbol="CPIY" localSymbol="CPIY_0126_3.5_YES" exchange="FORECASTX" putCall="C" buySell="SELL" quantity="10" tradePrice="1" proceeds="10" netCash="10" cost="-2.60" fifoPnlRealized="7.40" ibCommission="0" taxes="0" tradeDate="2026-01-31" dateTime="2026-01-31;000000" ibExecID="N/A" tradeID="T2" transactionType="BookTrade" /></Trades>
-    <OptionExercisesAssignmentsExpirations><OptionEAE accountId="U25779973" conid="913869765" symbol="CPIY" localSymbol="CPIY_0126_3.5_YES" transactionType="Expiration" quantity="10" proceeds="10" costBasis="2.60" fifoPnlRealized="7.40" tradeID="T2" tradeDate="2026-01-31" /></OptionExercisesAssignmentsExpirations>
-    <CashTransactions><CashTransaction accountId="U25779973" conid="913869765" symbol="CPIY" amount="10" transactionID="C1" date="2026-01-31" /></CashTransactions>
-    <StatementOfFunds><StatementOfFundsLine accountId="U25779973" conid="913869765" symbol="CPIY" amount="10" transactionID="F1" date="2026-01-31" /></StatementOfFunds>
-    <OpenPositions><OpenPosition accountId="U25779973" conid="913869765" symbol="CPIY" quantity="0" marketValue="0" /></OpenPositions>
+  return `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U11112222" fromDate="${fromDate}" toDate="${toDate}" currency="USD">
+    <Trades><Trade levelOfDetail="EXECUTION" accountId="U11112222" conid="913869765" symbol="CPIY" localSymbol="CPIY_0126_3.5_YES" exchange="FORECASTX" putCall="C" buySell="BUY" quantity="10" tradePrice="0.25" proceeds="-2.50" netCash="-2.60" cost="2.50" fifoPnlRealized="0" ibCommission="-0.10" taxes="0" tradeDate="2026-01-15" dateTime="2026-01-15;100000" ibExecID="E1" tradeID="T1" />
+    <Trade levelOfDetail="EXECUTION" accountId="U11112222" conid="913869765" symbol="CPIY" localSymbol="CPIY_0126_3.5_YES" exchange="FORECASTX" putCall="C" buySell="SELL" quantity="10" tradePrice="1" proceeds="10" netCash="10" cost="-2.60" fifoPnlRealized="7.40" ibCommission="0" taxes="0" tradeDate="2026-01-31" dateTime="2026-01-31;000000" ibExecID="N/A" tradeID="T2" transactionType="BookTrade" /></Trades>
+    <OptionExercisesAssignmentsExpirations><OptionEAE accountId="U11112222" conid="913869765" symbol="CPIY" localSymbol="CPIY_0126_3.5_YES" transactionType="Expiration" quantity="10" proceeds="10" costBasis="2.60" fifoPnlRealized="7.40" tradeID="T2" tradeDate="2026-01-31" /></OptionExercisesAssignmentsExpirations>
+    <CashTransactions><CashTransaction accountId="U11112222" conid="913869765" symbol="CPIY" amount="10" transactionID="C1" date="2026-01-31" /></CashTransactions>
+    <StatementOfFunds><StatementOfFundsLine accountId="U11112222" conid="913869765" symbol="CPIY" amount="10" transactionID="F1" date="2026-01-31" /></StatementOfFunds>
+    <OpenPositions><OpenPosition accountId="U11112222" conid="913869765" symbol="CPIY" quantity="0" marketValue="0" /></OpenPositions>
   </FlexStatement></FlexStatements></FlexQueryResponse>`;
 }
 
@@ -81,6 +82,24 @@ describe('IBKR Flex service', () => {
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
+  test('reads one account\'s positions from the newest statement, summed by symbol', () => {
+    const write = (name, toDate, positions) => {
+      fs.mkdirSync(path.join(dataDir, 'snapshots'), { recursive: true });
+      fs.writeFileSync(path.join(dataDir, 'snapshots', name), JSON.stringify({ fromDate: toDate, toDate, fetchedAt: `${toDate}T22:00:00.000Z`,
+        accounts: [{ accountId: 'U1', reportDate: toDate, positions: [{ symbol: 'SPY', quantity: 1, marketValue: 700 }] },
+          { accountId: 'U2', reportDate: toDate, positions }] }));
+    };
+    expect(readAccountPositions('U2')).toBeNull();
+    write('2026-11-16.json', '2026-11-16', [{ symbol: 'LVHI', quantity: 50, marketValue: 2200 }]);
+    expect(readAccountPositions('U2').positions).toEqual([{ symbol: 'LVHI', quantity: 50, marketValue: 2200, assetCategory: null }]);
+    // A newer statement replaces the cached one; lots add up and a closed symbol drops out.
+    write('2026-11-17.json', '2026-11-17', [{ symbol: 'RSP', quantity: 10, marketValue: 2200 }, { symbol: 'rsp', quantity: 10, marketValue: 2210 },
+      { symbol: 'LVHI', quantity: 0, marketValue: 0 }]);
+    expect(readAccountPositions('U2')).toEqual({ accountId: 'U2', asOf: '2026-11-17', fetchedAt: '2026-11-17T22:00:00.000Z',
+      positions: [{ symbol: 'RSP', quantity: 20, marketValue: 4410, assetCategory: null }], navHistory: [], flows: [] });
+    expect(readAccountPositions('U3')).toBeNull();
+  });
+
   test('publishes Flex configuration status without exposing the token', () => {
     const status = publicConfigStatus();
 
@@ -88,6 +107,22 @@ describe('IBKR Flex service', () => {
     expect(status.configured).toBe(true);
     expect(status.tokenConfigured).toBe(true);
     expect(JSON.stringify(status)).not.toContain('super-secret-flex-token');
+  });
+
+  test('a statement still being generated (1019) is waited for beyond the ordinary polls', async () => {
+    let polls = 0;
+    const snapshot = await fetchFlexStatement({
+      fromDate: '2026-01-01', toDate: '2026-01-31', date: '2026-01-31', persist: false, maxPolls: 1, generationWaitMs: 30,
+      requestTextImpl: async (url) => {
+        if (String(url).includes('/SendRequest')) return '<FlexStatementResponse><Status>Success</Status><ReferenceCode>GEN</ReferenceCode></FlexStatementResponse>';
+        polls += 1;
+        return polls < 2
+          ? '<FlexStatementResponse><Status>Warn</Status><ErrorCode>1019</ErrorCode><ErrorMessage>Statement generation in progress. Please try again shortly.</ErrorMessage></FlexStatementResponse>'
+          : completeActivityStatement();
+      },
+    });
+    expect(polls).toBe(2);
+    expect(snapshot.accounts.length).toBeGreaterThan(0);
   });
 
   test.each([
@@ -119,7 +154,7 @@ describe('IBKR Flex service', () => {
       })),
     };
     fs.writeFileSync(path.join(dataDir, 'snapshots', '2026-01-02.json'), JSON.stringify(revised));
-    const history = readFlexActivityTrades({ accountId: 'U25779973' });
+    const history = readFlexActivityTrades({ accountId: 'U11112222' });
     expect(history.status).toBe(conflict ? 'conflict' : 'ready');
     expect(history.complete).toBe(!conflict);
     expect(history.conflicts).toHaveLength(conflict ? 1 : 0);
@@ -147,7 +182,7 @@ describe('IBKR Flex service', () => {
     });
 
     expect(snapshot.source).toBe('ibkr_flex_web_service');
-    expect(snapshot.accountId).toBe('U25779973');
+    expect(snapshot.accountId).toBe('U11112222');
     expect(snapshot.exposure.longPct).toBeCloseTo(65);
     expect(snapshot.exposure.shortPct).toBeCloseTo(18);
     expect(snapshot.tradeCount).toBe(1);
@@ -173,7 +208,7 @@ describe('IBKR Flex service', () => {
     let accountId = 'TEST-A';
     const requestTextImpl = jest.fn(async url => String(url).includes('/SendRequest')
       ? '<FlexStatementResponse><Status>Success</Status><ReferenceCode>TEST-REF</ReferenceCode></FlexStatementResponse>'
-      : statementXml().replaceAll('U25779973', accountId));
+      : statementXml().replaceAll('U11112222', accountId));
     try {
       const first = await fetchFlexStatement({ date: '2026-06-23', requestTextImpl, maxPolls: 1 });
       expect(parse).toHaveBeenCalledTimes(2);
@@ -292,7 +327,7 @@ describe('IBKR Flex service', () => {
   });
 
   test.each([
-    ['wrong account', (xml) => xml.replaceAll('U25779973', 'OTHER'), 'flex_statement_account_mismatch'],
+    ['wrong account', (xml) => xml.replaceAll('U11112222', 'OTHER'), 'flex_statement_account_mismatch'],
     ['missing overlap', (xml) => xml.replace('fromDate="2025-09-12"', 'fromDate="2026-09-05"'), 'flex_statement_range_mismatch'],
     ['older history', (xml) => xml.replace('toDate="2026-09-11"', 'toDate="2026-09-09"'), 'flex_statement_range_mismatch'],
     ['missing section', (xml) => xml.replace(/<CashTransactions>.*?<\/CashTransactions>/s, ''), 'flex_activity_validation_failed'],
@@ -317,10 +352,10 @@ describe('IBKR Flex service', () => {
   test('automatic rolling sync rejects inconsistent per-account coverage', async () => {
     jest.useFakeTimers({ now: new Date('2026-09-14T12:00:00Z') });
     await seedRollingHistory();
-    process.env.IBKR_FLEX_ACTIVITY_EXPECTED_ACCOUNTS = 'U25779973,SECOND';
+    process.env.IBKR_FLEX_ACTIVITY_EXPECTED_ACCOUNTS = 'U11112222,SECOND';
     const first = completeActivityStatement('2025-09-12', '2026-09-11');
     const second = completeActivityStatement('2025-09-12', '2026-09-10')
-      .replaceAll('U25779973', 'SECOND').match(/<FlexStatement accountId=.*<\/FlexStatement>/s)[0];
+      .replaceAll('U11112222', 'SECOND').match(/<FlexStatement accountId=.*<\/FlexStatement>/s)[0];
     const xml = first.replace('</FlexStatements>', `${second}</FlexStatements>`);
 
     await expect(syncFlexActivity({ requestTextImpl: rollingRequest(xml), maxPolls: 1 }))
@@ -364,7 +399,7 @@ describe('IBKR Flex service', () => {
     expect(committed).toMatchObject({ status: 'committed', previewHash: preview.previewHash });
     expect(publicConfigStatus()).toMatchObject({
       automaticSyncApproved: true,
-      accountsCovered: [expect.stringMatching(/^U\*+73$/)],
+      accountsCovered: [expect.stringMatching(/^U\*+22$/)],
       reconciliationDifferences: { consolidated: 0 },
     });
   });
@@ -382,7 +417,7 @@ describe('IBKR Flex service', () => {
       requestTextImpl,
       maxPolls: 1,
     });
-    const history = readFlexActivityTrades({ accountId: 'U25779973' });
+    const history = readFlexActivityTrades({ accountId: 'U11112222' });
 
     expect(preview).toMatchObject({
       complete: true,
@@ -437,7 +472,7 @@ describe('IBKR Flex service', () => {
     const unchanged = JSON.stringify(inputs);
     Object.freeze(inputs);
     inputs.forEach((row) => { Object.freeze(row.trades[0]); Object.freeze(row.trades); Object.freeze(row); });
-    const result = validateFlexActivitySnapshots(inputs, { accountId: 'U25779973' });
+    const result = validateFlexActivitySnapshots(inputs, { accountId: 'U11112222' });
     expect(result).toMatchObject({ status: 'ready', complete: true, sideEnrichmentCount: 1, conflicts: [] });
     expect(result.trades).toEqual([expect.objectContaining({ contractSide: side })]);
     expect(JSON.stringify(inputs)).toBe(unchanged);
@@ -456,9 +491,9 @@ describe('IBKR Flex service', () => {
     const recent = { ...snapshot, fetchedAt: '2026-02-02T00:00:00Z', trades: [{ ...snapshot.trades[0], ...newChange }] };
     fs.writeFileSync(path.join(dataDir, 'snapshots', '2026-01-01.json'), JSON.stringify(old));
     fs.writeFileSync(path.join(dataDir, 'snapshots', '2026-01-02.json'), JSON.stringify(recent));
-    const result = readFlexActivityTrades({ accountId: 'U25779973' });
+    const result = readFlexActivityTrades({ accountId: 'U11112222' });
     expect(result).toMatchObject({ status: 'conflict', complete: false, trades: [], conflictScope: {
-      accountIds: ['U25779973'], conIds: [913869765], executionCount: 1,
+      accountIds: ['U11112222'], conIds: [913869765], executionCount: 1,
     } });
     const preview = previewStoredPredictionPnlBackfill({ fromDate: '2026-01-01', throughDate: '2026-01-31', persist: true });
     expect(preview).toMatchObject({ complete: false, conflictScope: { executionCount: 1 } });
@@ -472,7 +507,7 @@ describe('IBKR Flex service', () => {
       ...trade, realizedPnl: 2, realizedPnlMicros: 2000000,
     })) };
     fs.writeFileSync(path.join(dataDir, 'snapshots', '2026-01-02.json'), JSON.stringify(changed));
-    expect(readFlexActivityTrades({ accountId: 'U25779973' })).toMatchObject({
+    expect(readFlexActivityTrades({ accountId: 'U11112222' })).toMatchObject({
       status: 'accounting_mismatch', complete: false, conflicts: [], controls: { zeroToCent: false },
     });
     const preview = previewStoredPredictionPnlBackfill({ fromDate: '2026-01-01', throughDate: '2026-01-31', persist: true });
@@ -517,20 +552,20 @@ describe('IBKR Flex service', () => {
     const reader = createFlexActivityReader();
     const reads = jest.spyOn(fs, 'readFileSync');
     try {
-      const first = reader.read({ accountId: 'U25779973' });
+      const first = reader.read({ accountId: 'U11112222' });
       expect(first.complete).toBe(true);
       const initialReads = reads.mock.calls.length;
       first.trades[0].contractSide = 'NO';
-      const second = reader.read({ accountId: 'U25779973' });
+      const second = reader.read({ accountId: 'U11112222' });
       expect(reads).toHaveBeenCalledTimes(initialReads);
       expect(second.trades[0].contractSide).toBe('YES');
       expect(reader.read({ accountId: 'U000' })).toMatchObject({ complete: false, trades: [] });
       expect(reads).toHaveBeenCalledTimes(initialReads);
-      const forced = reader.read({ accountId: 'U25779973', force: true });
+      const forced = reader.read({ accountId: 'U11112222', force: true });
       expect(reads.mock.calls.length).toBeGreaterThan(initialReads);
       expect(forced.sourceFingerprint).toBe(second.sourceFingerprint);
       fs.writeFileSync(path.join(dataDir, 'snapshots', '2026-01-02.json'), JSON.stringify({ ...snapshot, fetchedAt: '2099-01-01T00:00:00Z' }));
-      const refreshed = reader.read({ accountId: 'U25779973' });
+      const refreshed = reader.read({ accountId: 'U11112222' });
       expect(refreshed.sourceManifest).toHaveLength(2);
       expect(refreshed.sourceFingerprint).not.toBe(second.sourceFingerprint);
     } finally { reads.mockRestore(); }
@@ -587,8 +622,8 @@ describe('IBKR Flex service', () => {
     expect(snapshots[0].trades[0]).toBe(snapshots[1].trades[0]);
     // The checks read the reduced statements exactly as they read whole ones.
     const whole = [snapshot, { ...snapshot, fetchedAt: '2026-02-02T00:00:00Z' }];
-    expect(validateFlexActivitySnapshots(snapshots, { accountId: 'U25779973' }))
-      .toEqual(validateFlexActivitySnapshots(whole, { accountId: 'U25779973' }));
+    expect(validateFlexActivitySnapshots(snapshots, { accountId: 'U11112222' }))
+      .toEqual(validateFlexActivitySnapshots(whole, { accountId: 'U11112222' }));
   });
 
   test('a restart soon after a successful sync does not request another statement', async () => {
@@ -611,6 +646,33 @@ describe('IBKR Flex service', () => {
       expect(requestText).not.toHaveBeenCalled();
       // A sync from yesterday is due again at start-up.
       start('2026-02-01T05:00:00Z');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(requestText).toHaveBeenCalled();
+    } finally {
+      stopFlexActivitySync();
+      global.fetch = originalFetch;
+    }
+  });
+
+  test('a statement ending before yesterday is due six hours after the last sync, not a day', async () => {
+    await storedFixture();
+    const statePath = path.join(dataDir, 'state', 'activity-sync.json');
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const requestText = jest.fn(async () => { throw new Error('requested'); });
+    const startedAt = Date.parse('2026-02-03T15:00:00Z');
+    const start = (lastThroughDate) => {
+      requestText.mockClear();
+      fs.writeFileSync(statePath, JSON.stringify({ authoritativeEnabled: true, lastThroughDate, lastSuccessfulSyncAt: '2026-02-03T07:00:00Z' }));
+      stopFlexActivitySync();
+      startFlexActivitySync({ logger: { warn: jest.fn() }, now: () => startedAt, retries: 0 });
+    };
+    const originalFetch = global.fetch;
+    global.fetch = requestText;
+    try {
+      start('2026-02-02');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(requestText).not.toHaveBeenCalled();
+      start('2026-02-01');
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(requestText).toHaveBeenCalled();
     } finally {

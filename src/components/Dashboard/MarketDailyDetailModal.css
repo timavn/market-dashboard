@@ -57,6 +57,11 @@
 .market-daily-detail .analyst-process--positive { color: var(--dashboard-positive, #059669); }
 .market-daily-detail .analyst-process--negative { color: var(--dashboard-negative, #dc2626); }
 .market-daily-detail .analyst-process--muted { color: var(--dashboard-muted-text, #667085); }
+.market-daily-detail .analyst-process--caution { color: var(--analyst-caution, #925b0a); }
+.market-daily-detail .analyst-process--quad-1 { color: var(--dashboard-quad-1); }
+.market-daily-detail .analyst-process--quad-2 { color: var(--dashboard-quad-2); }
+.market-daily-detail .analyst-process--quad-3 { color: var(--dashboard-quad-3); }
+.market-daily-detail .analyst-process--quad-4 { color: var(--dashboard-quad-4); }
 .market-daily-detail__footer { margin-top: 15px; padding-top: 8px; border-top: 1px solid #dce1e7; font-size: 10px; color: #66717e; }
 .market-daily-detail__footer summary { width: fit-content; cursor: pointer; }
 .market-daily-detail__footer p { margin: 8px 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -82,9 +87,6 @@
 .market-daily-detail .market-daily-detail__table--comparison .market-daily-detail__leg { width: 23%; text-align: right; white-space: nowrap; }
 .market-daily-detail .market-daily-detail__table--comparison .market-daily-detail__value { width: 20%; }
 
-.market-daily-detail .market-daily-detail--outliers th { width: 13%; }
-.market-daily-detail .market-daily-detail--outliers .market-daily-detail__security { width: 47%; }
-.market-daily-detail .market-daily-detail--outliers .market-daily-detail__value { width: 40%; }
 
 .market-daily-detail--expanded > .market-daily-detail__header { flex-wrap: wrap; gap: 3px 8px; padding: 6px 8px; }
 .market-daily-detail--expanded > .market-daily-detail__header .market-daily-detail__heading { order: 1; }
@@ -110,3 +112,25 @@
 .market-daily-detail.market-daily-detail--expanded .market-daily-detail__table--comparison .market-daily-detail__leg { width: 22%; white-space: normal; }
 .market-daily-detail.market-daily-detail--expanded .market-daily-detail__table--comparison .market-daily-detail__leg span { display: block; }
 .market-daily-detail.market-daily-detail--expanded .market-daily-detail__table--comparison .market-daily-detail__value { width: 20%; white-space: normal; }
+
+/* One explanation block per window: What's happening, Why it matters. */
+/* The last table row's rule is the only divider above the block. */
+.market-daily-detail__explanation { margin-top: 3px; }
+.market-daily-detail__explanation h3 { margin: 4px 0 1px; color: #2563eb; font-size: 10px; font-weight: 700; }
+.market-daily-detail__explanation p { margin: 0; line-height: 1.55; }
+.market-daily-detail__definition { position: fixed; z-index: 2147483001; box-sizing: border-box; padding: 5px 7px; border: 1px solid #a5afb9; background: #fff; box-shadow: 0 4px 12px rgba(38, 51, 65, .16); color: #384354; font-family: Inter, Arial, sans-serif; font-size: 10px; line-height: 1.45; pointer-events: none; white-space: pre-line; overflow-wrap: anywhere; }
+.market-daily-detail__explanation .market-daily-detail__explanation-wait { margin-top: 8px; color: #66717e; }
+/* Tight tables above the explanation: half the former space around category titles and column heads. */
+.market-daily-detail.market-daily-detail--expanded > .market-daily-detail__body { padding-top: 4px; }
+.market-daily-detail.market-daily-detail--expanded .market-daily-detail__group + .market-daily-detail__group { margin-top: 6px; }
+.market-daily-detail.market-daily-detail--expanded caption { padding-bottom: 2px; line-height: 1.3; }
+.market-daily-detail.market-daily-detail--expanded thead th { padding-top: 1px; padding-bottom: 1px; line-height: 1.25; }
+.market-daily-detail.market-daily-detail--expanded tbody :is(th, td) { padding-top: 2px; padding-bottom: 2px; line-height: 1.35; }
+/* Rates and Currency tables carry their own column heads: a label, then right-aligned figures. */
+.market-daily-detail.market-daily-detail--expanded .market-daily-detail__table--columns { min-width: 0; table-layout: auto; }
+.market-daily-detail.market-daily-detail--expanded .market-daily-detail__table--columns th:first-child { width: auto; text-align: left; }
+.market-daily-detail.market-daily-detail--expanded .market-daily-detail__table--columns .market-daily-detail__value { width: 1%; padding-left: 8px; white-space: nowrap; }
+.market-daily-detail__row-note { display: block; color: #66717e; font-size: 10px; font-weight: 400; }
+/* The window's scroll thumb is a third narrower than the dashboard's 2px bar: the track keeps
+   its width (scrollbar widths are whole pixels) and a transparent edge thins the thumb. */
+.market-daily-detail__body::-webkit-scrollbar-thumb { border-left: 0.67px solid transparent !important; background-clip: padding-box !important; }

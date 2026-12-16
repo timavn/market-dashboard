@@ -1,17 +1,16 @@
 import React, { useId, useLayoutEffect, useState } from 'react';
+import useMarketCardNote from '../../hooks/useMarketCardNote';
 import { createPortal } from 'react-dom';
-import useMarketDailyResearch from '../../hooks/useMarketDailyResearch';
 import { buildMarketDailyDetail, formatMarketDailyTime } from '../../utils/marketDailyNarrative';
-import { describeMarketDailyResearch } from '../../utils/marketDailyResearch';
-import { safeResearchUrl } from '../../utils/researchSourceUrl';
 import AnalystSemanticText from './AnalystSemanticText';
+import AnalystSpinner from './AnalystSpinner';
 import DelayedDataMarker from './DelayedDataMarker';
+import { PortfolioReviewCompanyNamesContext, PortfolioReviewTextContext } from './PortfolioReviewTextContext';
 import './workspace/DashboardWorkspaceWindow.css';
 import './MarketDailyDetailModal.css';
 
 const dateLabel = formatMarketDailyTime;
-const safeUrl = url => typeof url === 'string' && /^https:\/\//i.test(url) ? url : undefined;
-const indexHeading = detail => ['breadth', 'leadership', 'movers', 'outliers'].includes(detail.id);
+const indexHeading = detail => ['breadth', 'leadership', 'movers'].includes(detail.id);
 const detailHeading = detail => `${detail.title}${indexHeading(detail) ? ' · S&P 500' : ''}`;
 const detailSubtitle = detail => indexHeading(detail) ? '' : detail.subtitle;
 const MarketDailyTimestamp = ({ detail }) => {
@@ -23,67 +22,86 @@ const MarketDailyTimestamp = ({ detail }) => {
 };
 
 function MarketDailyTable({ detail, group }) {
-  const layout = group.layout || (detail.id === 'outliers' ? 'securities' : 'metrics');
+  const layout = group.layout || 'metrics';
+  const columns = layout === 'columns';
   const securities = layout === 'securities';
   const comparison = layout === 'comparison';
-  return <table className={`market-daily-detail__table--${layout}`} aria-label={group.title}>
-    {layout !== 'metrics' && <caption>{group.title}</caption>}
+  // Hovering a row pops up that metric's definition at once, and nothing else: status and time are on the D marker.
+  const [hovered, setHovered] = useState(null);
+  const definitionOf = row => String(row.definition || '').split('\n')[0].trim();
+  const definitionFor = row => group.explained && definitionOf(row) ? {
+    onMouseEnter: event => setHovered({ id: row.id, text: definitionOf(row), rect: event.currentTarget.getBoundingClientRect() }),
+    onMouseLeave: () => setHovered(current => current?.id === row.id ? null : current),
+  } : {};
+  return <><table className={`market-daily-detail__table--${layout}`} aria-label={group.title}>
+    {(layout !== 'metrics' || group.explained) && <caption>{group.title}</caption>}
     {securities && <thead><tr><th scope="col">Ticker</th><th scope="col" className="market-daily-detail__security">Security</th><th scope="col" className="market-daily-detail__value">{group.valueLabel}</th></tr></thead>}
+    {columns && <thead><tr>{group.columns.map((heading, index) => <th key={heading} scope="col" className={index ? 'market-daily-detail__value' : undefined}>{heading}</th>)}</tr></thead>}
     {comparison && <thead><tr><th scope="col">Comparison</th><th scope="col" className="market-daily-detail__leg">First ETF</th><th scope="col" className="market-daily-detail__leg">Second ETF</th><th scope="col" className="market-daily-detail__value">Spread</th></tr></thead>}
-    <tbody>{group.rows.map(row => <tr key={row.id} title={row.detail}>
-      <th scope="row">{securities ? row.ticker || '—' : row.label}</th>
-      {securities && <td className="market-daily-detail__security" title={[row.ticker, row.name].filter(Boolean).join(' · ')}>{row.name || '—'}</td>}
-      {comparison && row.legs.map((leg, index) => <td key={index} className="market-daily-detail__leg" title={[leg.name, leg.detail].filter(Boolean).join('\n')}>
+    <tbody>{group.rows.map(row => <tr key={row.id} title={group.explained ? undefined : row.detail} {...definitionFor(row)}>
+      <th scope="row">{securities ? row.ticker || '—' : row.label}{columns && row.note ? <span className="market-daily-detail__row-note">{row.note}</span> : null}</th>
+      {securities && <td className="market-daily-detail__security" title={group.explained ? undefined : [row.ticker, row.name].filter(Boolean).join(' · ')}>{row.name || '—'}</td>}
+      {comparison && row.legs.map((leg, index) => <td key={index} className="market-daily-detail__leg" title={group.explained ? undefined : [leg.name, leg.detail].filter(Boolean).join('\n')}>
         <span>{leg.ticker}</span>{' '}<span className={`is-${leg.tone}`}>{leg.value}</span>
       </td>)}
-      <td className={`market-daily-detail__value is-${row.tone || 'neutral'}`}>
+      {columns ? row.cells.map((item, index) => <td key={index} className={`market-daily-detail__value is-${item.tone}`}>{item.text}</td>)
+      : <td className={`market-daily-detail__value is-${row.tone || 'neutral'}`}>
         {row.valueParts?.length ? row.valueParts.map((part, index) => <span key={index} className={`is-${part.tone || 'neutral'}`}>{part.text}</span>) : row.value}
-      </td>
+      </td>}
     </tr>)}</tbody>
-  </table>;
+  </table>
+  {hovered && createPortal(<div role="tooltip" className="market-daily-detail__definition"
+    style={{ left: hovered.rect.left, top: hovered.rect.bottom, width: hovered.rect.width }}>{hovered.text}</div>, document.body)}</>;
+}
+
+const SIGNED_FIGURE = /(?<![\w.])[+−-]\d[\d,]*(?:\.\d+)?(?:%|\u00a0?pp\b| pp\b)/g;
+
+// The dashboard's color coding for prose: signed returns and spreads green or red as in the
+// tables, and (through AnalystSemanticText) blue tickers and security names plus direction words.
+function ExplanationText({ children }) {
+  const text = String(children || '');
+  const parts = [];
+  let cursor = 0;
+  for (const match of text.matchAll(SIGNED_FIGURE)) {
+    const value = Number(match[0].replace('−', '-').replace(/[^\d.+-]/g, ''));
+    if (!value) continue;
+    if (match.index > cursor) parts.push(<AnalystSemanticText key={cursor}>{text.slice(cursor, match.index)}</AnalystSemanticText>);
+    parts.push(<span key={`figure-${match.index}`} className={value > 0 ? 'is-positive' : 'is-negative'}>{match[0]}</span>);
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < text.length) parts.push(<AnalystSemanticText key={cursor}>{text.slice(cursor)}</AnalystSemanticText>);
+  return <>{parts}</>;
+}
+
+// One block per window: the Analyst's reading of all its metrics. Status and time stay on the header's D marker.
+function MarketDailyExplanation({ detail, analyst }) {
+  // A failed provider clears the readings, so nothing written from them may stay either.
+  const available = detail.status !== 'UNAVAILABLE';
+  const ready = available && analyst.status === 'ready' && analyst.notes?.happening && analyst.notes?.matters;
+  const loading = available && analyst.status === 'loading';
+  const stale = ready && analyst.asOf && analyst.asOf !== detail.asOf ? ` Written from the ${dateLabel(analyst.asOf)} reading.` : '';
+  // This window's own securities are the identities shown in blue.
+  const securities = detail.groups.flatMap(group => group.rows.flatMap(row => [row, ...(row.legs || [])]));
+  const tickers = new Set(securities.flatMap(row => String(row.ticker || '').split(' / ')).filter(ticker => /^[A-Z][A-Z0-9.]*$/.test(ticker)));
+  const names = new Set(securities.map(row => row.name).filter(Boolean));
+  const failed = available && !loading && !ready && analyst.status !== 'idle';
+  // Only the Analyst's words appear here: a ring while it reads, never a code-written stand-in.
+  return <PortfolioReviewTextContext.Provider value={tickers}><PortfolioReviewCompanyNamesContext.Provider value={names}><div className="market-daily-detail__explanation">
+    {loading && <p className="market-daily-detail__explanation-wait"><AnalystSpinner size={12} elapsed since={analyst.startedAt} label="The Analyst is reading this window" /></p>}
+    {failed && <p className="market-daily-detail__explanation-wait">Analyst explanation unavailable.</p>}
+    {ready && <><h3>What’s happening</h3><p><ExplanationText>{analyst.notes.happening}</ExplanationText></p>
+      <h3>Why it matters</h3><p><ExplanationText>{analyst.notes.matters}</ExplanationText>{stale}</p></>}
+  </div></PortfolioReviewCompanyNamesContext.Provider></PortfolioReviewTextContext.Provider>;
 }
 
 function MarketDailyDetailContent({ detail }) {
-  const { items = [], loading } = useMarketDailyResearch({ enabled: Boolean(detail.marketDate), marketDate: detail.marketDate, tickers: detail.tickers });
-  const assigned = new Set();
-  const researchFor = group => {
-    const selected = [];
-    const seenTickers = new Set();
-    const limit = detail.id === 'outliers' ? 3 : 2;
-    for (const item of items) {
-      const reading = `${item.ticker}:${item.horizon}:${item.direction}`;
-      if (selected.length >= limit || assigned.has(reading) || !group.tickers?.includes(item.ticker)
-        || ((detail.id === 'outliers' || group.layout === 'securities') && seenTickers.has(item.ticker))) continue;
-      assigned.add(reading);
-      seenTickers.add(item.ticker);
-      selected.push(item);
-    }
-    return selected;
-  };
+  const analyst = useMarketCardNote({ enabled: true, detail });
+  // Tables, then the Analyst's explanation: no per-security research lines and no footer.
   return <section className={`market-daily-detail__section market-daily-detail--${detail.id}`} aria-label={detail.title}>
-          {detail.groups.map(group => {
-            const research = researchFor(group);
-            return <section className="market-daily-detail__group" key={group.id} aria-label={group.title}>
-              <MarketDailyTable detail={detail} group={group} />
-              {(group.narrative || group.description) && <p className="market-daily-detail__narrative"><AnalystSemanticText>{group.narrative || group.description}</AnalystSemanticText></p>}
-              {research.length > 0 && <p className="market-daily-detail__research">
-                {research.map((item, index) => <React.Fragment key={item.id}>
-                  {index > 0 ? ' ' : ''}<AnalystSemanticText>{describeMarketDailyResearch(item, group.rows.flatMap(row => row.legs || [row]).find(row => row.ticker === item.ticker)?.changePercent)}</AnalystSemanticText>{' '}
-                  <a href={safeResearchUrl(item.sourceUrl)} target="_blank" rel="noreferrer" title={`${item.sourceTitle} · ${dateLabel(item.publishedAt || item.publicationDate)}`}>{item.sourceTitle} · {dateLabel(item.publicationDate)} ↗</a>
-                </React.Fragment>)}
-              </p>}
-            </section>;
-          })}
-          <footer className="market-daily-detail__footer">
-            <details>
-              <summary>Sources & definitions</summary>
-              <p>{detail.methodology}</p>
-              {detail.groups.flatMap(group => group.rows).map(row => <p key={row.id}><span>{[row.ticker, row.label].filter(Boolean).join(' · ')}. </span>{row.detail}</p>)}
-              <div className="market-daily-detail__sources">{detail.sources.map(source => <a key={`${source.label}-${source.url}`} href={safeUrl(source.url)} target="_blank" rel="noreferrer">{source.label} ↗</a>)}</div>
-              {items.map(item => <p key={item.id}><AnalystSemanticText>{item.text}</AnalystSemanticText>{' '}<a href={safeResearchUrl(item.sourceUrl)} target="_blank" rel="noreferrer">{item.sourceTitle} · {dateLabel(item.publishedAt || item.publicationDate)} ↗</a></p>)}
-              {!loading && items.length === 0 && <p>Same-day Hedgeye evidence: unavailable for these securities.</p>}
-            </details>
-          </footer>
+    {detail.groups.map(group => <section className="market-daily-detail__group" key={group.id} aria-label={group.title}>
+      <MarketDailyTable detail={detail} group={group} />
+    </section>)}
+    <MarketDailyExplanation detail={detail} analyst={analyst} />
   </section>;
 }
 
@@ -107,14 +125,19 @@ export const getMarketDailyExpansionPosition = anchor => {
     nextPanel ? 'borderLeftWidth' : 'borderRightWidth');
   const width = Math.max(0, Math.min(rect.width + rightDivider, window.innerWidth - 16));
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-  const top = rect.bottom;
+  // Open directly under the card's header band, over its four compact rows: the window repeats
+  // those readings, and the extra height saves scrolling inside it.
+  const heading = anchor.querySelector?.('.market-daily-strip__heading')?.getBoundingClientRect();
+  const top = heading?.height > 0 ? heading.bottom : rect.bottom;
   const dock = document.querySelector('.dashboard-bottom-navigation')?.getBoundingClientRect();
-  const bottom = dock?.top > top ? dock.top - 8 : window.innerHeight - 72;
-  return { left, top, width, maxHeight: Math.max(0, bottom - top) };
+  const bottom = dock?.top > top ? dock.top - 2 : window.innerHeight - 66;
+  // Every window is the same full height, down to just above the dock, even when its content is shorter.
+  const height = Math.max(0, bottom - top);
+  return { left, top, width, height, maxHeight: height };
 };
 
-export default function MarketDailyDetailModal({ id, section, snapshot, rotationSnapshot, anchor }) {
-  const detail = buildMarketDailyDetail(section, snapshot, rotationSnapshot);
+export default function MarketDailyDetailModal({ id, section, snapshot, rotationSnapshot, macroSnapshot, anchor }) {
+  const detail = buildMarketDailyDetail(section, snapshot, rotationSnapshot, Date.now(), macroSnapshot);
   const title = detailHeading(detail);
   const subtitle = detailSubtitle(detail);
   const titleId = useId();
@@ -137,7 +160,7 @@ export default function MarketDailyDetailModal({ id, section, snapshot, rotation
   return createPortal(
       <section id={id} className={`market-daily-detail market-daily-detail--expanded market-daily-detail--${section}`} style={position || { visibility: 'hidden' }} role="dialog" aria-modal="false" aria-labelledby={titleId}>
         <header className="market-daily-detail__header">
-          <div className="market-daily-detail__heading"><h2 id={titleId} title={title}>{title}</h2>{subtitle && <p className="market-daily-detail__subtitle">{subtitle}</p>}</div>
+          <div className="market-daily-detail__heading"><h2 id={titleId}>{title}</h2>{subtitle && <p className="market-daily-detail__subtitle">{subtitle}</p>}</div>
           <MarketDailyTimestamp detail={detail} />
         </header>
         <div className="market-daily-detail__body">

@@ -145,7 +145,7 @@ const ALIAS_ANYWHERE = new Set(ENTRIES.filter((entry) => entry.caseSensitive).ma
 // ("S&P 500 futures", "Bitcoin dominance", "Euro area", "Gold Miners").
 const CONTINUES_NAME = /^(?:[\w&=]|-\w|\/\w|\s+\d|\s+&\s)/;
 const MODIFIER_AFTER = /^\s+(?:futures|transports|area|zone|dominance|related|linked|sensitive|services|vol|volatility|miners|stocks|equities|names|sectors?|producers|complex|etfs?|options|implied|positioning|sentiment|bulls|bears|reserves|demand|supply|inventor(?:y|ies))\b/i;
-const NEXT_WORD_ALLOWED = /^\s+(?:TRADE|TREND|Trade|Trend|Alpha|Signal|Index|Yield|Spot|Price|Bullish|Bearish|Neutral|BULLISH|BEARISH|NEUTRAL|Hedgeye|@Hedgeye)\b/;
+const NEXT_WORD_ALLOWED = /^\s+(?:TRADE|TREND|Trade|Trend|Alpha|Signal|Index|Yield|Spot|Price|Fractal|Risk\s+Range|Bullish|Bearish|Neutral|BULLISH|BEARISH|NEUTRAL|Hedgeye|@Hedgeye)\b/;
 const differentMarketAfter = (rest) => {
   if (CONTINUES_NAME.test(rest)) return true;
   // "Bitcoin’s dominance" is not Bitcoin.
@@ -244,10 +244,11 @@ const LEAD = new RegExp([
   String.raw`^\(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[–-]\s*\d{1,2}:\d{2}(?::\d{2})?)?\)\s*`,
   String.raw`^\d{1,2}\.?\)\s+|^\d{1,2}\.\s+|^[A-H]\)\s+`,
   String.raw`^(?:Real-Time\s+Alert|RTA|UPDATE|POSITION\s+CHANGE|POSITIONING\s+SHIFT|BOTTOM\s+LINE|NOTE)\s*:\s*`,
-  String.raw`^(?:And|But|So|Also|Meanwhile|Now|Again|Plus|Still|Then|Yet|Globally|Evidently|Separately|Elsewhere|Overall|Currently|Internationally|Notably|Later),?\s+`,
+  String.raw`^(?:And|But|So|Also|Meanwhile|Now|Again|Plus|Still|Then|Yet|Globally|Evidently|Separately|Elsewhere|Overall|Currently|Internationally|Notably|Later|Obviously),?\s+`,
   String.raw`^On\s+the\s+[\w-]+\s+side,?\s+`,
-  String.raw`^(?:He|She|Keith|McCullough|Hedgeye|The\s+desk|the\s+desk)\s+(?:(?:also|again|explicitly|further)\s+)?(?:said|noted|added|stressed|reiterated|highlighted|explained|pointed\s+out|confirmed|stated|identified|described)(?:\s+that)?\s+`,
+  String.raw`^(?:He|She|Keith|McCullough|Hedgeye|The\s+desk|the\s+desk)\s+(?:(?:also|again|explicitly|further)\s+)?(?:said|noted|added|stressed|reiterated|highlighted|explained|pointed\s+out|confirmed|stated|identified|described|cited)(?:\s+that)?\s+`,
   String.raw`^[Bb]oth\s+(?=[A-Z$(])`,
+  String.raw`^[Oo]ur\s+(?=[A-Z$(])`,
 ].join('|'));
 function stripLead(text) {
   let current = text;
@@ -288,12 +289,27 @@ function sentences(text) {
 }
 /** Clauses of a sentence: semicolons, spaced dashes, pipes, bullets and lettered items separate statements. */
 const CLAUSE_BREAK = /(\s*;\s*|\s+[–—|]\s+|\s+-{1,2}\s+|\s+[•▪]\s+|,?\s+(?:and\s+)?(?=[A-H]\)\s))/;
+// "…, while the S&P itself is bearish trade and trend": a while-clause that opens with a
+// market is that market's own statement. "Bearish TRADE while bullish TREND" stays whole.
+const WHILE = /,?\s+while\s+/g;
+function whileClauses(part) {
+  const result = [];
+  let start = 0;
+  for (const match of part.text.matchAll(WHILE)) {
+    const rest = part.text.slice(match.index + match[0].length);
+    if (!subjectsAt(rest)) continue;
+    result.push({ text: part.text.slice(start, match.index).trim(), after: result.length ? 'while' : part.after });
+    start = match.index + match[0].length;
+  }
+  result.push({ text: part.text.slice(start).trim(), after: result.length ? 'while' : part.after });
+  return result.filter((clause) => clause.text);
+}
 function clauses(sentence) {
   const parts = sentence.split(CLAUSE_BREAK);
   const result = [];
   for (let index = 0; index < parts.length; index += 2) {
     const text = parts[index].trim();
-    if (text) result.push({ text, after: (parts[index - 1] || '').trim() });
+    if (text) result.push(...whileClauses({ text, after: (parts[index - 1] || '').trim() }));
   }
   return result;
 }
@@ -310,8 +326,9 @@ function claimsIn(text) {
     let match;
     while ((match = claim.regex.exec(text))) {
       const fields = {};
-      if (claim.trade) fields.trade = DIRECTION[match[claim.trade].toLowerCase()];
-      if (claim.trend) fields.trend = DIRECTION[match[claim.trend].toLowerCase()];
+      const direction = (group) => { const word = match[group].toLowerCase(); return DIRECTION[claim.values?.[word] || word]; };
+      if (claim.trade) fields.trade = direction(claim.trade);
+      if (claim.trend) fields.trend = direction(claim.trend);
       found.push({ start: match.index, end: match.index + match[0].length, fields, order, form: claim.form, text: match[0] });
     }
   });
@@ -456,7 +473,7 @@ const NUMBER = String.raw`\$?\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?[kKmM]
 // A number written as a price: a dollar sign, thousands, a k/m scale, or three digits.
 const PRICE = String.raw`(?:\$\s?\d{1,3}(?:,\d{3})+(?:\.\d+)?|\$\s?\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?\s?[kKmM]\b|\d{3,}(?:\.\d+)?)%?`;
 const NOT_A_LEVEL = String.raw`(?!\s*(?:x\b|w(?:ee)?ks?\b|mos?\b|months?|days?|yrs?\b|years?|bps|basis|-?\s*\d))`;
-const ALPHA_CODE = new RegExp(String.raw`\bAlpha\s+Code\s*(?:=|:|is|of|at|was)?\s*(?:given\s+as\s+)?(${NUMBER}(?:\s*\/\s*${NUMBER})?)(?![-–]\s*\d)`, 'gi');
+const ALPHA_CODE = new RegExp(String.raw`\bAlpha\s+Code\s*(?:=|:|is\s+now|now|is|of|at|was)?\s*(?:given\s+as\s+)?(?:roughly\s+|approximately\s+|about\s+|around\s+|~\s*)?(${NUMBER}(?:\s*\/\s*${NUMBER})?)(?![-–]\s*\d)`, 'gi');
 const PAIR_LABEL = new RegExp(String.raw`\btrade\s*(?:\/|and|&)\s*trend\s+(?:signal\s+)?(?:levels?|support|resistance)?\s*(?:=|:|of|at|are|were)\s*(${NUMBER})\s*(?:\/|and|&)\s*(${NUMBER})`, 'gi');
 const ON_THE = new RegExp(String.raw`(${NUMBER})\s+on\s+the\s+trade\s+and\s+(${NUMBER})\s+on\s+the\s+trend`, 'gi');
 // A number that is itself another label's value ("TRADE = $97, TREND …") is not a legend.
@@ -485,10 +502,21 @@ const SCALES = [1, 1e3, 1e6];
 const scaleOf = (code, printed) => SCALES.find((scale) => Math.abs(code * scale - printed) < 1e-9) ?? null;
 const digits = (value) => String(value).replace(/\.0+$/, '');
 
+// A code's printed expansion closes its statement ("… = 9792 (TRADE = 97, TREND = 92) and, after
+// breaking …"): levels after the parenthesis belong to the next thought.
+function closedAtExpansion(text) {
+  const code = new RegExp(ALPHA_CODE.source, 'i').exec(text);
+  if (!code) return text;
+  const expansion = /^\s*\([^)]*\)/.exec(text.slice(code.index + code[0].length));
+  return expansion ? text.slice(0, code.index + code[0].length + expansion[0].length) : text;
+}
+
 function alphaLevels(clause, subjects, start) {
-  const body = clause.slice(start);
-  // A label inside a direction claim is part of that claim.
-  const claims = claimsIn(body);
+  const whole = clause.slice(start);
+  const body = closedAtExpansion(whole);
+  // A label inside a direction claim is part of that claim. A claim about a level ("back above
+  // TRADE Signal Level of 5.10%") still prints that level.
+  const claims = claimsIn(body).filter((claim) => !/-level$/.test(claim.form));
   const free = (match, offset = 0) => !claims.some((claim) => match.index + offset >= claim.start && match.index + offset < claim.end);
   const all = (regex) => [...body.matchAll(regex)].filter((match) => free(match));
   const matches = { codes: all(ALPHA_CODE), pair: all(PAIR_LABEL), onThe: all(ON_THE),
@@ -501,7 +529,7 @@ function alphaLevels(clause, subjects, start) {
   const span = body.slice(0, last);
   // Everything up to the last level is this subject's, unqualified, and not a past break.
   if (first > MAX_BRIDGE || FORBIDDEN.test(clause.slice(0, start + last)) || namesOtherInstrument(span.replace(/\bAlpha\s+Codes?\b/gi, ''), subjects)
-    || handsOff(span) || QUALIFIED_TAIL.test(body.slice(last)) || (BROKEN_LEVEL.test(span) && !SAME_SESSION.test(clause))) return null;
+    || handsOff(span) || QUALIFIED_TAIL.test(whole.slice(last)) || (BROKEN_LEVEL.test(span) && !SAME_SESSION.test(clause))) return null;
   // Two different codes in one clause ("was 80/82, is now 83/86") cannot both be current.
   const codes = new Set(matches.codes.map((match) => match[1].replace(/\s+/g, '')));
   const code = matches.codes[0];
@@ -542,23 +570,122 @@ function alphaLevels(clause, subjects, start) {
   return { levels: { raw, trade, trend, unit: unitOf(raw, ...printedText.trade, ...printedText.trend), basis }, end: start + last };
 }
 
+// "Alpha Code for KOSPI = 6265/7051", "The Alpha Code for WTI is now 9792": the
+// market is named after the phrase, so the clause is read with it first.
+const ALPHA_CODE_LEAD = /^(?:(?:the|our|my)\s+)?(?:(?:@?hedgeye|ai)\s+)*alpha\s+code\s+(?:for|on|in)\s+/i;
+function subjectFirst(clause) {
+  const lead = ALPHA_CODE_LEAD.exec(clause);
+  if (!lead) return clause;
+  const rest = clause.slice(lead[0].length);
+  const subject = subjectsAt(rest);
+  return subject ? `${rest.slice(0, subject.length).trim()} Alpha Code ${rest.slice(subject.length).trim()}` : clause;
+}
+// "SPX – Alpha Code = 77037639": a bare market name, then its code after a dash.
+function withDetachedSubjects(parts) {
+  const joined = [];
+  for (const part of parts) {
+    const previous = joined.at(-1);
+    const bare = previous && subjectsAt(stripLead(previous.text));
+    if (bare && bare.length === stripLead(previous.text).length && /^alpha\s+code\b/i.test(part.text)) {
+      previous.text = `${previous.text} ${part.text}`;
+    } else joined.push({ ...part });
+  }
+  return joined;
+}
+// "… the Alpha Codes are:" (or "TRADE first") opens a roster of "TSLA 370375" lines. Each
+// row is read as the statement it abbreviates, so it can be re-read without the roster.
+const ROSTER_OPEN = /\balpha\s+codes\s+(?:are\s*)?[:=]?\s*$|\bTRADE\s+first\b/i;
+const ROSTER_ROW = /^\$?([A-Z][A-Z0-9]{1,5})(?:\s*[=:])?\s+(\d{4,}|\d[\d,.]*\s*\/\s*\d[\d,.]*)$/;
+const ROSTER_LINES = 12;
+function withRosterRows(list) {
+  let until = -1;
+  return list.map((sentence, index) => {
+    const row = index <= until && ROSTER_ROW.exec(sentence);
+    if (ROSTER_OPEN.test(sentence)) until = index + ROSTER_LINES;
+    return row && !VOCABULARY.has(row[1]) ? `${row[1]} Alpha Code = ${row[2]}` : sentence;
+  });
+}
+
+// The SPX gamma flip line: "Tier1 Alpha Gamma Flip Line = 7726", "gamma flip level near
+// 7,713", "SPX gamma flip line at 7,726". A sentence about another index, or one that dates
+// the level in the past, states nothing current. A conditional is fine: Hedgeye writes "if SPX
+// breaks out (or fails) at the Flip Line".
+const FLIP_LINE = /\b(gamma\s+flip(?:\s+(?:line|level|point))?|flip\s*line)\b\s*(?:(?:=|:|is(?:\s+now)?|at|of|near|around|about|~)\s*){0,3}(\d{1,3}(?:,\d{3})+|\d{4,6})(?![\d.,]*\d)/gi;
+const OTHER_INDEX = /\b(?:NDX|Nasdaq|QQQ|IWM|Russell|RUT|Dow|DJI|DIA)\b/i;
+const SPX_NAMED = /\b(?:SPX|S&P|SP500|SPY)\b/i;
+const FLIP_PAST = /\b(?:was|were|previously|prior|last\s+(?:week|month|session)|yesterday)\b[^,;]*$/i;
+function flipLines(sentence) {
+  if (OTHER_INDEX.test(sentence) && !SPX_NAMED.test(sentence)) return [];
+  const found = [];
+  for (const match of sentence.matchAll(FLIP_LINE)) {
+    // A bare "flip line" needs gamma or the index beside it to mean this level.
+    if (/^flip/i.test(match[1]) && !/\bgamma\b/i.test(sentence) && !SPX_NAMED.test(sentence)) continue;
+    if (FLIP_PAST.test(sentence.slice(0, match.index + match[1].length))) continue;
+    const value = Number(match[2].replace(/,/g, ''));
+    if (value < 1000 || value > 100_000) continue;
+    found.push({ field: 'flipLine', ticker: 'SPX', kind: 'security',
+      levels: { raw: match[2], trade: null, trend: null, unit: null, basis: 'flip-line', level: value },
+      approximate: /\b(?:near|around|about)\b|~/i.test(match[0]), sourceText: sentence, statement: sentence });
+  }
+  return found;
+}
+
+// A sentence printing an Alpha Code that nothing below could read: a gap for Systems.
+const CODE_MENTION = /\balpha\s+codes?\b[^.;]{0,60}?\d{2,}/i;
+const CODE_METHOD = /\bfirst\b|\bwhat\s+the\s+machine\s+reads\b/i;
+function unreadAlphaCodes(text) {
+  const read = new Set(researchStatements(text).filter((item) => item.field === 'alphaCode').map((item) => item.statement));
+  return [...new Set(sentences(text))].filter((sentence) => CODE_MENTION.test(sentence) && !CODE_METHOD.test(sentence) && !read.has(sentence));
+}
+
+// "Brent Oil (we’re long BNO) continues to signal …": our own position, said in passing, is
+// not another market's signal.
+const POSITION_ASIDE = /\s*\((?:we|I)(?:['’](?:re|m)|\s+are|\s+am|\s+remain)\s+(?:still\s+)?(?:long|short)(?:\s+of)?\s+[^()]{1,40}\)/g;
+// "Treasury yields remain bullish on both trade and trend signals across the 2-year, 10-year,
+// and 30-year maturities": the claim is each named maturity's. Read with those yields first;
+// a maturity we do not track leaves the sentence unread.
+const MATURITY = String.raw`(?:\d{1,2}|two|five|ten|twenty|thirty)[-\s]?(?:year|yr)`;
+const ACROSS_MATURITIES = new RegExp(String.raw`^(?:U\.?S\.?\s+)?Treasury\s+yields\s+(.+?)\s+across\s+the\s+(${MATURITY}(?:(?:,\s*(?:and\s+)?|\s+and\s+)${MATURITY})*)(?:\s+(?:maturities|tenors|yields|points))?\.?$`, 'i');
+const MATURITY_YEARS = { two: 2, five: 5, ten: 10, twenty: 20, thirty: 30 };
+function maturitiesFirst(clause) {
+  const match = ACROSS_MATURITIES.exec(clause);
+  if (!match) return clause;
+  const names = match[2].match(new RegExp(MATURITY, 'gi')).map((name) => {
+    const years = /^[a-z\d]+/i.exec(name)[0].toLowerCase();
+    return `${MATURITY_YEARS[years] || years}-Year Yield`;
+  });
+  const listed = subjectsAt(names.join(', '));
+  if (!listed || listed.subjects.length !== names.length) return clause;
+  return `${names.join(', ')} ${match[1]}`;
+}
+
 /**
  * Every subject-bound statement in a text: { field: 'trade' | 'trend', value }
  * or { field: 'alphaCode', levels }, with the instrument identity, the exact
- * clause span that states it (sourceText) and its whole sentence.
+ * clause span that states it (sourceText) and its whole sentence. The SPX gamma
+ * flip line comes as { field: 'flipLine', levels: { level } }.
  */
 function researchStatements(text) {
   const result = [];
-  for (const sentence of sentences(text)) {
+  for (const sentence of withRosterRows(sentences(text))) {
     if (sentence.length > 1200) continue;
+    result.push(...flipLines(sentence));
     // A question states nothing.
-    const parts = clauses(sentence);
+    const parts = withDetachedSubjects(clauses(sentence));
     parts.forEach(({ text: raw, after }, index) => {
       const previous = parts[index - 1];
       const next = parts[index + 1];
       if (/\?/.test(raw) || (next && next.after !== ';' && CONDITIONAL_NEXT.test(next.text))
         || (previous && after !== ';' && CONDITIONAL_PREVIOUS.test(stripLead(previous.text)))) return;
-      const clause = stripLead(raw);
+      const printed = stripLead(raw);
+      const clause = maturitiesFirst(subjectFirst(printed.replace(POSITION_ASIDE, '')));
+      // The span quoted as the source is always the printed words.
+      const printedSpan = (end) => {
+        if (clause === printed) return clause.slice(0, end).trim();
+        const closing = clause.slice(0, end).slice(-24);
+        const at = ACROSS_MATURITIES.test(printed) ? -1 : printed.lastIndexOf(closing);
+        return (at < 0 ? printed : printed.slice(0, at + closing.length)).trim();
+      };
       const subject = subjectsAt(clause);
       if (!subject) return;
       const claims = /\b(?:trade|trend)\b/i.test(clause) ? statementClaims(clause, subject.subjects, subject.length) : null;
@@ -568,14 +695,14 @@ function researchStatements(text) {
       for (const { unlessMentioned, ...identity } of subject.subjects) {
         if (unlessMentioned?.test(sentence)) continue;
         if (claims && (!claims.only || claims.only.has(identity.ticker))) {
-          const sourceText = clause.slice(0, claims.end).trim();
+          const sourceText = printedSpan(claims.end);
           for (const [field, value] of Object.entries(claims.values)) {
             result.push({ field, value, ...identity, sourceText, statement: sentence });
           }
         }
         if (alpha) {
           result.push({ field: 'alphaCode', levels: alpha.levels, ...identity,
-            sourceText: clause.slice(0, alpha.end).trim(), statement: sentence });
+            sourceText: clause === printed ? clause.slice(0, alpha.end).trim() : printed.trim(), statement: sentence });
         }
       }
     });
@@ -588,4 +715,4 @@ function claimedValues(text, field) {
   return [...new Set(claimsIn(String(text || '')).map((claim) => claim.fields[field]).filter(Boolean))];
 }
 
-module.exports = { researchStatements, claimedValues, sentences, clauses, FORBIDDEN };
+module.exports = { researchStatements, unreadAlphaCodes, claimedValues, sentences, clauses, FORBIDDEN };

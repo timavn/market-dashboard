@@ -1,12 +1,19 @@
+const fs = require('fs');
+const path = require('path');
 const UNIVERSE = require('../constants/predictionMarketUniverse.json');
 const { canonicalTradeResearch } = require('../utils/canonicalTradeResearch.cjs');
 const { selectLatestPublishedTrade } = require('../utils/publishedResearchSignals.cjs');
 const { PRODUCTS: MORNING_PRODUCTS, PROXY_TICKERS, buildMorningResearch } = require('./predictionMorningResearch.cjs');
 const { emailPublishedAt } = require('../utils/researchPublicationTime.cjs');
+const { brokenAlphaCodeLine } = require('./analyst/alphaCodeWatch.cjs');
+const { allocateLines, fitLadder, kalshiAccountValue, kalshiLine, scoreConviction, sizedMarket } = require('./predictionSizing.cjs');
+const { realizedVolReading } = require('./predictionExpectedMove.cjs');
+const { applyLineMonitor, bookCandidates, eventOf, heldDirection, heldPositions, ladderLines, marketIdForTicker, offPrice } = require('./predictionLineMonitor.cjs');
+const { bankroll, settleDay, ticketRoom, trackRollHigh } = require('./predictionBankroll.cjs');
 
 // One row per tracked Kalshi market: Hedgeye Tick/Trade/Trend, the verified
-// underlying price, its Risk Range position, and the rule-based setup. Line
-// selection and sizing are intentionally not computed here yet.
+// underlying price, its Risk Range position, and the rule-based setup. A setup
+// is sized here; the loader then splits it across the event's Kalshi lines.
 
 const TICK_DIRECTION = { Buy: 'BULLISH', Short: 'BEARISH', Wait: 'NEUTRAL' };
 const OPPOSITE = { BULLISH: 'BEARISH', BEARISH: 'BULLISH', NEUTRAL: 'NEUTRAL' };
@@ -55,6 +62,9 @@ function tickReading(market, hedgai) {
   };
 }
 
+// A snapshot known only by its date carries UTC midnight, which is not a send time.
+const sendTime = (value) => (value && !/T00:00:00(?:\.000)?(?:Z|\+00:00)$/.test(String(value)) ? value : null);
+
 function tradeReading(market, securityIntelligence, marketDate, publishedStatements) {
   const spec = market.hedgeye.trade;
   // Spot metals settle on their published spot reference, which no security shares.
@@ -63,15 +73,24 @@ function tradeReading(market, securityIntelligence, marketDate, publishedStateme
       { ticker: spec.reference, asOf: marketDate, reference: true });
     if (reading?.status !== 'available') return null;
     return { direction: reading.value, ticker: reading.sourceTicker, date: reading.date,
+      publishedAt: sendTime(reading.publishedAt),
       source: reading.sourceLabel || reading.sourceProduct, sourceUrl: reading.sourceUrl,
       instrument: reading.sourceInstrument || null, reference: true };
   }
-  const ticker = spec?.ticker;
-  if (!ticker || !securityIntelligence) return null;
-  const trade = canonicalTradeResearch(securityIntelligence, ticker, { date: marketDate });
-  if (trade.status !== 'available') return null;
-  return { direction: trade.direction, ticker: trade.ticker, date: trade.sourceDate,
-    source: trade.sourceLabel || trade.source, sourceUrl: trade.sourceUrl };
+  if (!spec?.ticker || !securityIntelligence) return null;
+  const read = (ticker) => {
+    const trade = canonicalTradeResearch(securityIntelligence, ticker, { date: marketDate });
+    if (trade.status !== 'available') return null;
+    return { direction: trade.direction, ticker: trade.ticker, date: trade.sourceDate,
+      publishedAt: trade.sourcePublishedAt || null,
+      source: trade.sourceLabel || trade.source, sourceUrl: trade.sourceUrl };
+  };
+  const own = read(spec.ticker);
+  // Hedgeye states the Nasdaq's Trade on QQQ, not the index: the ETF's signal stands in,
+  // labelled as QQQ, unless the index has its own at least as recent (user-specified 2026-11-23).
+  const proxy = spec.proxy ? read(spec.proxy) : null;
+  if (proxy && (!own || String(proxy.date || '') > String(own.date || ''))) return { ...proxy, proxy: true };
+  return own;
 }
 
 function priceReading(symbol, label, fit, quotes) {
@@ -89,6 +108,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
   let changePct = null;
   let d15 = null;
   let m1 = null;
+  let w1 = null;
   let asOf = null;
   // A configured gauge without a usable reading still holds its row, shown as unavailable.
   const unavailable = { symbol: spec.symbol, label: spec.label, value: null, regimeKey: spec.regimeKey || null, unavailable: true };
@@ -101,6 +121,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
     changePct = finite(row.dayChangePct);
     d15 = finite(row.fifteenDayChangePct);
     m1 = finite(row.monthChangePct);
+    w1 = finite(row.weekChangePct);
     asOf = row.asOf || null;
   } else {
     const quote = quotes?.[spec.key];
@@ -110,7 +131,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
   }
   if (value === null) return unavailable;
   const range = spec.riskRangeTicker ? riskRanges?.ranges?.[spec.riskRangeTicker] : null;
-  return { symbol: spec.symbol, label: spec.label, value, changePct, d15, m1, asOf, regimeKey: spec.regimeKey || null,
+  return { symbol: spec.symbol, label: spec.label, value, changePct, d15, m1, ...(w1 === null ? {} : { w1 }), asOf, regimeKey: spec.regimeKey || null,
     ...(range && finite(range.lrr) !== null && finite(range.hrr) !== null
       ? { low: finite(range.lrr), high: finite(range.hrr), trend: direction(range.trend), rangeDate: range.date || null } : {}) };
 }
@@ -127,8 +148,29 @@ function usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedg
     d15: finite(usdPeriods?.fifteenDayChangePct), m1: finite(usdPeriods?.monthChangePct),
     asOf: quote?.observedAt || quote?.timestamp || null,
     trend: direction(range?.trend), low: finite(range?.lrr), high: finite(range?.hrr), rangeDate: range?.date || null,
-    trade: trade?.status === 'available' ? { direction: trade.direction, date: trade.sourceDate, source: trade.sourceLabel || null } : null,
+    trade: trade?.status === 'available' ? { direction: trade.direction, date: trade.sourceDate, publishedAt: trade.sourcePublishedAt || null, source: trade.sourceLabel || null } : null,
     tick: tickReading({ hedgeye: { tick: { ticker: spec.tickTicker, fit: 'proxy' } } }, hedgai) };
+}
+
+// A published Trade or Trend whose Alpha Code line the price has crossed since reads
+// Neutral until the price is back on its side. The call it replaced is kept beside it.
+const easternDate = value => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
+function alphaCodeBreaks(watch, symbol, { trade, trend, trendDate }) {
+  if (!watch || !symbol) return { trade, trend };
+  const alphaBreaks = {};
+  const breakOf = (line, published) => ({ level: line.level, side: line.side, since: line.since, price: line.price, priceAt: line.priceAt,
+    product: line.product || null, productLabel: line.productLabel || null, published });
+  const tradeLine = trade && brokenAlphaCodeLine(watch, symbol, 'trade', { value: trade.direction, date: trade.date });
+  if (tradeLine) {
+    alphaBreaks.trade = breakOf(tradeLine, { value: trade.direction, date: trade.date || null, ...(trade.publishedAt ? { publishedAt: trade.publishedAt } : {}), source: trade.source || null });
+    trade = { ...trade, direction: 'NEUTRAL', date: easternDate(tradeLine.since), publishedAt: null, source: `Alpha Code ${tradeLine.level}` };
+  }
+  const trendLine = trend && brokenAlphaCodeLine(watch, symbol, 'trend', { value: trend, date: trendDate });
+  if (trendLine) {
+    alphaBreaks.trend = breakOf(trendLine, { value: trend, date: trendDate || null, source: 'Risk Ranges' });
+    trend = 'NEUTRAL';
+  }
+  return { trade, trend, ...(Object.keys(alphaBreaks).length ? { alphaBreaks } : {}) };
 }
 
 /** Each market's rolling correlation with the US Dollar from the dashboard's USD correlation table. */
@@ -249,6 +291,26 @@ function zScoreReading(price, history) {
 }
 
 /**
+ * The price against the last close before the quote's day (d1) and the last closes 15, 30 and 90 calendar days
+ * before that day: the same windows as volume, as percent changes.
+ */
+function priceChangeReading(price, history) {
+  if (!Number.isFinite(price?.value)) return null;
+  const day = etDay(price.asOf);
+  const closes = (history || [])
+    .filter((bar) => /^\d{4}-\d{2}-\d{2}$/.test(String(bar?.date || '')) && finite(bar.close) !== null && (!day || bar.date < day))
+    .sort((left, right) => left.date.localeCompare(right.date));
+  if (!closes.length) return null;
+  const versus = (bar) => (bar && bar.close > 0 ? ((price.value / bar.close) - 1) * 100 : null);
+  const windowed = Object.fromEntries(Object.entries(VOLUME_WINDOWS).map(([key, days]) => {
+    const start = new Date(`${day || closes.at(-1).date}T00:00:00Z`);
+    start.setUTCDate(start.getUTCDate() - days);
+    return [key, versus(closes.filter((bar) => bar.date <= start.toISOString().slice(0, 10)).at(-1))];
+  }));
+  return { d1: versus(closes.at(-1)), ...windowed, through: closes.at(-1).date };
+}
+
+/**
  * DV when the session's volume is below its 30-day (1-month) average, AV above it, read for the Trend's side.
  * A move against the Trend (a down day in a Bullish Trend, an up day in a Bearish one) on DV supports adding;
  * on AV it warns. A move with the Trend on AV confirms it; on DV it says nothing either way.
@@ -270,18 +332,95 @@ function rangePosition(price, range) {
   return (price.value - range.low) / (range.high - range.low);
 }
 
-function evaluateSetup({ trend, tick, trade, position }, rule = UNIVERSE.setupRule) {
+/**
+ * A setup needs the published Trade and the Trend pointing the same way, and price in that side's third of the
+ * Risk Range. Tick is not required: it only adjusts the size.
+ */
+const CONTRACT_MONTH_CODES = 'FGHJKMNQUVXZ';
+const CONTRACT_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+  'November', 'December'];
+const ROLL_QUOTE_MAX_LAG_MS = 24 * 60 * 60 * 1000;
+
+/** The three nearest delivery months of a market whose futures roll monthly (catalog `roll`), as provider symbols. */
+function rollContracts(market, now = new Date()) {
+  const spec = market.roll;
+  const date = new Date(now);
+  if (!spec || Number.isNaN(date.getTime())) return [];
+  return [1, 2, 3].map((ahead) => {
+    const month = date.getUTCMonth() + ahead;
+    const year = String(date.getUTCFullYear() + Math.floor(month / 12)).slice(2);
+    return { symbol: `${spec.root}${CONTRACT_MONTH_CODES[month % 12]}${year}${spec.suffix}`, month: CONTRACT_MONTHS[month % 12] };
+  });
+}
+
+/**
+ * Which contract month a published Risk Range sits on and which one is trading at `reference` (Kalshi's
+ * own centre, or without lines the quoted price). The trading contract is the month priced nearest the
+ * reference. The range was drawn on the prior close and lags the roll, so its contract is the trading month
+ * or an earlier one, whichever has the previous close nearest the range midpoint. A mismatch is two
+ * different months priced at least `minGapPct` apart.
+ */
+function contractRoll(market, range, quotes, reference, { now, source = 'price' } = {}) {
+  if (!market.roll || !range || !Number.isFinite(reference)) return null;
+  const listed = rollContracts(market, now).map((contract) => {
+    const quote = quotes?.[contract.symbol];
+    return { ...contract, price: finite(quote?.price), previousClose: finite(quote?.previousClose),
+      at: Date.parse(quote?.timestamp || quote?.asOf) };
+  }).filter((contract) => contract.price !== null && contract.previousClose !== null);
+  // An expired month keeps its last price for days; only months quoted together are compared.
+  const newest = Math.max(...listed.map((contract) => contract.at).filter(Number.isFinite));
+  const live = listed.filter((contract) => !Number.isFinite(newest) || !Number.isFinite(contract.at)
+    || newest - contract.at < ROLL_QUOTE_MAX_LAG_MS);
+  if (live.length < 2) return null;
+  const nearest = (value, key) => live.reduce((best, contract) =>
+    (Math.abs(contract[key] - value) < Math.abs(best[key] - value) ? contract : best));
+  const trading = nearest(reference, 'price');
+  // A range lags the roll and never leads it, so its month is the trading month or an earlier one.
+  const ranged = live.slice(0, live.indexOf(trading) + 1).reduce((best, contract) => {
+    const middle = (range.low + range.high) / 2;
+    return Math.abs(contract.previousClose - middle) < Math.abs(best.previousClose - middle) ? contract : best;
+  });
+  const gapPct = (trading.price / ranged.price - 1) * 100;
+  const pick = ({ symbol, month, price }) => ({ symbol, month, price });
+  return { range: pick(ranged), trading: pick(trading), gapPct, source,
+    mismatch: ranged.symbol !== trading.symbol && Math.abs(gapPct) >= (market.roll.minGapPct ?? 2) };
+}
+
+/** Record a row's contract months; a range on a month that is not the one trading gives no position and no setup. */
+function applyContractRoll(row, roll) {
+  if (!roll) return;
+  row.roll = roll;
+  if (!roll.mismatch) return;
+  row.position = null;
+  row.setup = { side: null, reason: `Risk Range is on the ${roll.range.month} contract; ${roll.trading.month} is trading` };
+  delete row.sizing;
+}
+
+function evaluateSetup({ trend, trade, position }, rule = UNIVERSE.setupRule) {
   if (position === null || position === undefined) return { side: null, reason: 'No comparable range position' };
   if (position < 0 || position > 1) return { side: null, reason: position < 0 ? 'Below range' : 'Above range' };
-  const long = trend === 'BULLISH' && tick?.direction === 'BULLISH' && position <= rule.bottomThird;
-  const short = trend === 'BEARISH' && tick?.direction === 'BEARISH' && position >= rule.topThird;
-  const side = long ? 'LONG' : short ? 'SHORT' : null;
-  if (!side) return { side: null, reason: null };
-  // Trade blocks only when it is published and points the other way.
-  if (trade?.direction === OPPOSITE[side === 'LONG' ? 'BULLISH' : 'BEARISH']) {
-    return { side: null, reason: 'Blocked by Trade' };
-  }
+  const agreed = trade?.direction === trend ? trend : null;
+  const side = agreed === 'BULLISH' && position <= rule.bottomThird ? 'LONG'
+    : agreed === 'BEARISH' && position >= rule.topThird ? 'SHORT' : null;
   return { side, reason: null };
+}
+
+const WEEKDAY = (ticker) => {
+  const key = eventSortKey(ticker);
+  return key ? new Date(Date.UTC(2000 + Number(key.slice(0, 2)), Number(key.slice(2, 4)) - 1, Number(key.slice(4, 6)))).getUTCDay() : null;
+};
+
+/**
+ * The market's weekly event: the earliest open 5 PM event of its weekly series, or for a series that lists every day
+ * (Bitcoin, Ethereum) its next Friday 5 PM event. None when that is the daily event itself.
+ */
+function selectWeeklyEvent(market, eventsBySeries, dailyTicker = null) {
+  const weekly = market.kalshi?.weekly;
+  if (!weekly) return null;
+  const event = (eventsBySeries?.[weekly.series] || [])
+    .filter((item) => item?.event_ticker && EVENT_FILTERS['5pm'](item.event_ticker) && (!weekly.friday || WEEKDAY(item.event_ticker) === 5))
+    .sort((left, right) => eventSortKey(left.event_ticker).localeCompare(eventSortKey(right.event_ticker)))[0];
+  return event && event.event_ticker !== dailyTicker ? { series: weekly.series, eventTicker: event.event_ticker, title: event.title || null } : null;
 }
 
 function eventSortKey(ticker) {
@@ -299,7 +438,7 @@ const EVENT_FILTERS = {
 };
 
 function eventFilter(market) {
-  if (['gold', 'silver', 'copper', 'brent', 'bitcoin', 'ethereum'].includes(market.id)) return EVENT_FILTERS['5pm'];
+  if (['gold', 'silver', 'copper', 'brent', 'natgas', 'bitcoin', 'ethereum', 'solana', 'xrp'].includes(market.id)) return EVENT_FILTERS['5pm'];
   if (['sp500', 'nasdaq100'].includes(market.id)) return EVENT_FILTERS.close;
   if (market.id === 'wti') return EVENT_FILTERS.daily;
   return EVENT_FILTERS.any;
@@ -358,6 +497,33 @@ function cpiForecasts(nowcast, currentEvent, eventsBySeries, asOf, cpiConsensus)
     eventTicker: listed.get(month) || null, ...consensus(month) }));
 }
 
+/** The quarter a Kalshi GDP event settles on: named in its title, else the quarter before its release month. */
+function gdpEventQuarter(event) {
+  const named = `${event?.title || ''} ${event?.sub_title || ''}`.match(/\bQ([1-4]) (\d{4})\b/);
+  if (named) return `${named[2]}-Q${named[1]}`;
+  const key = eventSortKey(event?.event_ticker);
+  if (!key) return null;
+  const ended = new Date(Date.UTC(2000 + Number(key.slice(0, 2)), Number(key.slice(2, 4)) - 2, 1));
+  return `${ended.getUTCFullYear()}-Q${Math.floor(ended.getUTCMonth() / 3) + 1}`;
+}
+
+/**
+ * One row per quarter Kalshi lists a GDP event for, earliest first, each with Hedgeye's published figure and
+ * the consensus printed beside it. Hedgeye prints one figure per quarter, so there is no low or high.
+ */
+function gdpForecasts(outlook, eventsBySeries) {
+  const published = new Map((outlook?.quarters || []).map((row) => [row?.quarter, row]));
+  return (eventsBySeries?.KXGDP || []).filter((event) => event?.event_ticker && eventSortKey(event.event_ticker))
+    .sort((left, right) => eventSortKey(left.event_ticker).localeCompare(eventSortKey(right.event_ticker)))
+    .map((event) => {
+      const reportQuarter = gdpEventQuarter(event);
+      const base = finite(published.get(reportQuarter)?.base);
+      return { reportQuarter, eventTicker: event.event_ticker, available: base !== null,
+        ...(base === null ? {} : { base, publishedAt: outlook.publishedAt || null }),
+        consensus: finite(published.get(reportQuarter)?.consensus) };
+    }).filter((row) => row.reportQuarter);
+}
+
 /**
  * What the market date's Hedgeye products say about each market, checked
  * against the live prices on this board. Saved boards without morning
@@ -366,7 +532,7 @@ function cpiForecasts(nowcast, currentEvent, eventsBySeries, asOf, cpiConsensus)
 // A product that prints no send time (Market Structure) shows when the dashboard read it.
 const readAt = (snapshot) => emailPublishedAt(snapshot) || (Number.isFinite(Date.parse(snapshot?.scrapedAt)) ? snapshot.scrapedAt : null);
 
-function morningResearch({ morningSnapshots, cryptoQuant, rows, usd, quotes, marketDate }) {
+function morningResearch({ morningSnapshots, latestEditions, cryptoQuant, rows, usd, quotes, marketDate }) {
   if (!morningSnapshots) return null;
   const references = {};
   const prices = {};
@@ -387,15 +553,15 @@ function morningResearch({ morningSnapshots, cryptoQuant, rows, usd, quotes, mar
   const riskRangeTickers = Object.fromEntries(UNIVERSE.markets.filter((market) => market.hedgeye.riskRange?.product === 'risk-ranges')
     .map((market) => [market.hedgeye.riskRange.ticker, market.id]).concat([[UNIVERSE.usd.riskRangeTicker, 'usd']]));
   return buildMorningResearch({ snapshots: { ...morningSnapshots, 'crypto-quant': morningSnapshots['crypto-quant'] || cryptoQuant },
-    marketDate, references, prices, riskRangeTickers, publishedAt: readAt });
+    marketDate, references, prices, riskRangeTickers, publishedAt: readAt, latestEditions });
 }
 
 // The instrument a market's range is drawn against, whose all-time high the range top is checked with.
 const allTimeHighSymbol = (market) => market.hedgeye.riskRange?.priceSymbol || market.price?.symbol || null;
 
 function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence, nowcast, quotes, volatility, usdCorrelations,
-  usdPeriods, eventsBySeries, morningSnapshots, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory,
-  priceHistory, cpiConsensus, publishedStatements, marketDate, asOf = new Date().toISOString() } = {}) {
+  usdPeriods, eventsBySeries, morningSnapshots, latestEditions, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory,
+  priceHistory, cpiConsensus, gdpOutlook, publishedStatements, alphaCodeWatch, marketDate, asOf = new Date().toISOString() } = {}) {
   // Saved boards from before volume keep their original shape.
   // Bond ETFs (SHY, IEF, TLT) move opposite to the yield their Trend describes.
   const volumeFor = ({ symbol, inverse } = {}, trend) => {
@@ -410,10 +576,15 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
     rangeHistory(market, { riskRangeHistory, cryptoQuantHistory }), allTimeHighs?.[allTimeHighSymbol(market)]) : null);
   const rows = UNIVERSE.markets.map((market) => {
     const events = selectEvents(market, eventsBySeries);
+    const weeklyEvent = selectWeeklyEvent(market, eventsBySeries, events[0]?.eventTicker);
     if (market.id === 'cpi') {
       return { id: market.id, label: market.label, group: market.group, cadence: market.cadence,
         events, forecast: cpiForecast(nowcast, events[0]),
         forecasts: cpiForecasts(nowcast, events[0], eventsBySeries, asOf, cpiConsensus) };
+    }
+    if (market.id === 'gdp') {
+      return { id: market.id, label: market.label, group: market.group, cadence: market.cadence,
+        events, forecasts: gdpForecasts(gdpOutlook, eventsBySeries) };
     }
     const range = riskRangeReading(market, { riskRanges, cryptoQuant });
     const price = priceReading(market.price.symbol, market.price.label, market.price.fit, quotes);
@@ -427,8 +598,9 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
       && (rangePrice.value < (range.low + range.high) / 4 || rangePrice.value > (range.low + range.high));
     const position = mismatch ? null : rangePosition(rangePrice, range);
     const tick = tickReading(market, hedgai);
-    const trade = tradeReading(market, securityIntelligence, marketDate, publishedStatements);
-    const trend = range?.trend || null;
+    const broken = alphaCodeBreaks(alphaCodeWatch, market.price?.symbol, {
+      trade: tradeReading(market, securityIntelligence, marketDate, publishedStatements), trend: range?.trend || null, trendDate: range?.date });
+    const { trade, trend } = broken;
     return {
       id: market.id, label: market.label, group: market.group, cadence: market.cadence, events,
       price: mismatch && rangePrice === price ? null : price,
@@ -436,23 +608,46 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
       ...(mismatch ? { priceRejected: { symbol: rangePrice.symbol, value: rangePrice.value } } : {}),
       volatility: volatilityReading(market, { volatility, quotes, riskRanges }),
       usdCorrelation: usdCorrelationReading(market, usdCorrelations),
-      tick, trade, trend, setup: evaluateSetup({ trend, tick, trade, position }),
+      tick, trade, trend, setup: evaluateSetup({ trend, trade, position }),
+      ...(weeklyEvent ? { weeklyEvent } : {}),
+      ...(broken.alphaBreaks ? { alphaBreaks: broken.alphaBreaks } : {}),
       ...(withStructure ? { structure: structureFor(market, range) } : {}),
       ...(volumeHistory ? { volume: volumeFor(market.volume, trend) } : {}),
       // Saved boards from before price history keep their original shape.
-      ...(priceHistory ? { zScore: zScoreReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]) } : {}),
+      ...(priceHistory ? { zScore: zScoreReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]),
+        priceChange: priceChangeReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]),
+        // The last month's realized volatility of the market's own price, for the implied premium and expected moves.
+        realizedVol: realizedVolReading(price, priceHistory[market.price.symbol], market.group) } : {}),
     };
   });
   const usd = usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedgai, marketDate });
+  if (usd) {
+    const broken = alphaCodeBreaks(alphaCodeWatch, UNIVERSE.usd.symbol, { trade: usd.trade, trend: usd.trend, trendDate: usd.rangeDate });
+    Object.assign(usd, { trade: broken.trade, trend: broken.trend }, broken.alphaBreaks ? { alphaBreaks: broken.alphaBreaks } : {});
+  }
   if (usd && volumeHistory) usd.volume = volumeFor({ symbol: UNIVERSE.usd.volumeSymbol }, usd.trend);
-  if (usd && priceHistory) usd.zScore = zScoreReading({ value: usd.value, asOf: usd.asOf }, priceHistory[UNIVERSE.usd.symbol]);
+  if (usd && priceHistory) {
+    usd.zScore = zScoreReading({ value: usd.value, asOf: usd.asOf }, priceHistory[UNIVERSE.usd.symbol]);
+    usd.priceChange = priceChangeReading({ value: usd.value, asOf: usd.asOf }, priceHistory[UNIVERSE.usd.symbol]);
+  }
   if (usd && withStructure) {
     usd.structure = usd.low !== null && usd.high !== null
       ? structureFor({ hedgeye: { riskRange: { product: 'risk-ranges', ticker: UNIVERSE.usd.riskRangeTicker } }, price: UNIVERSE.usd },
         { low: usd.low, high: usd.high, date: usd.rangeDate || riskRanges?.manifest?.publicationDate || null })
       : null;
   }
-  const research = morningResearch({ morningSnapshots, cryptoQuant, rows, usd, quotes, marketDate });
+  // Futures that roll monthly: a range still on the expiring month is not compared with the month now trading.
+  for (const row of rows) {
+    const market = UNIVERSE.markets.find((item) => item.id === row.id);
+    if (market?.roll && !row.priceRejected) applyContractRoll(row, contractRoll(market, row.range, quotes, row.price?.value, { now: asOf }));
+  }
+  // A setup's size in % of the Kalshi account, scored against the finished dollar reading.
+  for (const row of rows) {
+    if (!row.setup?.side || !sizedMarket(row.id)) continue;
+    row.sizing = scoreConviction({ side: row.setup.side, tick: row.tick, zScore: row.zScore,
+      usdCorrelation: row.usdCorrelation, usd, volatility: row.volatility, volume: row.volume });
+  }
+  const research = morningResearch({ morningSnapshots, latestEditions, cryptoQuant, rows, usd, quotes, marketDate });
   if (research) {
     for (const row of rows) row.research = research.markets[row.id] || { findings: [] };
     if (usd) usd.research = research.markets.usd || { findings: [] };
@@ -468,22 +663,35 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
       hedgai: hedgai?.asOf || null,
       inflationNowcast: nowcast?.publishedAt || nowcast?.date || null,
       ...(cpiConsensus ? { cpiConsensus: cpiConsensus.observedAt || null } : {}),
+      ...(gdpOutlook ? { gdpOutlook: gdpOutlook.publishedAt || null, gdpOutlookLabel: gdpOutlook.source?.label || null } : {}),
     },
     rows };
 }
 
+/** Hedgeye's quarterly GDP path as last transcribed, read fresh so a replaced file shows on the next board. */
+const GDP_OUTLOOK_PATH = path.join(__dirname, '../../data/research/gdp/hedgeye-outlook-v1.json');
+function readGdpOutlook() {
+  try {
+    const outlook = JSON.parse(fs.readFileSync(GDP_OUTLOOK_PATH, 'utf8'));
+    return Array.isArray(outlook?.quarters) ? outlook : null;
+  } catch {
+    return null;
+  }
+}
+
 const seriesNames = () => [...new Set(UNIVERSE.markets.flatMap((market) =>
-  Array.isArray(market.kalshi.series) ? market.kalshi.series : [market.kalshi.series]))];
+  (Array.isArray(market.kalshi.series) ? market.kalshi.series : [market.kalshi.series]).concat(market.kalshi.weekly?.series || [])))];
 // ETF prices check levels the research prints for a market's proxy (QQQ, GLD, SPY …).
-const priceSymbols = () => [...new Set(UNIVERSE.markets.flatMap((market) =>
-  [market.price?.symbol, market.hedgeye.riskRange?.priceSymbol]).concat(UNIVERSE.usd.symbol, PROXY_TICKERS).filter(Boolean))];
+const priceSymbols = (now = new Date()) => [...new Set(UNIVERSE.markets.flatMap((market) =>
+  [market.price?.symbol, market.hedgeye.riskRange?.priceSymbol, ...rollContracts(market, now).map((contract) => contract.symbol)])
+  .concat(UNIVERSE.usd.symbol, PROXY_TICKERS).filter(Boolean))];
 const volumeSymbols = () => [...new Set(UNIVERSE.markets.map((market) => market.volume?.symbol)
   .concat(UNIVERSE.usd.volumeSymbol).filter(Boolean))];
 const zScoreSymbols = () => [...new Set(UNIVERSE.markets.map((market) => market.price?.symbol)
   .concat(UNIVERSE.usd.symbol).filter(Boolean))];
 const allTimeHighSymbols = () => [...new Set(UNIVERSE.markets.filter((market) => market.hedgeye.riskRange)
   .map(allTimeHighSymbol).concat(UNIVERSE.usd.symbol).filter(Boolean))];
-const tradeTickers = () => [...new Set(UNIVERSE.markets.map((market) => market.hedgeye.trade?.ticker)
+const tradeTickers = () => [...new Set(UNIVERSE.markets.flatMap((market) => [market.hedgeye.trade?.ticker, market.hedgeye.trade?.proxy])
   .concat(UNIVERSE.usd.tradeTicker).filter(Boolean))];
 
 /**
@@ -491,9 +699,30 @@ const tradeTickers = () => [...new Set(UNIVERSE.markets.map((market) => market.h
  * earlier market day's morning research needs: that day's products, read against the current ranges and prices.
  */
 function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, loadSecurityIntelligence,
-  loadNowcast, loadQuotes, loadVolatility, loadUsdCorrelations, loadPeriodReturns, loadKalshiEvents, loadMorningProducts,
+  loadNowcast, loadQuotes, loadVolatility, loadUsdCorrelations, loadPeriodReturns, loadKalshiEvents, loadMorningProducts, loadLatestEditions,
   loadRiskRangeHistory, loadCryptoQuantHistory, loadAllTimeHighs, loadVolumeHistory, loadPriceHistory, loadCpiConsensus,
-  loadPublishedStatements, marketDateFor }) {
+  loadGdpOutlook = readGdpOutlook, loadPublishedStatements, loadAlphaCodeWatch, loadKalshiMarkets, loadKalshiBalance, loadKalshiPositions, loadKalshiOrderbook,
+  marketDateFor, orderbookTtlMs = 30_000, rollHighFile = null }) {
+  // Order books read in the last orderbookTtlMs, by line ticker, so back-to-back board reads do not re-read them.
+  const bookCache = new Map();
+  const readBooks = async (tickers, now) => {
+    const books = new Map();
+    const due = [];
+    for (const ticker of tickers) {
+      const cached = bookCache.get(ticker);
+      if (cached && now.getTime() - cached.at < orderbookTtlMs) books.set(ticker, cached.book);
+      else due.push(ticker);
+    }
+    let failed = 0;
+    // Three at a time keeps a full board (13 markets × 15 lines) well inside Kalshi's read limit.
+    for (let index = 0; index < due.length; index += 3) {
+      await Promise.all(due.slice(index, index + 3).map((ticker) => Promise.resolve().then(() => loadKalshiOrderbook(ticker))
+        .then((book) => { if (book) { books.set(ticker, book); bookCache.set(ticker, { at: now.getTime(), book }); } })
+        .catch(() => { failed += 1; })));
+    }
+    for (const [ticker, cached] of bookCache) if (now.getTime() - cached.at >= orderbookTtlMs) bookCache.delete(ticker);
+    return { books, failed };
+  };
   return async function loadSetupBoard({ now = new Date(), researchDate = null } = {}) {
     const marketDate = researchDate || marketDateFor(now);
     const settle = (promise) => promise.then((value) => ({ value }), (error) => ({ error }));
@@ -502,21 +731,24 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
     const optional = (load, args) => (load && !researchDate ? settle(Promise.resolve().then(() => load(args))) : Promise.resolve(null));
     // An earlier day reads its own Crypto Quant; the current one would put today's call on that date.
     const products = MORNING_PRODUCTS.map((product) => product.key).filter((key) => researchDate || key !== 'crypto-quant');
+    const loadedMorning = settle(loadMorningProducts ? loadMorningProducts({ marketDate, products }) : Promise.resolve(null));
     const [riskRanges, cryptoQuant, hedgai, securityIntelligence, nowcast, quotes, volatility, usdCorrelations, usdPeriods,
-      events, morning, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory, priceHistory, cpiConsensus,
-      publishedStatements] = await Promise.all([
+      events, morning, latestEditions, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory, priceHistory, cpiConsensus,
+      publishedStatements, gdpOutlook] = await Promise.all([
       loadedRanges,
       settle(loadCryptoQuant()),
       settle(full(() => loadHedgai({ now }))),
       settle(full(() => loadSecurityIntelligence({ symbols: tradeTickers(), now }))),
       settle(full(() => loadNowcast())),
-      settle(loadQuotes(priceSymbols())),
+      settle(loadQuotes(priceSymbols(now))),
       settle(full(() => loadVolatility())),
       settle(full(() => loadUsdCorrelations())),
       settle(full(() => (loadPeriodReturns ? loadPeriodReturns(UNIVERSE.usd.symbol) : null))),
       settle(full(() => Promise.all(seriesNames().map((name) => loadKalshiEvents(name)
         .then((list) => [name, list], () => [name, []]))))),
-      settle(loadMorningProducts ? loadMorningProducts({ marketDate, products }) : Promise.resolve(null)),
+      loadedMorning,
+      // Products with nothing yet today, so Sources can date them by their newest edition received.
+      loadedMorning.then((result) => optional(loadLatestEditions, { products: products.filter((key) => !result.value?.[key]) })),
       // Earlier publications than the one on the board, oldest first.
       loadedRanges.then((ranges) => optional(loadRiskRangeHistory, { before: ranges.value?.manifest?.publicationDate || null,
         sessions: STRUCTURE_SESSIONS, now })),
@@ -527,6 +759,8 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       optional(loadCpiConsensus),
       // The day's archived statements: spot-reference Trade for the metals.
       optional(loadPublishedStatements, { date: marketDate }),
+      // Hedgeye's quarterly GDP path, for the GDP row beside CPI.
+      optional(loadGdpOutlook),
     ]);
     if (researchDate && morning.value) morning.value = { 'crypto-quant': {}, ...morning.value };
     const board = buildSetupBoard({
@@ -535,6 +769,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       volatility: volatility.value, usdCorrelations: usdCorrelations.value, usdPeriods: usdPeriods.value,
       eventsBySeries: Object.fromEntries(events.value || []), marketDate, asOf: now.toISOString(),
       morningSnapshots: loadMorningProducts ? (morning.value || {}) : undefined,
+      latestEditions: latestEditions?.value || {},
       // With a history loader, a failed load still yields a board with structure marked unavailable.
       ...(riskRangeHistory ? { riskRangeHistory: riskRangeHistory.value || [], cryptoQuantHistory: cryptoQuantHistory?.value || [],
         allTimeHighs: allTimeHighs?.value || {} } : {}),
@@ -543,7 +778,10 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       // A failed load still yields a board whose Z-scores and CPI consensus read unavailable.
       ...(priceHistory ? { priceHistory: priceHistory.value || {} } : {}),
       ...(cpiConsensus ? { cpiConsensus: cpiConsensus.value || { releases: [] } } : {}),
+      ...(gdpOutlook?.value ? { gdpOutlook: gdpOutlook.value } : {}),
       ...(publishedStatements?.value ? { publishedStatements: publishedStatements.value } : {}),
+      // Today's board reads the live Alpha Code watch; an earlier day's research never does.
+      ...(loadAlphaCodeWatch && !researchDate ? { alphaCodeWatch: await Promise.resolve().then(loadAlphaCodeWatch).catch(() => null) } : {}),
     });
     board.sourceStatus = Object.fromEntries(Object.entries({ riskRanges, cryptoQuant, hedgai, securityIntelligence,
       nowcast, quotes, volatility, usdCorrelations, kalshi: events, ...(loadMorningProducts ? { morningResearch: morning } : {}),
@@ -552,6 +790,75 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       ...(priceHistory ? { priceHistory } : {}), ...(cpiConsensus ? { cpiConsensus } : {}),
       ...(publishedStatements ? { publishedStatements } : {}) })
       .map(([key, result]) => [key, result.error ? 'failed' : 'ready']));
+    if (loadKalshiMarkets && !researchDate) {
+      // Account and positions are read once; every event is read once and shared by the sizing tickets,
+      // the graded lines and the held lines. Without a balance, tickets carry shares of the account only.
+      const [balance, positions] = await Promise.all([loadKalshiBalance, loadKalshiPositions]
+        .map((load) => (load ? Promise.resolve().then(load).catch(() => null) : null)));
+      const account = kalshiAccountValue(balance);
+      const heldEvents = (positions?.market_positions || []).filter((item) => Number(item.position_fp ?? item.position))
+        .map((item) => eventOf(item.ticker));
+      // Every market's selected event, so each one can show its ladder, plus the events of held lines.
+      const boardEvents = board.rows.flatMap((row) => [row.events?.[0]?.eventTicker, row.sizing ? row.weeklyEvent?.eventTicker : null]);
+      const tickers = [...new Set([...boardEvents, ...heldEvents].filter(Boolean))];
+      const read = await Promise.all(tickers.map((ticker) => settle(Promise.resolve().then(() => loadKalshiMarkets(ticker)))));
+      const marketsByEvent = new Map(tickers.map((ticker, index) => [ticker, Array.isArray(read[index].value) ? read[index].value : null]));
+      // A daily ladder with no line at even odds gives no curve: its weekly event is read to stand in for it.
+      const weeklyFor = board.rows.filter((row) => row.weeklyEvent?.eventTicker && !marketsByEvent.has(row.weeklyEvent.eventTicker)
+        && offPrice(ladderLines(marketsByEvent.get(row.events?.[0]?.eventTicker)))).map((row) => row.weeklyEvent.eventTicker);
+      const weeklyRead = await Promise.all(weeklyFor.map((ticker) => settle(Promise.resolve().then(() => loadKalshiMarkets(ticker)))));
+      weeklyFor.forEach((ticker, index) => marketsByEvent.set(ticker, Array.isArray(weeklyRead[index].value) ? weeklyRead[index].value : null));
+      // The contract Kalshi's own lines centre on decides the roll check, ahead of the quoted price.
+      for (const row of board.rows) {
+        const market = UNIVERSE.markets.find((item) => item.id === row.id);
+        const centre = market?.roll ? fitLadder((marketsByEvent.get(row.events?.[0]?.eventTicker) || []).map(kalshiLine))?.centre : null;
+        if (!Number.isFinite(centre) || row.priceRejected) continue;
+        const roll = contractRoll(market, row.range, quotes.value, centre, { now, source: 'kalshi' });
+        // A mismatch already found against the quoted price stands when Kalshi's lines agree with the range.
+        if (roll?.mismatch || !row.roll?.mismatch) applyContractRoll(row, roll);
+      }
+      // The roll against its bankroll limits, from what is held now: a ticket is cut to the room left for its market
+      // and settlement date. The limits halve while the roll is below its high, which a local file keeps.
+      const rollHigh = trackRollHigh(rollHighFile, account);
+      const closeByTicker = new Map([...marketsByEvent.values()].flat().filter(Boolean).map((market) => [market.ticker, market.close_time || null]));
+      const strikeByTicker = new Map([...marketsByEvent.values()].flat().filter(Boolean).map((market) => [market.ticker, market.strike_type || null]));
+      const roll = bankroll({ account, rollHigh, held: heldPositions(positions).map((line) => ({ ...line,
+        marketId: marketIdForTicker(line.ticker), closeTime: closeByTicker.get(line.ticker) || null,
+        direction: heldDirection(strikeByTicker.get(line.ticker), line.side) })) });
+      // Each sized setup gets a ticket for its daily event and, where one is listed, its weekly event.
+      const ticketFor = (row, event) => {
+        const markets = marketsByEvent.get(event);
+        if (!markets) return { event, lines: [], reason: 'Kalshi lines unavailable' };
+        const rangePrice = (row.rangePrice || row.price)?.value;
+        const closes = markets.find((market) => market.close_time)?.close_time || null;
+        const room = ticketRoom(roll, { marketId: row.id, day: settleDay(closes), side: row.sizing.side });
+        const cap = room.pct < row.sizing.pct ? { cap: { pct: room.pct, reason: room.reason } } : {};
+        const stamp = { event, closes, quotedAt: now.toISOString(), ...cap };
+        if (room.pct < 0.05) return { pct: 0, lines: [], reason: `No room: ${room.reason}`, ...stamp };
+        return { ...allocateLines({ side: row.sizing.side, pct: Math.min(row.sizing.pct, room.pct), wide: row.sizing.wide, lines: markets.map(kalshiLine),
+          bankroll: account, range: row.range ? { low: row.range.low, high: row.range.high, price: rangePrice } : null }), ...stamp };
+      };
+      for (const row of board.rows.filter((item) => item.sizing && item.events?.[0]?.eventTicker)) {
+        const weekly = row.weeklyEvent?.eventTicker ? ticketFor(row, row.weeklyEvent.eventTicker) : null;
+        row.sizing = { ...row.sizing, scorePct: row.sizing.pct, ...ticketFor(row, row.events[0].eventTicker), account: account === null ? null : { value: account },
+          ...(weekly ? { weekly } : {}) };
+      }
+      if (tickers.length) board.sourceStatus.kalshiLines = read.some((result) => result.error) ? 'failed' : 'ready';
+      if (loadKalshiPositions) board.sourceStatus.kalshiPositions = positions ? 'ready' : 'failed';
+      // Order books for each market's lines nearest even odds, so every line is priced at what its bet would fill at.
+      let orderbooks = null;
+      if (loadKalshiOrderbook && account > 0) {
+        const candidates = [...new Set(board.rows.flatMap((row) => [row.events?.[0]?.eventTicker, ...(weeklyFor.includes(row.weeklyEvent?.eventTicker) ? [row.weeklyEvent.eventTicker] : [])]
+          .flatMap((event) => bookCandidates(marketsByEvent.get(event)))))];
+        const { books, failed } = await readBooks(candidates, now);
+        orderbooks = books;
+        if (candidates.length) board.sourceStatus.kalshiOrderbooks = failed === candidates.length ? 'failed' : 'ready';
+      }
+      applyLineMonitor(board, { balance, positions, marketsByEvent, now, orderbooks, rollHigh,
+        settlementDaysFile: rollHighFile ? path.join(path.dirname(rollHighFile), 'settlement-days.json') : null });
+      // The raw lines read for each event, for the contract snapshots; not enumerable, so never sent to the browser.
+      Object.defineProperty(board, 'kalshiMarkets', { value: marketsByEvent, enumerable: false });
+    }
     return board;
   };
 }
@@ -560,5 +867,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
 const extraCboeSeries = () => UNIVERSE.markets.map((market) => market.volatility)
   .filter((spec) => spec?.cboeSymbol).map((spec) => ({ name: spec.key, symbol: spec.cboeSymbol }));
 
-module.exports = { allTimeHighSymbols, volumeSymbols, zScoreSymbols, buildSetupBoard, extraCboeSeries, createSetupBoardLoader, emailPublishedAt, evaluateSetup, eventSortKey, selectEvents,
-  priceSymbols, seriesNames, tradeTickers };
+module.exports = { contractRoll, rollContracts, gdpEventQuarter, gdpForecasts, readGdpOutlook, allTimeHighSymbols, alphaCodeBreaks, volumeSymbols, zScoreSymbols, buildSetupBoard, extraCboeSeries, createSetupBoardLoader, emailPublishedAt, evaluateSetup, eventSortKey, selectEvents, selectWeeklyEvent,
+  priceSymbols, seriesNames, tradeTickers,
+  // Shared with the Options Review board (src/services/optionsReviewBoard.cjs).
+  riskRangeReading, tickReading, tradeReading };

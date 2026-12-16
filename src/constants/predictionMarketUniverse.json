@@ -11,6 +11,11 @@
       "series": "KX5YRDIRHM / KX5YRDIRLM",
       "label": "5Y Treasury yield",
       "reason": "No Hedgeye Risk Range, Trend, or Tick covers the 5Y yield."
+    },
+    {
+      "series": "KXAVAXD",
+      "label": "Avalanche",
+      "reason": "Crypto Quant publishes an AVAX range, but Kalshi listed no open Avalanche above/below event on 2026-11-25."
     }
   ],
   "markets": [
@@ -35,7 +40,13 @@
         "strikeType": "greater",
         "eventSelection": "next 5:00 PM ET event",
         "underlying": "Gold spot USD/t.oz (Pyth 1-minute close at 5:00 PM ET)",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXGOLDW"
+        ],
+        "weekly": {
+          "series": "KXGOLDW"
+        }
       },
       "hedgeye": {
         "riskRange": {
@@ -98,7 +109,14 @@
         "strikeType": "greater",
         "eventSelection": "next 5:00 PM ET event",
         "underlying": "Silver spot USD/t.oz (Pyth 1-minute close at 5:00 PM ET)",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXSILVERW",
+          "KXSILVERMON"
+        ],
+        "weekly": {
+          "series": "KXSILVERW"
+        }
       },
       "hedgeye": {
         "riskRange": {
@@ -161,7 +179,14 @@
         "strikeType": "greater",
         "eventSelection": "next 5:00 PM ET event",
         "underlying": "Copper spot USD/lb (Pyth 1-minute close at 5:00 PM ET)",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXCOPPERW",
+          "KXCOPPERMON"
+        ],
+        "weekly": {
+          "series": "KXCOPPERW"
+        }
       },
       "hedgeye": {
         "riskRange": {
@@ -217,7 +242,10 @@
         "strikeType": "greater",
         "eventSelection": "next daily event (ignore one-off Election Day event)",
         "underlying": "ICE WTI front-month daily settlement (rolls 2 business days before last trade)",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXWTIDIRY"
+        ]
       },
       "hedgeye": {
         "riskRange": {
@@ -257,6 +285,12 @@
         "label": "Cboe Crude Oil Volatility",
         "regimeKey": "OVX"
       },
+      "roll": {
+        "root": "CL",
+        "suffix": ".NYM",
+        "minGapPct": 2,
+        "note": "Kalshi names its contract month in each rule and rolls two business days before the last trading day; the Risk Range can stay on the expiring month. The three nearest months are quoted and a range on a month that is not the one trading gives no setup."
+      },
       "usdCorrelationKey": "WTI"
     },
     {
@@ -280,7 +314,10 @@
         "strikeType": "greater",
         "eventSelection": "next 5:00 PM ET event",
         "underlying": "Brent USD/bbl (Pyth Commodities.Index.BRENT/USD 1-minute close at 5:00 PM ET)",
-        "comparator": ">"
+        "comparator": ">",
+        "weekly": {
+          "series": "KXBRENTW"
+        }
       },
       "hedgeye": {
         "riskRange": {
@@ -320,7 +357,81 @@
         "label": "Cboe Crude Oil Volatility",
         "regimeKey": "OVX"
       },
+      "roll": {
+        "root": "BZ",
+        "suffix": ".NYM",
+        "minGapPct": 2,
+        "note": "Kalshi's index and BZ=F move to the next month about a week before the front month expires, while the Risk Range stays on it (January against February, 3% apart, on 2026-11-23). The three nearest months are quoted and a range on a month that is not the one trading gives no setup."
+      },
       "usdCorrelationKey": "BRENT"
+    },
+    {
+      "id": "natgas",
+      "label": "Natural Gas",
+      "group": "oil",
+      "cadence": "daily",
+      "kalshi": {
+        "series": "KXNATGASD",
+        "title": "Natural Gas Daily",
+        "settlementSources": [
+          {
+            "name": "Pyth - NATGAS",
+            "url": "https://app.pyth.com/explore/Commodities.Index.NATGAS%2FUSD?returnUrl=%2Fexplore%3Fsearch%3Dgas%26state%3Dstable"
+          }
+        ],
+        "contractTermsUrl": "https://assets.kalshi.com/contract_terms/COMMODITIES.pdf",
+        "feeType": "quadratic",
+        "exampleEvent": "KXNATGASD-26NOV2317",
+        "exampleRule": "If the close price of the 1-minute candlestick for natural gas on November 23, 2026 at 5:00 PM EST is above 3.400 USD/MMBtu, then the market resolves to Yes.",
+        "strikeType": "greater",
+        "eventSelection": "next 5:00 PM ET event",
+        "underlying": "Natural gas USD/MMBtu (Pyth Commodities.Index.NATGAS/USD 1-minute close at 5:00 PM ET)",
+        "comparator": ">",
+        "heldSeries": [
+          "KXNATGASW"
+        ],
+        "weekly": {
+          "series": "KXNATGASW"
+        }
+      },
+      "hedgeye": {
+        "riskRange": {
+          "product": "risk-ranges",
+          "ticker": "NATGAS",
+          "fit": "exact"
+        },
+        "trend": {
+          "product": "risk-ranges",
+          "ticker": "NATGAS",
+          "fit": "exact"
+        },
+        "trade": {
+          "source": "published-trade",
+          "ticker": "NATGAS"
+        },
+        "tick": {
+          "product": "hedgai-signals",
+          "ticker": "UNG",
+          "fit": "proxy",
+          "inverse": false
+        }
+      },
+      "notes": "Hedgeye's NATGAS Risk Range is the Natural Gas Continuous Contract; Kalshi settles on Pyth's natural gas index (since Aug 31, 2026 for the daily, Sep 4 for the weekly).",
+      "price": {
+        "symbol": "NG=F",
+        "fit": "proxy",
+        "label": "Natural gas futures (front month)"
+      },
+      "volume": {
+        "symbol": "UNG"
+      },
+      "roll": {
+        "root": "NG",
+        "suffix": ".NYM",
+        "minGapPct": 2,
+        "note": "The Risk Range stays on the expiring month until it expires; Kalshi's index and NG=F move to the next month days earlier, and winter months trade about 10% apart. The three nearest months are quoted and a range on a month that is not the one trading gives no setup."
+      },
+      "usdCorrelationKey": "NATGAS"
     },
     {
       "id": "bitcoin",
@@ -343,7 +454,11 @@
         "strikeType": "greater",
         "eventSelection": "today's 5 PM ET event",
         "underlying": "CF Benchmarks BRTI, 60-second average before 5 PM ET",
-        "comparator": ">"
+        "comparator": ">",
+        "weekly": {
+          "series": "KXBTCD",
+          "friday": true
+        }
       },
       "hedgeye": {
         "riskRange": {
@@ -414,7 +529,11 @@
         "strikeType": "greater",
         "eventSelection": "today's 5 PM ET event",
         "underlying": "CF Benchmarks ERTI, 60-second average before 5 PM ET",
-        "comparator": ">"
+        "comparator": ">",
+        "weekly": {
+          "series": "KXETHD",
+          "friday": true
+        }
       },
       "hedgeye": {
         "riskRange": {
@@ -451,6 +570,128 @@
       "usdCorrelationKey": "ETH"
     },
     {
+      "id": "solana",
+      "label": "Solana",
+      "group": "crypto",
+      "cadence": "daily",
+      "kalshi": {
+        "series": "KXSOLD",
+        "title": "SOL Directional",
+        "settlementSources": [
+          {
+            "name": "CF Benchmarks",
+            "url": "https://www.cfbenchmarks.com/"
+          }
+        ],
+        "contractTermsUrl": "https://assets.kalshi.com/contract_terms/CRYPTO.pdf",
+        "feeType": "quadratic",
+        "exampleEvent": "KXSOLD-26NOV2517",
+        "exampleRule": "If the simple average of the sixty seconds of CF Benchmarks' SOLUSD_RTI before 5 PM EST is above $49.9999 at 5 PM EST on Nov 25, 2026, then the market resolves to Yes.",
+        "strikeType": "greater",
+        "eventSelection": "today's 5 PM ET event",
+        "underlying": "CF Benchmarks SOLUSD_RTI, 60-second average before 5 PM ET",
+        "comparator": ">",
+        "weekly": {
+          "series": "KXSOLD",
+          "friday": true
+        }
+      },
+      "hedgeye": {
+        "riskRange": {
+          "product": "crypto-quant",
+          "ticker": "SOL",
+          "fields": [
+            "buyTrade",
+            "sellTrade"
+          ],
+          "fit": "exact"
+        },
+        "trend": {
+          "product": "crypto-quant",
+          "ticker": "SOL",
+          "fit": "exact"
+        },
+        "trade": {
+          "source": "published-trade",
+          "ticker": "SOL"
+        },
+        "tick": null
+      },
+      "gaps": [
+        "No HedgAI Tick for SOL; never borrow the Bitcoin (IBIT) reading."
+      ],
+      "price": {
+        "symbol": "SOL-USD",
+        "fit": "close",
+        "label": "SOL-USD"
+      },
+      "volume": {
+        "symbol": "BSOL"
+      },
+      "usdCorrelationKey": "SOL"
+    },
+    {
+      "id": "xrp",
+      "label": "XRP",
+      "group": "crypto",
+      "cadence": "daily",
+      "kalshi": {
+        "series": "KXXRPD",
+        "title": "XRP Price above/below",
+        "settlementSources": [
+          {
+            "name": "CF Benchmarks",
+            "url": "https://www.cfbenchmarks.com/data/indices/XRPUSD_RTI"
+          }
+        ],
+        "contractTermsUrl": "https://assets.kalshi.com/contract_terms/CRYPTO.pdf",
+        "feeType": "quadratic",
+        "exampleEvent": "KXXRPD-26NOV2517",
+        "exampleRule": "If the simple average of the sixty seconds of CF Benchmarks' Ripple-Dollar Real Time Index (XRPUSD_RTI) before 5 PM EST is above 0.7999 at 5 PM EST on Nov 25, 2026, then the market resolves to Yes.",
+        "strikeType": "greater",
+        "eventSelection": "today's 5 PM ET event",
+        "underlying": "CF Benchmarks XRPUSD_RTI, 60-second average before 5 PM ET",
+        "comparator": ">",
+        "weekly": {
+          "series": "KXXRPD",
+          "friday": true
+        }
+      },
+      "hedgeye": {
+        "riskRange": {
+          "product": "crypto-quant",
+          "ticker": "XRP",
+          "fields": [
+            "buyTrade",
+            "sellTrade"
+          ],
+          "fit": "exact"
+        },
+        "trend": {
+          "product": "crypto-quant",
+          "ticker": "XRP",
+          "fit": "exact"
+        },
+        "trade": {
+          "source": "published-trade",
+          "ticker": "XRP"
+        },
+        "tick": null
+      },
+      "gaps": [
+        "No HedgAI Tick for XRP; never borrow the Bitcoin (IBIT) reading."
+      ],
+      "price": {
+        "symbol": "XRP-USD",
+        "fit": "close",
+        "label": "XRP-USD"
+      },
+      "volume": {
+        "symbol": "XRPC"
+      },
+      "usdCorrelationKey": "XRP"
+    },
+    {
       "id": "sp500",
       "label": "S&P 500",
       "group": "indices",
@@ -471,7 +712,10 @@
         "strikeType": "greater_or_equal",
         "eventSelection": "4 PM ET (H1600) event only — the daily close line",
         "underlying": "S&P 500 index value at 4 PM ET",
-        "comparator": ">"
+        "comparator": ">",
+        "heldSeries": [
+          "KXINXDIRY"
+        ]
       },
       "hedgeye": {
         "riskRange": {
@@ -552,7 +796,8 @@
         },
         "trade": {
           "source": "published-trade",
-          "ticker": "NDX"
+          "ticker": "NDX",
+          "proxy": "QQQ"
         },
         "tick": {
           "product": "hedgai-signals",
@@ -619,6 +864,42 @@
         "tick": null
       },
       "notes": "No price range applies; the bias is the Hedgeye nowcast versus each strike."
+    },
+    {
+      "id": "gdp",
+      "label": "GDP QoQ",
+      "group": "growth",
+      "cadence": "quarterly",
+      "kalshi": {
+        "series": "KXGDP",
+        "title": "US GDP growth",
+        "settlementSources": [
+          {
+            "name": "Bureau of Economic Analysis",
+            "url": "https://www.bea.gov/data/gdp/gross-domestic-product"
+          }
+        ],
+        "feeType": "quadratic_with_maker_fees",
+        "exampleEvent": "KXGDP-27JAN28",
+        "exampleRule": "If real GDP (as measured by the BEA's seasonally adjusted and annualized Advance Estimate) increases by more than 2.5, then the market resolves to Yes.",
+        "strikeType": "greater",
+        "eventSelection": "next advance release",
+        "underlying": "BEA real GDP, advance estimate, QoQ SAAR, one decimal",
+        "comparator": ">"
+      },
+      "hedgeye": {
+        "forecast": {
+          "product": "gdp-outlook",
+          "fields": [
+            "base"
+          ]
+        },
+        "riskRange": null,
+        "trend": null,
+        "trade": null,
+        "tick": null
+      },
+      "notes": "No price range applies; the bias is Hedgeye's published quarterly path versus each strike. Hedgeye prints one figure per quarter, no low or high."
     },
     {
       "id": "ust2y",
@@ -750,7 +1031,10 @@
         },
         "eventSelection": "current calendar-month event of each series",
         "underlying": "Treasury daily par yield curve, 10Y tenor (end-of-day, intraday ignored)",
-        "comparator": "one-touch: > on any business day (high) / < on any business day (low)"
+        "comparator": "one-touch: > on any business day (high) / < on any business day (low)",
+        "heldSeries": [
+          "KXUST10A"
+        ]
       },
       "hedgeye": {
         "riskRange": {
@@ -838,7 +1122,11 @@
         },
         "eventSelection": "current calendar-month event of each series",
         "underlying": "Treasury daily par yield curve, 30Y tenor (end-of-day, intraday ignored)",
-        "comparator": "one-touch: > on any business day (high) / < on any business day (low)"
+        "comparator": "one-touch: > on any business day (high) / < on any business day (low)",
+        "heldSeries": [
+          "KXUST30A",
+          "KXUST30AM"
+        ]
       },
       "hedgeye": {
         "riskRange": {
@@ -885,22 +1173,80 @@
     }
   ],
   "setupRule": {
-    "long": "Trend and Tick both Bullish, price in the bottom third of the Risk Range, and no published Bearish Trade.",
-    "short": "Trend and Tick both Bearish, price in the top third of the Risk Range, and no published Bullish Trade.",
+    "long": "Trend and Trade both Bullish and price in the bottom third of the Risk Range.",
+    "short": "Trend and Trade both Bearish and price in the top third of the Risk Range.",
     "bottomThird": 0.3333,
     "topThird": 0.6667,
     "outsideRange": "no setup"
   },
   "sizing": {
-    "status": "pending-line-bracketing",
-    "perMarketPct": 4,
-    "ladderPct": [
-      2,
-      1,
-      0.5
+    "status": "active",
+    "accountBasis": "kalshi",
+    "basePct": 3,
+    "minPct": 2.5,
+    "maxPct": 5.5,
+    "roundPct": 0.5,
+    "weights": {
+      "usd": 1,
+      "tick": 0.5,
+      "volume": 0.5,
+      "zScore": 0.5
+    },
+    "zScoreFull": 2,
+    "usdCorrelationWindow": "d30",
+    "usdCorrelationFull": 0.5,
+    "volExpansionPct": 10,
+    "lines": {
+      "maxAsk": 0.5,
+      "targetFrom": 0.5,
+      "targetTo": 1,
+      "maxMoves": 1.5,
+      "maxLines": 4
+    },
+    "maxSpread": 0.05,
+    "feeRate": 0.07,
+    "markets": [
+      "gold",
+      "silver",
+      "copper",
+      "wti",
+      "brent",
+      "natgas",
+      "bitcoin",
+      "ethereum",
+      "solana",
+      "xrp",
+      "sp500",
+      "nasdaq100"
     ],
-    "totalCapPct": null,
-    "note": "Each successive line gets half the previous allocation. Line selection is not implemented yet."
+    "note": "A setup starts at basePct. The dollar adds its weight when its Trend supports the side through the 30D correlation (scaled up to usdCorrelationFull); Tick adds its weight when it agrees and subtracts it when it opposes; a supports or confirms volume signal and a Z-score stretched against the side add theirs. Lines are bought in the setup's direction at maxAsk or less, within maxMoves expected moves (Kalshi's own odds: 31¢ is half a move away, 16¢ one, 7¢ one and a half) and never past the far end of the Risk Range. The position is split evenly across the target lines (targetFrom to targetTo moves); lines beyond targetTo join only when the volatility gauge is in its High band or up more than volExpansionPct in a week; nearer lines take only what those cannot. Each market gets a ticket for its daily event and, where one is listed, its weekly event."
+  },
+  "lineMonitor": {
+    "closingHours": 2,
+    "minDepthDollars": 50,
+    "bookLines": 15,
+    "note": "Rows shade short (red) when Trade and Trend are both Bearish and price is in the top third of the Risk Range, long (green) when both are Bullish in the bottom third; this is the board's setup rule, and it decides which side of a market's lines is the one to buy. Each market's bet is its sized % of the Kalshi account (the sizing's basePct when not sized); the order books of its bookLines lines nearest even odds are read and the bet is walked through each side's asks, so the price shown is the average the whole bet fills at, and a side that cannot take the whole bet is illiquid. Without books (or an account read) a side is illiquid with less than minDepthDollars resting at its top ask. sectionCapPct and bookCapPct are % of the Kalshi account and stay null until sizing sets them; null raises no flag. heldSeries on a market maps positions in other Kalshi series (weeklies) to that market."
+  },
+  "bankroll": {
+    "perBetPct": 1,
+    "perDatePct": 8,
+    "inPlayPct": 25,
+    "separate": {
+      "section": "inflation",
+      "label": "CPI",
+      "pct": 20
+    },
+    "stepDown": {
+      "drawdownPct": 20,
+      "scale": 0.5
+    },
+    "seriesTags": {
+      "KXCOPPERMON": "month",
+      "KXSILVERMON": "month",
+      "KXINXDIRY": "year",
+      "KXWTIDIRY": "year"
+    },
+    "note": "User-specified 2026-11-27. Shares of the Kalshi account at cost. A bet is one market on one settlement date, all its lines. CPI is separate: its own limit, counted in none of the others. The three limits halve while the account is drawdownPct below its high. perDatePct is a net limit (user-specified 2026-12-02): a settlement date's longs less its shorts, with bets of no single direction added to the larger side."
   },
   "sections": [
     {
@@ -913,7 +1259,7 @@
     },
     {
       "id": "oil",
-      "label": "Oil"
+      "label": "Energy"
     },
     {
       "id": "indices",
@@ -926,10 +1272,14 @@
     {
       "id": "inflation",
       "label": "CPI"
+    },
+    {
+      "id": "growth",
+      "label": "GDP"
     }
   ],
-  "volatilityGaps": "No volatility index is available in the dashboard feeds for copper or Ethereum.",
-  "priceSymbolNote": "Use explicit provider symbols (GC=F, BTC-USD, …). Bare symbols such as SI, HG, CL, BTC and ETH resolve to unrelated US stocks/ETFs when IBKR is connected.",
+  "volatilityGaps": "No volatility index is available in the dashboard feeds for copper, natural gas, Ethereum, Solana or XRP.",
+  "priceSymbolNote": "Use explicit provider symbols (GC=F, NG=F, BTC-USD, …). Bare symbols such as SI, HG, CL, NG, BTC and ETH resolve to unrelated US stocks/ETFs when IBKR is connected.",
   "usd": {
     "symbol": "DX-Y.NYB",
     "label": "US Dollar Index",

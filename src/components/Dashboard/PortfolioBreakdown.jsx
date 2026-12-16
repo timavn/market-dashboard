@@ -45,16 +45,11 @@ import { isCanonicalSecurityIntelligence } from '../../utils/securityIntelligenc
 import { normalizeResearchBias } from '../../utils/researchBias.cjs';
 import { isExplicitTradeProvenance } from '../../utils/publishedResearchSignals.cjs';
 import { useSurfaceActivity } from '../common/PersistentSurface';
-import useQuadResearch from '../../hooks/useQuadResearch';
 import useHedgaiTickResearch from '../../hooks/useHedgaiTickResearch';
 import PortfolioMetricVerificationModal from './portfolio/PortfolioMetricVerificationModal';
-import PortfolioFactorQuadMatrix from './PortfolioFactorQuadMatrix';
-import PortfolioQuadReference from './PortfolioQuadReference';
+import PortfolioRiskMatrix from './PortfolioRiskMatrix';
 import { getPortfolioExposureValuation } from '../../utils/portfolioExposureValuation';
 import { isRefreshDelayedVolatilityRow } from '../../utils/volatilitySnapshotRows';
-import {
-  buildPortfolioQuadExposure,
-} from '../../utils/portfolioFactorExposure';
 import './PortfolioConstructionIdeas.css';
 // Feature overrides must follow the shared portfolio cell styles.
 import './portfolio/LeveragedProducts.css';
@@ -116,7 +111,6 @@ const RESEARCH_FALLBACK_PRODUCTS = Object.freeze([
   ['portfolio-solutions', 'Portfolio Solutions', 'event_driven'],
   ['momo-tracker', 'MOMO Tracker', 'event_driven'],
   ['signal-strength', 'Signal Strength', 'event_driven'],
-  ['signal-strength-shorts', 'Signal Strength Shorts', 'event_driven'],
   ['real-time-alert', 'Real-Time Alerts', 'event_driven'],
   ['the-macro-show', 'Macro Show', 'event_driven'],
   ['the-call', 'The Call', 'event_driven'],
@@ -254,7 +248,7 @@ const metricToneForValue = (value) => {
   if (['ADDED', 'BULLISH', 'BUY', 'FULL', 'LONG', 'POSITIVE'].includes(normalized)) {
     return 'is-positive';
   }
-  if (['BEARISH', 'PARTIAL', 'REMOVED', 'SELL', 'SHORT', 'SHORTS ADDED', 'SHORTS LISTED', 'UNAVAILABLE'].includes(normalized)) {
+  if (['BEARISH', 'PARTIAL', 'REMOVED', 'SELL', 'SHORT', 'UNAVAILABLE'].includes(normalized)) {
     return 'is-negative';
   }
   if (['HISTORICAL', 'REFERENCE'].includes(normalized)) {
@@ -274,14 +268,11 @@ const zScoreToneForValue = (value) => {
   return `is-${direction}-soft`;
 };
 
+// Beta is a signed number like any other: positive green, negative red, zero plain.
 const betaToneForValue = (value) => {
   const numeric = finiteOptionalNumber(value);
-  if (numeric === null || (numeric >= 0.8 && numeric <= 1.2)) return 'is-neutral';
-  if (numeric < 0.5) return 'is-positive-strong';
-  if (numeric < 0.8) return 'is-positive';
-  if (numeric <= 1.5) return 'is-negative-soft';
-  if (numeric <= 2) return 'is-negative';
-  return 'is-negative-strong';
+  if (numeric === null || numeric === 0) return 'is-neutral';
+  return numeric > 0 ? 'is-positive' : 'is-negative';
 };
 
 const stopToneForDistance = ({ stop, mark, atr, quantity }) => {
@@ -459,7 +450,6 @@ const PortfolioBreakdown = ({
   onRefresh = null,
 }) => {
   const active = useSurfaceActivity();
-  const { estimates: quadResearch } = useQuadResearch({ active });
   const { readings: tickReadings } = useHedgaiTickResearch({ active });
   const holdings = useMemo(() => portfolioData?.holdings || [], [portfolioData?.holdings]);
 
@@ -496,8 +486,6 @@ const PortfolioBreakdown = ({
   const closeMetricVerification = useCallback(() => setMetricVerification(null), []);
   const [leveragedProductModal, setLeveragedProductModal] = useState(null);
   const closeLeveragedProductModal = useCallback(() => setLeveragedProductModal(null), []);
-  const [factorExposureDimension, setFactorExposureDimension] = useState('equityStyleFactors');
-  const [selectedFactorExposureId, setSelectedFactorExposureId] = useState(null);
   const [manualResearchRefreshKey, setManualResearchRefreshKey] = useState(0);
   const researchProductRowsCacheRef = useRef(new WeakMap());
   const researchFallbackPayloadRef = useRef({});
@@ -619,10 +607,6 @@ const PortfolioBreakdown = ({
 
   const factorValuation = getPortfolioExposureValuation(portfolioData, { loading: isLoading });
   const factorExposureAvailable = factorValuation.available;
-  const factorExposure = buildPortfolioQuadExposure(
-    factorValuation.holdings, portfolioData?.accountSummary?.netLiquidation,
-    factorExposureAvailable, factorValuation.unavailableHoldings,
-  );
   useEffect(() => {
     if (!active || !factorValuation.expiresAt) return undefined;
     const timeout = window.setTimeout(() => setLiveEvidenceTick(value => value + 1),
@@ -1395,11 +1379,6 @@ const PortfolioBreakdown = ({
 
   const positions = usePortfolioPositions({
     longs, shorts, totalValue, hasVerifiedPortfolioMarks, canUseHoldingForSizing,
-    factorSelection: {
-      available: factorExposureAvailable,
-      dimension: factorExposureDimension,
-      id: selectedFactorExposureId,
-    },
   });
   const {
     longsBasisPoints, setLongsBasisPoints, longsPercentPortfolio, setLongsPercentPortfolio,
@@ -1701,7 +1680,6 @@ const PortfolioBreakdown = ({
     const trend = decision.trend || entry?.trend;
     const riskRange = decision.riskRange || entry?.riskRange;
     const signalStrength = decision.signalStrength || entry?.signalStrength;
-    const signalStrengthShorts = decision.signalStrengthShorts || entry?.signalStrengthShorts;
     const supplementalRange = entry?.supplementalRange || entry?.earlyLookRange;
     const currentReferences = getCurrentReferences(entry);
     const historicalReferences = getHistoricalReferences(entry);
@@ -1778,20 +1756,10 @@ const PortfolioBreakdown = ({
       && isVerifiedHistoricalDecisionDatum(lastVerifiedDecision.signalStrength, 'signalStrength')
       ? lastVerifiedDecision.signalStrength
       : null;
-    // Signal Strength Shorts is its own list; it fills the cell only when the long list has no reading.
-    const currentVerifiedSignalStrengthShorts = researchEnvelopeIsCurrent
-      && isVerifiedCurrentDecisionDatum(signalStrengthShorts, researchMarketDate, 'signalStrength') ? signalStrengthShorts : null;
-    const historicalVerifiedSignalStrengthShorts = !currentVerifiedSignalStrengthShorts
-      && isVerifiedHistoricalDecisionDatum(lastVerifiedDecision.signalStrengthShorts, 'signalStrength')
-      ? lastVerifiedDecision.signalStrengthShorts
-      : null;
     const verifiedTrade = currentVerifiedTrade || historicalVerifiedTrade;
     const verifiedTrend = currentVerifiedTrend || portfolioSolutionsDatum || historicalVerifiedTrend;
     const verifiedRiskRange = currentVerifiedRiskRange || historicalVerifiedRiskRange;
-    const verifiedLongSignalStrength = currentVerifiedSignalStrength || historicalVerifiedSignalStrength;
-    const verifiedSignalStrength = verifiedLongSignalStrength
-      || currentVerifiedSignalStrengthShorts
-      || historicalVerifiedSignalStrengthShorts;
+    const verifiedSignalStrength = currentVerifiedSignalStrength || historicalVerifiedSignalStrength;
     const tradeIsReference = Boolean(
       historicalVerifiedTrade
       || (currentVerifiedTrade && researchEnvelopeIsRetained),
@@ -1801,9 +1769,9 @@ const PortfolioBreakdown = ({
       || (!currentVerifiedTrend && portfolioSolutionsDatum)
       || (currentVerifiedTrend && researchEnvelopeIsRetained),
     );
-    const signalIsReference = verifiedLongSignalStrength
-      ? Boolean(historicalVerifiedSignalStrength || (currentVerifiedSignalStrength && researchEnvelopeIsRetained))
-      : Boolean(historicalVerifiedSignalStrengthShorts || (currentVerifiedSignalStrengthShorts && researchEnvelopeIsRetained));
+    const signalIsReference = Boolean(
+      historicalVerifiedSignalStrength || (currentVerifiedSignalStrength && researchEnvelopeIsRetained)
+    );
     const verifiedSupplementalRange = researchEnvelopeIsCurrent
       && supplementalRange
       && typeof supplementalRange === 'object'
@@ -1840,8 +1808,7 @@ const PortfolioBreakdown = ({
     const trendValue = normalizeResearchBias(
       researchValue(verifiedTrend, ['value', 'trend', 'signal']),
     );
-    const signalReading = researchValue(verifiedSignalStrength, ['value', 'action', 'change', 'state']);
-    const signalValue = signalReading && !verifiedLongSignalStrength ? `SHORTS ${signalReading}` : signalReading;
+    const signalValue = researchValue(verifiedSignalStrength, ['value', 'action', 'change', 'state']);
     const quadClassification = getSecurityQuadPlaybookRanking(holding);
     const quadRanking = quadClassification.ranking;
     const primaryRangeProduct = canonicalSecurity?.products?.['risk-ranges'];
@@ -2231,9 +2198,11 @@ const PortfolioBreakdown = ({
           ? 'Verified live NAV contribution unavailable'
           : `${getQuadExposureLabels(holding).join(' · ') || 'Unclassified'} · signed % NAV`,
         title: 'Current signed position contribution across the displayed +EV exposures.',
+        // The displayed signed contribution reads by its own sign.
         tone: factorContribution === null
           ? 'is-muted'
-          : quantity < 0 ? 'is-negative' : 'is-positive',
+          : (quantity < 0 ? -factorContribution : factorContribution) > 0 ? 'is-positive'
+            : (quantity < 0 ? -factorContribution : factorContribution) < 0 ? 'is-negative' : '',
       },
       quad: {
         meta: quadRanking
@@ -2322,22 +2291,13 @@ const PortfolioBreakdown = ({
 
 
   const renderFactorExposureBalance = () => (
-    <div className="pcv2-factor-workspace">
-      <PortfolioFactorQuadMatrix
-        rows={factorExposure}
-        estimates={quadResearch}
-        available={factorExposureAvailable}
-        loading={isLoading}
-        valuation={factorValuation}
-        selectedFactorId={factorExposureAvailable ? selectedFactorExposureId : null}
-        onSelectFactor={(row) => {
-          setFactorExposureDimension(row.dimension);
-          setSelectedFactorExposureId(current => current === row.id ? null : row.id);
-        }}
-        onClearFactor={() => setSelectedFactorExposureId(null)}
-      />
-      <PortfolioQuadReference />
-    </div>
+    <PortfolioRiskMatrix
+      holdings={factorValuation.holdings}
+      nav={finiteOptionalNumber(portfolioData?.accountSummary?.netLiquidation)}
+      available={factorExposureAvailable}
+      loading={isLoading}
+      valuation={factorValuation}
+    />
   );
 
   const describeLedgerResearch = (holding, isLongs, index) => {

@@ -49,10 +49,10 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const pacificToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles',
   year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 function portfolioExposureAmount(value) {
-  // Dollar-only captures repeat the Value in Current. Require one Value match
-  // across exposure sections so saved posts stay bound to their own book.
+  // Dollar-only captures show the amount in Current, the last cell of a row. Require
+  // one match across exposure sections so saved posts stay bound to their own book.
   const matches = screen.getAllByRole('region', { name: 'Exposure and risk' })
-    .flatMap(region => [...region.querySelectorAll('.portfolio-exposure-value')].flatMap(cell => within(cell).queryAllByText(value)));
+    .flatMap(region => [...region.querySelectorAll('tbody td:last-child')].flatMap(cell => within(cell).queryAllByText(value)));
   expect(matches).toHaveLength(1);
   return matches[0];
 }
@@ -302,7 +302,7 @@ test.each(['detail hydration', 'event recovery'])('%s restores review Sources th
     // AGENTS.md: transient metadata-read failures keep unfinished rows Checking
     // and keep reading; they never settle the capture as Unavailable.
     const retrying = screen.getByRole('region', { name: 'Review sources' });
-    expect(retrying).toHaveTextContent('0/3 ready');
+    expect(retrying).not.toHaveTextContent(/ready/);
     expect(retrying).toHaveAttribute('aria-busy', 'true');
     expect(retrying.querySelector('header')).toHaveTextContent('Reconnecting…');
     expect(retrying).not.toHaveTextContent('Unavailable');
@@ -390,6 +390,25 @@ test.each(['ANALYST_CONVERSATION_NOT_FOUND', 'ANALYST_CONVERSATION_DELETED'])('a
   expect(JSON.parse(localStorage.getItem('analyst.workspace.sidebar')).some(row => row.id === 'deleted')).toBe(false);
   expect(JSON.parse(localStorage.getItem('analyst.workspace.selected'))).toBeNull();
   expect(screen.getByRole('group', { name: 'Start a review' })).toBeVisible();
+});
+
+test.each(['deleted', 'archived'])('a saved row the full list omits is read and evicted once the server says it is %s', async outcome => {
+  // Deleted or archived while this page was closed: no event will ever arrive.
+  localStorage.setItem('analyst.workspace.sidebar', JSON.stringify([make('gone', 'Old capture'), conversations.a]));
+  const request = api.request.getMockImplementation();
+  api.request.mockImplementation((path, body, method) => {
+    if (path === '/conversations/gone') {
+      return outcome === 'deleted'
+        ? Promise.reject(Object.assign(new Error('Conversation was deleted'), { code: 'HTTP_410', serverCode: 'ANALYST_CONVERSATION_DELETED', status: 410 }))
+        : Promise.resolve({ conversation: { ...make('gone', 'Old capture'), archived: true }, cursor: 0 });
+    }
+    return request(path, body, method);
+  });
+  render(<AnalystPanel />);
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('analyst.workspace.sidebar')).some(row => row.id === 'gone')).toBe(false));
+  expect(historyRows().queryByRole('button', { name: 'Open conversation: Chat gone' })).not.toBeInTheDocument();
+  expect(historyRows().getByRole('button', { name: 'Open conversation: Chat a' })).toBeVisible();
+  expect(api.request.mock.calls.filter(([path]) => path === '/conversations/a')).toHaveLength(0);
 });
 
 test.each(['code-less 404', 'archived'])('a %s read keeps the saved receipt, draft and reader position', async failure => {
@@ -600,7 +619,7 @@ test.each(['draft', 'activeTurn', 'running', 'accepted'])('empty Miscellaneous w
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message The Analyst' })).toHaveValue(activity === 'draft' ? 'An unsent question' : ''));
 });
 
-test('operational inbox source evidence shows the concern without raw API plumbing', async () => {
+test('a Systems health card never reaches the Inbox; it belongs in Systems', async () => {
   const request = api.request.getMockImplementation();
   const citation = { title: 'Systems', product: 'dashboard-health', publicationDate: '2026-09-22',
     sourceUri: '/api/system-readiness', excerpt: 'IB Gateway is disconnected. Portfolio holdings and balances cannot refresh.' };
@@ -610,12 +629,8 @@ test('operational inbox source evidence shows the concern without raw API plumbi
   api.request.mockImplementation((path, body, method) => path === '/inbox' ? Promise.resolve({ attentionVersion: 1, findings: [alert], unread: 1 }) : request(path, body, method));
   render(<AnalystPanel />);
   fireEvent.click(screen.getByRole('tab', { name: /^Inbox/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Source', exact: true }));
-  const evidence = screen.getByRole('dialog', { name: 'Citation source' });
-  expect(evidence).toHaveTextContent('Portfolio holdings and balances cannot refresh.');
-  expect(evidence).toHaveTextContent('Systems');
-  expect(evidence).not.toHaveTextContent('/api/system-readiness');
-  expect(within(evidence).queryByRole('link')).not.toBeInTheDocument();
+  expect(await screen.findByText('No new items requiring attention.')).toBeInTheDocument();
+  expect(screen.queryByText('IB Gateway is disconnected.')).not.toBeInTheDocument();
 });
 
 // Opens an Inbox Source whose citation names a stored email; `stored` says whether the server has it.
@@ -623,7 +638,7 @@ async function openEmailedSource(stored) {
   const request = api.request.getMockImplementation();
   const citation = { id: 'cite_vlo', title: 'Signal Strength: VLO Removed', product: 'signal-strength', publicationDate: '2026-10-29',
     sourceUri: 'https://app.hedgeye.com/feed_items/189162', excerpt: 'VLO Removed', sourceMessageId: '1a1882c17cfb415f', clipTicker: 'VLO' };
-  const alert = { id: 'vlo', unread: 1, payload: { attentionVersion: 1, kind: 'operational', state: 'open',
+  const alert = { id: 'vlo', unread: 1, payload: { attentionVersion: 1, kind: 'opportunity', state: 'open',
     presentation: { subject: 'VLO', date: '2026-10-29', rows: [{ label: 'Action', text: 'Removed' }], sourceLinks: [{ label: 'Signal Strength', citation }] } } };
   const email = '<html><head></head><body><b>REMOVING:</b> MPC, NOW, <mark id="analyst-source-hit">VLO</mark></body></html>';
   api.request.mockImplementation((path, body, method) => {
@@ -703,38 +718,42 @@ test('inbox shows the named source signal and preserves acknowledgment and citat
   dispatch.mockRestore();
 });
 
-test('with room left of the Analyst window, an inbox Source docks there centered on the window and holds still on scroll', async () => {
+test('with room on both sides of the Analyst window, an inbox Source docks on the left, centered on the window, and holds still on scroll', async () => {
   const request = api.request.getMockImplementation();
   const alert = { id: 'alert', symbol: 'IBIT', action: 'signal change', state: 'pending verification', unread: 1,
     payload: { action: 'signal change', event: { eventType: 'trade_signal', signalValue: 'BULLISH', qualityStatus: 'validated', productLabel: 'Bitcoin Tracker', marketDate: '2026-09-14',
       entityId: 'IBIT', signalProvenance: { field: 'trade', method: 'explicit-field', sourceField: 'data.IBIT.trade', sourceText: 'IBIT trade BULLISH' } },
     citation: { title: 'Bitcoin Tracker', excerpt: 'IBIT trade BULLISH', publicationDate: '2026-09-14', sourceUri: 'https://app.hedgeye.com/feed_items/source' } } };
   api.request.mockImplementation(async (path, body, method) => (path === '/inbox' ? { findings: [alert], unread: 1 } : request(path, body, method)));
+  const width = window.innerWidth;
+  window.innerWidth = 2000;
   render(<AnalystPanel />);
   fireEvent.click(screen.getByRole('tab', { name: /^Inbox/ }));
   await screen.findByRole('heading', { name: 'IBIT' });
   const card = screen.getByRole('heading', { name: 'IBIT' }).closest('.analyst-inbox-finding');
   const rect = (left, top) => ({ left, top, right: left + 440, bottom: top + 400, width: 440, height: 400, x: left, y: top });
   const bounds = jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function bounds() {
-    if (this.classList.contains('analyst-workspace')) return rect(600, 8);
+    // 500px of open space on each side of the window: the left side wins.
+    if (this.classList.contains('analyst-workspace')) return { left: 500, top: 8, right: 1500, bottom: 408, width: 1000, height: 400, x: 500, y: 8 };
     return rect(0, 0);
   });
   fireEvent.click(screen.getByRole('button', { name: 'Source' }));
   const popover = screen.getByRole('dialog', { name: 'Citation source' });
   expect(popover).toHaveClass('is-docked');
-  expect(popover.style).toMatchObject({ width: '420px', left: '168px', top: '208px', maxHeight: '400px' });
+  expect(popover.style).toMatchObject({ width: '420px', left: '68px', top: '208px', maxHeight: '400px' });
   expect(card).toHaveAttribute('data-cited');
   fireEvent.scroll(document);
   expect(popover.style.top).toBe('208px');
   fireEvent.click(screen.getByRole('button', { name: 'Source' }));
   expect(card).not.toHaveAttribute('data-cited');
   bounds.mockRestore();
+  window.innerWidth = width;
 });
 
 test('an inbox Source with several publications shows one at a time, paged by its arrows or its squares', async () => {
   const request = api.request.getMockImplementation();
   const citation = (title, excerpt) => ({ title, excerpt, publicationDate: '2026-10-30' });
-  const alert = { id: 'alert', unread: 1, payload: { attentionVersion: 1, state: 'open', kind: 'operational', priority: 0, fingerprint: 'alert-revision',
+  const alert = { id: 'alert', unread: 1, payload: { attentionVersion: 1, state: 'open', kind: 'opportunity', priority: 0, fingerprint: 'alert-revision',
     publicationTime: '2026-10-30T15:30:00Z', presentation: { subject: 'UNH', date: '2026-10-30', rows: [{ label: 'Issue', text: 'UNH changed.' }],
       sourceLinks: [{ label: 'Alert', citation: citation('Real-Time Alert: UNH Sell', 'SELL SIGNAL UNH') },
         { label: 'Signal', citation: citation('Signal Strength: UNH Removed', 'REMOVING: UNH') }] } } };
@@ -762,7 +781,8 @@ test('new chat creates no row; search is server-side and review actions remain a
   expect(screen.getByRole('button', { name: 'Predictive Markets Review' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Balance Review' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('group', { name: 'Start a review' })).getAllByRole('button').map(button => [button.getAttribute('aria-label'), button.textContent, button.getAttribute('aria-keyshortcuts')])).toEqual([
-    ['Portfolio Review', 'Portfolio reviewP', 'P'], ['Predictive Markets Review', 'Predictive marketsM', 'M']]);
+    ['Portfolio Review', 'Portfolio ReviewP', 'P'], ['Daily Review', 'Daily ReviewD', 'D'], ['Options Review', 'Options ReviewO', 'O'],
+    ['Predictive Markets Review', 'Predictive MarketsM', 'M'], ['Portfolio Audit', 'Portfolio AuditA', 'A']]);
   fireEvent.keyDown(screen.getByRole('dialog', { name: 'The Analyst', exact: true }), { key: 'U' });
   expect(screen.getByRole('group', { name: 'Start a review' })).toBeVisible();
   expect(api.request.mock.calls.some(([path]) => path.startsWith('/daily/'))).toBe(false);
@@ -786,7 +806,53 @@ test('history has no archive controls and keeps legacy hidden conversations hidd
   expect(Object.keys(conversations)).toEqual(['a', 'b', 'old']);
 });
 
-test('exhausted request reads retain the selected chat and Retry confirmation reads the same ID', async () => {
+test('a message the server never received returns to the composer once, with no banner or retry button', async () => {
+  const text = 'Find bitcoin alpha codes for today.';
+  localStorage.setItem('analyst.workspace.outbox', JSON.stringify({ requestId: 'never-arrived', conversationId: null, text }));
+  const request = api.request.getMockImplementation();
+  api.request.mockImplementation((path, body, method) => path === '/requests/never-arrived'
+    ? Promise.resolve({ status: 'missing', requestId: 'never-arrived' }) : request(path, body, method));
+  const view = render(<AnalystPanel />);
+  await screen.findByText('Not sent · ↵ to resend');
+  expect(screen.getByRole('textbox', { name: 'Message The Analyst' })).toHaveValue(text);
+  expect(screen.queryByRole('button', { name: /Retry|Resend/ })).not.toBeInTheDocument();
+  expect(document.querySelector('.analyst-inline-error')).toBeNull();
+  // Its ID stays so a late arrival still reconciles, but the note is said once.
+  expect(JSON.parse(localStorage.getItem('analyst.workspace.outbox'))).toMatchObject({ requestId: 'never-arrived', settled: true });
+  view.unmount();
+  api.request.mockClear();
+  render(<AnalystPanel />);
+  await historyRows().findByRole('button', { name: 'Open conversation: Chat a' });
+  expect(screen.getByRole('textbox', { name: 'Message The Analyst' })).toHaveValue(text);
+  expect(screen.queryByText('Not sent · ↵ to resend')).not.toBeInTheDocument();
+  expect(api.request.mock.calls.some(([path]) => path === '/requests/never-arrived')).toBe(false);
+});
+
+test('a stopped response states its condition once, with Retry as the only action', async () => {
+  conversations.a = { ...conversations.a, lastTurn: { id: 'stopped-turn', state: 'interrupted', request_id: 'stopped-request', error: 'Response stopped. Retry is available.' } };
+  render(<AnalystPanel />);
+  await open('a');
+  expect(await screen.findByText('Response stopped.')).toBeVisible();
+  expect(screen.queryByText(/Retry is available/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  expect(document.querySelector('.analyst-inline-error')).toBeNull();
+});
+
+test('editing a returned draft ends its not-sent note', async () => {
+  const request = api.request.getMockImplementation();
+  api.request.mockImplementation((path, body, method) => path === '/messages'
+    ? Promise.reject(Object.assign(new Error('The Analyst is connecting.'), { code: 'ANALYST_STARTING' })) : request(path, body, method));
+  render(<AnalystPanel />);
+  await open('a');
+  const input = screen.getByRole('textbox', { name: 'Message The Analyst' });
+  fireEvent.change(input, { target: { value: 'Original question' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByText('Not sent · Analyst connecting · ↵ to resend');
+  fireEvent.change(input, { target: { value: 'Original question, revised' } });
+  expect(screen.queryByText(/Not sent/)).not.toBeInTheDocument();
+});
+
+test('exhausted request reads keep the selected chat and Resend carries the same ID', async () => {
   const requestId = 'chat-confirmation-retry';
   const owner = 'a';
   const submission = { requestId, conversationId: owner, text: 'Already submitted request' };
@@ -794,32 +860,30 @@ test('exhausted request reads retain the selected chat and Retry confirmation re
   localStorage.setItem('analyst.workspace.selected', JSON.stringify(owner));
   localStorage.setItem('analyst.workspace.drafts', JSON.stringify({ [owner]: 'Keep the newer draft' }));
   const request = api.request.getMockImplementation();
-  let available = false;
   let reads = 0;
   const accepted = { ...make('a', 'Accepted response recovered'),
     lastTurn: { id: 'accepted-turn', request_id: requestId, state: 'complete' } };
   api.request.mockImplementation((path, body, method) => {
+    if (path === '/messages') return Promise.resolve({ created: false, conversation: accepted });
     if (path !== `/requests/${requestId}`) return request(path, body, method);
     reads += 1;
-    return available ? Promise.resolve({ status: 'accepted', turn: accepted.lastTurn, conversation: accepted })
-      : Promise.reject(Object.assign(new Error('Connection interrupted.'), { code: 'ANALYST_REQUEST_TIMEOUT' }));
+    return Promise.reject(Object.assign(new Error('Connection interrupted.'), { code: 'ANALYST_REQUEST_TIMEOUT' }));
   });
   render(<AnalystPanel />);
-  await screen.findByRole('button', { name: 'Retry confirmation' }, { timeout: 2000 });
+  await screen.findByRole('button', { name: 'Resend' }, { timeout: 2000 });
+  expect(screen.getByText('Delivery unconfirmed: Already submitted request')).toBeVisible();
   expect(reads).toBe(3);
   expect(screen.queryByRole('region', { name: 'Review sources' })).not.toBeInTheDocument();
   expect(screen.getByText('Only answer A')).toBeInTheDocument();
   expect(screen.getByRole('textbox')).toHaveValue('Keep the newer draft');
   expect(JSON.parse(localStorage.getItem('analyst.workspace.outbox'))).toEqual(submission);
-  available = true;
   conversations[accepted.id] = accepted;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry confirmation' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Resend' }));
   await screen.findByText('Accepted response recovered');
-  expect(reads).toBe(4);
+  expect(api.request.mock.calls.filter(([path]) => path === '/messages').map(([, body]) => body.requestId)).toEqual([requestId]);
   expect(screen.getByRole('textbox')).toHaveValue('Keep the newer draft');
-  expect(screen.queryByRole('button', { name: 'Retry confirmation' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Resend' })).not.toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem('analyst.workspace.outbox'))).toBeNull();
-  expect(api.request.mock.calls.some(([path]) => path === '/messages')).toBe(false);
 });
 
 test('Portfolio launch reserves account tables before acceptance without displaying any financial values', async () => {
@@ -1308,7 +1372,7 @@ test('a rejected compact capture clears previously verified metrics even when it
   expect(screen.getByRole('region', { name: 'Exposure and risk' })).toBe(exposure);
   expect(within(exposure).getByRole('table', { name: 'Portfolio exposure' })).toBe(exposureTable);
   expect(exposureTable.querySelectorAll('tbody tr')).toHaveLength(4);
-  expect(exposureTable.querySelectorAll('tbody td')).toHaveLength(16);
+  expect(exposureTable.querySelectorAll('tbody td')).toHaveLength(12);
   expect([...exposureTable.querySelectorAll('tbody td')].every(cell => cell.textContent === '—')).toBe(true);
   expect(screen.getByRole('region', { name: 'Action required' })).toBe(exceptions);
   expect(exceptions).toHaveTextContent('Unavailable');
@@ -2179,9 +2243,9 @@ test('portfolio refresh progress and failure preserve the saved report and Sourc
   const list = sources.querySelector('ul');
   const sourceRow = within(sources).getByText('IB Gateway').closest('li');
   // Every registered research product has a row here: 23 rows before Trend &
-  // Tail Levels, the Quarterly Investment Outlook and U.S. Macro Notes, less the two Portfolio Review leaves
-  // out (Crypto Quant and Signal Strength Shorts).
-  expect(within(sources).getAllByRole('listitem')).toHaveLength(24);
+  // Tail Levels, the Quarterly Investment Outlook, U.S. Macro Notes and Manual Text Entry, less the two
+  // Portfolio Review leaves out (Crypto Quant and Signal Strength Shorts).
+  expect(within(sources).getAllByRole('listitem')).toHaveLength(25);
   expect(within(header).getByRole('status', { name: 'Response running' })).toHaveTextContent('Starting…');
   expect(within(sourceRow).getByText('Checking')).toBeVisible();
   expect(within(sourceRow).queryByText('Sep 4 08:00 PDT')).not.toBeInTheDocument();
@@ -2517,6 +2581,9 @@ test('a slow delete keeps a disabled Deleting row in place and a stale refresh c
   expect(row).toBeDisabled();
   expect(row).toHaveTextContent('Deleting…');
   expect(row.closest('.analyst-conversation-row')).toHaveClass('is-deleting');
+  // One indicator: the ring, with no seconds counting beside them.
+  expect(row.querySelectorAll('.analyst-spinner')).toHaveLength(1);
+  expect(row.querySelector('.analyst-spinner-elapsed')).toBeNull();
   expect(historyRows().getByRole('button', { name: 'Delete conversation: Chat a' })).toBeDisabled();
   fireEvent.click(historyRows().getByRole('button', { name: 'Delete conversation: Chat a' }));
   expect(screen.queryByText('Only answer A')).not.toBeInTheDocument();
@@ -2564,7 +2631,7 @@ test.each([false, true])('a failed delete confirmed by GET restores the row and 
   if (switched) await open('b');
   await act(async () => failDelete());
   expect(api.request.mock.calls.filter(([path, , method]) => path === '/conversations/a' && method !== 'DELETE').length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t delete the conversation. It’s still saved. Try again.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Not deleted · Chat a');
   // Deleting from the history left Chat a; the failure keeps whatever view followed.
   expect(Boolean(screen.queryByText('Only answer B'))).toBe(switched);
   expect(Boolean(screen.queryByRole('group', { name: 'Start a review' }))).toBe(!switched);
@@ -2632,7 +2699,7 @@ test('unavailable deletion verification reports uncertainty without claiming the
   await open('b');
   verificationUnavailable = true;
   await act(async () => pending.reject(new Error('Connection lost')));
-  expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t confirm deletion. Try again.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Delete unconfirmed · Chat a');
   expect(screen.queryByText(/still saved/i)).not.toBeInTheDocument();
   expect(screen.getByText('Only answer B')).toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem('analyst.workspace.drafts')).a).toBe('Preserve uncertain draft');
@@ -2845,7 +2912,7 @@ test.each([false, true])('send failure restores only the original empty draft an
   expect(screen.getByText('Only answer A')).toBeVisible();
   if (!edited) {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await screen.findByText('Could not send.');
+    await screen.findByText('Not sent · Analyst unreachable · ↵ to resend');
   }
   const sends = api.request.mock.calls.filter(([path]) => path === '/messages');
   expect(sends).toHaveLength(edited ? 1 : 2);
@@ -2950,7 +3017,7 @@ test('retrying an unaccepted send preserves a newer draft and the original reque
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'New question in progress' } });
   await act(async () => first.reject(new Error('Send failed.')));
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Resend' }));
   expect(screen.getByRole('textbox')).toHaveValue('New question in progress');
   const sends = api.request.mock.calls.filter(([path]) => path === '/messages');
   expect(sends[1][1]).toEqual(sends[0][1]);

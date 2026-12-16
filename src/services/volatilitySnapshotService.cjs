@@ -55,6 +55,18 @@ const CBOE_SERIES = [
   { name: 'BITVX', symbol: 'BITVX' },
 ];
 
+// Second quote source for the Cboe rows, read only when Cboe's own quote is
+// refused, invalid or aged. Yahoo carries the same Cboe indices; it has no RVX.
+const YAHOO_FALLBACK_SYMBOLS = Object.freeze({
+  VIX: '^VIX',
+  VVIX: '^VVIX',
+  VXN: '^VXN',
+  VXEEM: '^VXEEM',
+  GVZ: '^GVZ',
+  OVX: '^OVX',
+  BITVX: '^BITVX',
+});
+
 const NUMERIC_FIELDS = [
   'lastPx',
   'day1Ago',
@@ -346,9 +358,9 @@ function referenceRow(row, reason) {
 
 function isVerifiedRow(name, row, currentTime) {
   if (!row || hasRejectedEvidence(row)) return false;
-  const expectedSource = name === 'MOVE' ? 'yahoo' : 'cboe';
+  const expectedSources = name === 'MOVE' ? ['yahoo'] : ['cboe', 'yahoo'];
   const observedAt = Date.parse(String(row.asOf || ''));
-  return row.source === expectedSource
+  return expectedSources.includes(row.source)
     && finitePositive(row.lastPx) != null
     && Number.isFinite(observedAt)
     && observedAt <= currentTime + 5 * 60 * 1000
@@ -451,7 +463,64 @@ function createVolatilitySnapshotService({
     return rows;
   }
 
-  async function fetchCboeSeries({ name, symbol }) {
+  async function fetchYahooFallbackRow(symbol) {
+    const yahooSymbol = YAHOO_FALLBACK_SYMBOLS[symbol];
+    if (!yahooSymbol) return null;
+    try {
+      const response = await providerGet(
+        client,
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}`,
+        {
+          params: { range: '1y', interval: '1d', includePrePost: 'false' },
+          timeout: 12000,
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        }
+      );
+      const result = response.data?.chart?.result?.[0];
+      const meta = result?.meta || {};
+      if (!result || [response.data, result, meta].some(hasRejectedEvidence)) return null;
+      const currentPrice = finitePositive(meta.regularMarketPrice);
+      const asOf = meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000) : null;
+      // Only a quote that passes the same freshness rule as Cboe's may stand in.
+      if (currentPrice == null || quoteFreshness(asOf, now(), CBOE_MAX_QUOTE_AGE_MS) !== 'current') return null;
+
+      const quoteDate = newYorkParts(asOf).dateKey;
+      // Cboe's official daily history stays the basis for the periods whenever
+      // it loaded; Yahoo's own daily bars are used only without it.
+      const cboeHistory = historyCache.get(symbol)?.rows || [];
+      const closes = result.indicators?.quote?.[0]?.close || [];
+      const yahooHistory = normalizeRows((result.timestamp || []).map((timestamp, index) => {
+        const timestampDate = new Date(Number(timestamp) * 1000);
+        return Number.isNaN(timestampDate.getTime())
+          ? null : { date: newYorkParts(timestampDate).dateKey, close: closes[index] };
+      }));
+      const history = (cboeHistory.length > 0 ? cboeHistory : yahooHistory)
+        .filter((row) => row.date <= quoteDate);
+      const metrics = computeVolatilityMetrics(combineCurrentQuote(history, asOf, currentPrice))
+        || { ...Object.fromEntries(NUMERIC_FIELDS.map((field) => [field, null])), lastPx: currentPrice };
+      const priorSessionVerified = validatePriorSession(history, quoteDate);
+      if (!priorSessionVerified) {
+        NUMERIC_FIELDS.filter((field) => field !== 'lastPx').forEach((field) => { metrics[field] = null; });
+      }
+      const row = availableRow(metrics, {
+        source: 'yahoo', sourceLabel: 'Yahoo Finance', quoteMode: 'delayed', asOf,
+      });
+      if (!priorSessionVerified) row.historyUnavailable = true;
+      return row;
+    } catch (error) {
+      logger.warn?.(`[volatility-snapshot] ${symbol} Yahoo fallback unavailable: ${error.message}`);
+      return null;
+    }
+  }
+
+  async function fetchCboeSeries(series) {
+    const entry = await fetchCboeQuoteSeries(series);
+    if (entry[1].availability === 'available' && entry[1].freshness === 'current') return entry;
+    const fallback = await fetchYahooFallbackRow(series.symbol);
+    return fallback ? [series.name, fallback] : entry;
+  }
+
+  async function fetchCboeQuoteSeries({ name, symbol }) {
     const sourceMeta = {
       source: 'cboe',
       sourceLabel: 'Cboe Global Indices',

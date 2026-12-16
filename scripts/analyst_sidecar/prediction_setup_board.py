@@ -15,8 +15,11 @@ DIRECTION = {"BULLISH": "Bullish", "BEARISH": "Bearish", "NEUTRAL": "Neutral"}
 DASH = "—"
 NA = "N/A"
 PACIFIC = ZoneInfo("America/Los_Angeles")
+EASTERN = ZoneInfo("America/New_York")
 DEFAULT_SECTIONS = ({"id": "metals", "label": "Metals"}, {"id": "crypto", "label": "Crypto"}, {"id": "oil", "label": "Oil"},
                     {"id": "indices", "label": "Indices"}, {"id": "rates", "label": "Rates"}, {"id": "inflation", "label": "CPI"})
+# Sections read against a published forecast (CPI, GDP), with no price, range or setup.
+FORECAST_SECTIONS = {"inflation", "growth"}
 # Captures before the sectioned board grouped WTI as energy.
 GROUP_ALIASES = {"energy": "oil"}
 
@@ -79,6 +82,14 @@ def _pacific(value: Any) -> str:
     return f"{MONTHS[moment.month - 1]} {moment.day} {moment:%H:%M}"
 
 
+def _eastern_date(value: Any) -> str | None:
+    """The New York market day of an instant, e.g. 2026-11-02."""
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(EASTERN).date().isoformat()
+    except ValueError:
+        return None
+
+
 def _pacific_zoned(value: Any) -> str:
     """Publication time as the Sources table shows it, e.g. Oct 15 04:37 PDT; date-only stays a date."""
     text = _pacific(value)
@@ -101,7 +112,7 @@ def _setup(row: dict[str, Any]) -> str:
     setup = row.get("setup") or {}
     reason = setup.get("reason")
     return ({"LONG": "Long", "SHORT": "Short"}.get(setup.get("side"))
-            or (reason if reason in {"Below range", "Above range", "Blocked by Trade"} else DASH))
+            or (reason if reason in {"Below range", "Above range"} else DASH))
 
 
 def _cell(value: Any) -> str:
@@ -141,6 +152,107 @@ def _implied_move(gauge: dict[str, Any], row: dict[str, Any] | None) -> str | No
     return f"±{daily:.1f}% · ±{move:,.0f}" if move >= 10 else f"±{daily:.1f}% · ±{move:.2f}"
 
 
+def _sizing_block(members: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Each sized setup's tickets (daily, then weekly): its share of the Kalshi account, what each input added, and its lines."""
+    isnum = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
+    signed = lambda value: "0" if abs(value) < 0.005 else f"{value:+.2f}".rstrip("0").rstrip(".").replace("-", "−")
+    markets = []
+    for row in members:
+        sizing = row.get("sizing")
+        if not isinstance(sizing, dict) or not isnum(sizing.get("pct")):
+            continue
+        account = (sizing.get("account") or {}).get("value")
+        inputs = [{"label": "Base", "points": f"{sizing.get('basePct', 3):g}%"}] + [
+            {"label": item.get("label"), "points": signed(item["points"]),
+             **({"note": "no reading" if item.get("missing") else item["detail"]} if item.get("missing") or item.get("detail") else {})}
+            for item in sizing.get("components") or [] if isinstance(item, dict) and isnum(item.get("points"))]
+        band = sizing.get("volBand")
+        for duration, ticket in (("Daily", sizing), ("Weekly", sizing.get("weekly"))):
+            if not isinstance(ticket, dict) or (duration == "Weekly" and not ticket.get("event")):
+                continue
+            lines = []
+            for line in ticket.get("lines") or []:
+                funded = isnum(line.get("dollars")) and isnum(line.get("contracts"))
+                lines.append({"line": f"Above {_number(line.get('strike'))}",
+                              "from": f"{line['fromCentrePct']:+.1f}%" if isnum(line.get("fromCentrePct")) else NA,
+                              "buy": "Yes" if line.get("buy") == "YES" else "No",
+                              "ask": f"{line['ask'] * 100:.0f}¢" if isnum(line.get("ask")) else NA,
+                              "stake": (f"{line['pct']:.1f}%" if isnum(line.get("pct")) else NA) + (f" · ${line['dollars']:,.0f}" if funded else ""),
+                              **({"contracts": f"{line['contracts']:,}", "wins": f"${line.get('win') or 0:,.0f}"} if funded else {}),
+                              **({"capped": True} if line.get("capped") else {})})
+            # A ticket cut to the room left under the bankroll limits shows the cut size and the limit that set it.
+            size = ticket["pct"] if isnum(ticket.get("pct")) else sizing["pct"]
+            market = {
+                "market": row.get("label"), "side": "Long" if sizing.get("side") == "LONG" else "Short",
+                "duration": duration + (f" · closes {_pacific(ticket['closes'])}" if ticket.get("closes") else ""),
+                "pct": f"{size:.1f}%", "maxPct": f"{sizing.get('maxPct', 5.5):g}%",
+                "dollars": f"${account * size / 100:,.0f} of ${account:,.0f}" if isnum(account) else None,
+                "inputs": inputs, "event": ticket.get("event"), "lines": lines,
+            }
+            if not lines:
+                market["reason"] = ticket.get("reason") or "Kalshi lines not read"
+            elif isnum(ticket.get("unspentPct")) and ticket["unspentPct"] >= 0.05:
+                market["unspent"] = f"{ticket['unspentPct']:.1f}%"
+            ladder = ticket.get("ladder") or {}
+            centre, sigma = ladder.get("centre"), ladder.get("sigma")
+            if isnum(centre) and isnum(sigma) and centre:
+                market["price"] = _number(centre)
+                market["move"] = f"±{_number(sigma)} ({sigma / centre * 100:.1f}%)"
+            span = row.get("range") or {}
+            if isnum(span.get("low")) and isnum(span.get("high")):
+                market["range"] = f"{_number(span['low'])}–{_number(span['high'])}"
+            if band or sizing.get("expanding"):
+                market["vol"] = " · ".join(filter(None, [band and f"Vol {band.lower()}", "expanding" if sizing.get("expanding") else None]))
+                if not band:
+                    market["vol"] = "Vol expanding"
+            if ticket.get("quotedAt"):
+                market["quoted"] = _pacific(ticket["quotedAt"])
+            cap = ticket.get("cap")
+            if isinstance(cap, dict) and cap.get("reason") and lines:
+                scored = sizing.get("scorePct") if isnum(sizing.get("scorePct")) else sizing["pct"]
+                market["note"] = f"Cut from {scored:.1f}%: {cap['reason']}."
+            if lines and not sizing.get("account"):
+                market["note"] = "Kalshi balance unavailable; shares of the account only."
+            markets.append({key: value for key, value in market.items() if value not in (None, "")})
+    return {"markets": markets} if markets else None
+
+
+def _move_text(value: Any, unit: str, centre: Any = None) -> str:
+    """A one-sigma move: ±1.2% with its size in price units, or ±6.4 bp for yields."""
+    if not isinstance(value, (int, float)):
+        return NA
+    if unit == "bp":
+        return f"±{value:.1f} bp"
+    if not isinstance(centre, (int, float)):
+        return f"±{value:.1f}%"
+    move = centre * value / 100
+    return f"±{value:.1f}% · ±{move:,.0f}" if move >= 10 else f"±{value:.1f}% · ±{move:.2f}"
+
+
+def _moves_rows(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each market's expected move to its Kalshi closes: Kalshi's own, options over the same horizon, realized."""
+    rows = []
+    for row in members:
+        reading = row.get("expectedMove") or {}
+        unit = reading.get("unit") or "%"
+        level = lambda value: (f"{value:.0f} bp" if unit == "bp" else f"{value:.1f}%") if isinstance(value, (int, float)) else NA
+        head = {"market": row.get("label"), "implied": level(reading.get("implied")), "realized": level(reading.get("realized")),
+                "premium": reading.get("premiumPct"), "gauge": reading.get("gauge")}
+        events = reading.get("events") or []
+        if not events and not isinstance(reading.get("premiumPct"), (int, float)):
+            continue
+        for index, event in enumerate(events or [{}]):
+            hours = event.get("hours")
+            left = (f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.0f}d") if isinstance(hours, (int, float)) else None
+            rows.append({**(head if index == 0 else {"market": row.get("label"), "repeat": True}),
+                         "event": str(event.get("duration") or "").capitalize() or None, "left": left,
+                         "kalshi": _move_text(event.get("kalshi"), unit, event.get("centre")) if event else None,
+                         "options": _move_text(event.get("options"), unit, event.get("centre")) if event else None,
+                         "history": _move_text(event.get("realized"), unit, event.get("centre")) if event else None,
+                         "vsOptions": event.get("vsOptionsPct"), "vsHistory": event.get("vsRealizedPct")})
+    return rows
+
+
 def _driver_block(board: dict[str, Any], members: list[dict[str, Any]], section_label: str) -> dict[str, Any]:
     """Section-wide tables above the market table: volatility, then correlation with the US Dollar."""
     as_of = board.get("asOf")
@@ -174,15 +286,30 @@ def _driver_block(board: dict[str, Any], members: list[dict[str, Any]], section_
             dates.add(_short_date(corr.get("calculationDate")))
     clean = lambda item: {key: value for key, value in item.items() if value not in (None, "")}
     block = {"volatility": [clean(item) for item in volatility]}
+    if moves := _moves_rows(members):
+        block["moves"] = [clean(item) for item in moves]
     if correlations:
         block["correlations"] = {"rows": correlations,
                                  **({"asOf": f"{dates.pop()} close"} if len(dates) == 1 and DASH not in dates else {})}
     return block
 
 
-def _bias_cell(direction: Any) -> str:
-    """Token for a bias word; its publication date and product appear in the As of cell."""
-    return f"BIAS({DIRECTION.get(direction) or NA};;)"
+def _bias_cell(direction: Any, broken: dict[str, Any] | None = None, name: str = "") -> str:
+    """Token for a bias word; its publication date and product appear in the As of cell.
+
+    A call whose Alpha Code line the price has crossed reads Neutral; the token's
+    optional fourth field says why, for the cell's tooltip only.
+    """
+    word = DIRECTION.get(direction) or NA
+    if not broken:
+        return f"BIAS({word};;)"
+    published = broken.get("published") or {}
+    clean = lambda value: re.sub(r"[;()|]", " ", str(value or "")).strip()
+    note = (f"{str(broken.get('side') or '').capitalize()} the {broken.get('productLabel') or 'Alpha Code'} {name} line "
+            f"{_number(broken.get('level'))} since {_pacific(broken.get('since'))} · {published.get('source') or 'Published'} "
+            f"{DIRECTION.get(published.get('value')) or ''} {_short_date(published.get('date'))} reads Neutral until reclaimed · "
+            "inferred, not stated by the source")
+    return f"BIAS({word};;;{clean(' '.join(note.split()))})"
 
 
 # A reading this many market days old may no longer hold: the report marks its date so it is
@@ -251,7 +378,8 @@ def _range_cell(row: dict[str, Any]) -> str:
     """Token the report UI draws as a one-line price-in-range bar with this morning's Alpha Code under it.
 
     RR(low;high;price;decimals;unit;acTrade;acTrend;approx;dots;product) — dots is 1 when the Alpha Code
-    is on the range's own instrument, so its levels can be marked on the bar.
+    is on the range's own instrument, so its levels can be marked on the bar. A trailing ;@roll marks a price
+    on another contract month than the range: shown, but given no position.
     """
     risk_range = row.get("range") or {}
     low, high = risk_range.get("low"), risk_range.get("high")
@@ -259,18 +387,24 @@ def _range_cell(row: dict[str, Any]) -> str:
         return _number((row.get("price") or {}).get("value"), percent=row.get("group") == "rates")
     # A range is always drawn with its own instrument's price (e.g. Nasdaq Composite for COMPQ).
     price = (row.get("rangePrice") or row.get("price") or {}).get("value")
+    # The range is on another contract month than the one trading: the bar shows the price Kalshi settles on,
+    # flagged so it is not read as a position in the range.
+    rolled = bool((row.get("roll") or {}).get("mismatch"))
+    if rolled:
+        price = (row.get("price") or {}).get("value")
     decimals = 0 if max(abs(low), abs(high)) >= 1000 else 2
     value = f"{price:.{decimals}f}" if isinstance(price, (int, float)) else ""
     unit = "%" if row.get("group") == "rates" else ""
     token = f"RR({low:.{decimals}f};{high:.{decimals}f};{value};{decimals};{unit}"
+    flag = ";@roll" if rolled and isinstance(price, (int, float)) else ""
     code = _alpha_code(row)
     if not code:
-        return token + ")"
+        return token + flag + ")"
     level = lambda key: f"{code[key]:g}" if isinstance(code.get(key), (int, float)) and not isinstance(code.get(key), bool) else ""
     # The Alpha Code is printed for the market itself; a range drawn on another instrument (COMPQ) gets no dots.
     dots = 0 if row.get("rangePrice") else 1
     product = re.sub(r"[;()|]", " ", str(code.get("productLabel") or "")).strip()
-    return f"{token};{level('trade')};{level('trend')};{1 if code.get('approximate') else 0};{dots};{product})"
+    return f"{token};{level('trade')};{level('trend')};{1 if code.get('approximate') else 0};{dots};{product}{flag})"
 
 
 def _level(value: Any, unit: str | None) -> str:
@@ -321,14 +455,18 @@ def _volume_cell(row: dict[str, Any]) -> str:
 
     VOL(d1;d15;d30;d90;date;symbol;side) — side is the day's move with (+) or against (-) the Trend, empty without one.
     Empty readings when the market's volume is unavailable, so the row keeps its shape.
+    Boards captured with price changes add ;p1;p15;p30;p90: the market's own price over the same windows, to one decimal.
     """
+    change = row.get("priceChange") or {}
+    move = lambda key: f"{round(change[key], 1) + 0:+.1f}" if isinstance(change.get(key), (int, float)) and not isinstance(change.get(key), bool) else ""
+    price = f";{move('d1')};{move('d15')};{move('d30')};{move('d90')}" if "priceChange" in row else ""
     volume = row.get("volume")
     if not isinstance(volume, dict):
-        return "VOL(;;;;;;)"
+        return f"VOL(;;;;;;{price})"
     pct = lambda key: f"{round(volume[key]):+d}" if isinstance(volume.get(key), (int, float)) else ""
     side = {"with": "+", "against": "-"}.get((volume.get("signal") or {}).get("side"), "")
     return (f"VOL({pct('d1')};{pct('d15')};{pct('d30')};{pct('d90')};{volume.get('date') or ''};"
-            f"{volume.get('symbol') or ''};{side})")
+            f"{volume.get('symbol') or ''};{side}{price})")
 
 
 TONE = {"Bullish": "positive", "Bearish": "negative", "Long": "positive", "Short": "negative",
@@ -453,7 +591,13 @@ def _dollar_row(usd: dict[str, Any] | None) -> dict[str, Any] | None:
             "range": {"low": usd.get("low"), "high": usd.get("high"), "date": usd.get("rangeDate")} if has_range else {},
             "tick": usd.get("tick"), "trade": usd.get("trade"), "trend": usd.get("trend"), "research": usd.get("research"),
             "structure": usd.get("structure"), **({"volume": usd.get("volume")} if "volume" in usd else {}),
-            **({"zScore": usd.get("zScore")} if "zScore" in usd else {})}
+            **({"zScore": usd.get("zScore")} if "zScore" in usd else {}),
+            **({"priceChange": usd.get("priceChange")} if "priceChange" in usd else {})}
+
+
+def _forecast_row(row: dict[str, Any]) -> bool:
+    """CPI and GDP: read against a published forecast, with no price, range or setup."""
+    return row.get("id") in {"cpi", "gdp"}
 
 
 def _section_rows(board: dict[str, Any], rows: list[dict[str, Any]]) -> list[tuple[str, str, list[dict[str, Any]]]]:
@@ -469,21 +613,174 @@ def research_by_section(board: dict[str, Any]) -> dict[str, dict[str, Any]]:
     research = board.get("research")
     if not isinstance(research, dict):
         return {}
-    rows = [row for row in board.get("rows") or [] if isinstance(row, dict) and row.get("id") != "cpi"]
+    rows = [row for row in board.get("rows") or [] if isinstance(row, dict)]
     dollar = _dollar_row(board.get("usd"))
     blocks: dict[str, dict[str, Any]] = {}
+    shown_dollar = False
     for section_id, _label, members in _section_rows(board, rows):
-        if not members or section_id == "inflation":
+        if not members:
             continue
-        block = _research_block(board, ([dollar] if dollar and not blocks else []) + members)
+        # CPI and GDP carry the notes on inflation and on growth and jobs; the dollar row belongs to the priced sections.
+        lead = [dollar] if dollar and not shown_dollar and section_id not in FORECAST_SECTIONS else []
+        shown_dollar = shown_dollar or bool(lead)
+        block = _research_block(board, lead + members)
         if block:
             blocks[section_id] = {"section": section_id, "marketDate": research.get("marketDate"), **block}
     return blocks
 
 
+# Products a range or Trend names by id; the board's own feed times date their edition.
+PRODUCT_IDS = {"risk-ranges": "Risk Ranges", "crypto-quant": "Crypto Quant"}
+FEED_DATES = {"riskranges": "riskRanges", "cryptoquant": "cryptoQuant"}
+LEADING_PRODUCTS = ("riskranges", "cryptoquant")
+
+
+def _product_key(label: Any) -> str:
+    """One key per product however a feed spells it: "Macro Show" and "The Macro Show" are the same product."""
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"^the\s+", "", str(label or "").strip().lower()))
+
+
+class _CitedProducts:
+    """Every Hedgeye product the review draws on, recorded as each cell or research entry is written, so the
+    Sources line names exactly the products the body uses, each at the latest edition received: this market day's
+    when the board read it, even if it states no new Trade, otherwise the newest of an earlier day."""
+
+    def __init__(self, board: dict[str, Any]):
+        research = board.get("research") if isinstance(board.get("research"), dict) else {}
+        products = [item for item in research.get("products") or [] if isinstance(item, dict) and item.get("label")]
+        self.names = {_product_key(item["label"]): str(item["label"]) for item in products}
+        self.order = {_product_key(item["label"]): index for index, item in enumerate(products)}
+        self.published = {_product_key(item["label"]): item.get("publishedAt") for item in products}
+        self.latest = {_product_key(item["label"]): item.get("latestEdition") for item in products}
+        self.ids = {_product_key(item["label"]): item.get("key") for item in products if item.get("key")}
+        self.feeds = board.get("sources") or {}
+        self.cited: dict[str, dict[str, Any]] = {}
+
+    def cite(self, label: Any, when: Any = None) -> None:
+        name = str(label or "").strip()
+        key = _product_key(name)
+        # An Alpha Code line is named for its level; the product that printed it is cited on its own.
+        if not key or key == "research" or re.match(r"^Alpha Code\b", name):
+            return
+        item = self.cited.setdefault(key, {"name": self.names.get(key, name), "when": [], "seen": len(self.cited)})
+        if when:
+            item["when"].append(str(when))
+
+    def _published(self, key: str, item: dict[str, Any]) -> str | None:
+        """The latest edition received: the feed's own time for Risk Ranges and Crypto Quant."""
+        if self.feeds.get(FEED_DATES.get(key, "")):
+            return str(self.feeds[FEED_DATES[key]])
+        when = item["when"] + [str(known[key]) for known in (self.published, self.latest) if known.get(key)]
+        # Instants sort after a bare date on the same Pacific day.
+        stamp = lambda value: (_pacific_day(value), "T" in value, value)
+        return max(when, key=stamp) if when else None
+
+    def items(self) -> list[dict[str, Any]]:
+        """Each cited product once, in reading order, with its research product id and latest edition used."""
+        rank = lambda key: (LEADING_PRODUCTS.index(key) if key in LEADING_PRODUCTS else len(LEADING_PRODUCTS),
+                            self.order.get(key, len(self.order)), self.cited[key]["seen"])
+        return [{"key": key, "id": self.ids.get(key) or re.sub(r"[^a-z0-9]+", "-", self.cited[key]["name"].lower()).strip("-"),
+                 "label": self.cited[key]["name"], "publishedAt": self._published(key, self.cited[key])}
+                for key in sorted(self.cited, key=rank)]
+
+    def named(self) -> list[str]:
+        return [item["label"] + (f" {_pacific_zoned(item['publishedAt'])}" if item["publishedAt"] else "")
+                for item in self.items()]
+
+
+def _pacific_day(value: Any) -> str:
+    text = str(value or "")
+    if not re.match(r"^\d{4}-\d{2}-\d{2}T", text):
+        return text[:10]
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(PACIFIC).date().isoformat()
+    except ValueError:
+        return text[:10]
+
+
+def _cite_row(cited: _CitedProducts, row: dict[str, Any]) -> None:
+    """The products one market row's cells name: its range and Trend, its Trade, and any Alpha Code."""
+    trade, risk_range = (row.get(key) or {} for key in ("trade", "range"))
+    drawn = all(isinstance(risk_range.get(key), (int, float)) for key in ("low", "high"))
+    if drawn or row.get("trend"):
+        cited.cite(PRODUCT_IDS.get(risk_range.get("product"), "Risk Ranges"), risk_range.get("date"))
+    cited.cite(trade.get("source"), trade.get("publishedAt") or trade.get("date"))
+    for broken in (row.get("alphaBreaks") or {}).values():
+        if isinstance(broken, dict):
+            # The line's product is cited; "since" is when price crossed it, not when it was published.
+            cited.cite(broken.get("productLabel"))
+            published = broken.get("published") or {}
+            cited.cite(published.get("source"), published.get("publishedAt") or published.get("date"))
+    code = _alpha_code(row) if drawn else None
+    if code:
+        label = code.get("productLabel")
+        cited.cite(label, code.get("publishedAt") or cited.published.get(_product_key(label)))
+
+
+def _cited(board: dict[str, Any]) -> _CitedProducts:
+    """What the rendered review draws on: every market row it lays out (the US Dollar first in each section) and
+    every research entry it prints. The report's Sources line and the Sources panel both read this."""
+    cited = _CitedProducts(board)
+    rows = [row for row in board.get("rows") or [] if isinstance(row, dict) and not _forecast_row(row)]
+    dollar = _dollar_row(board.get("usd"))
+    for section_id, _label, members in _section_rows(board, rows):
+        if members and section_id not in FORECAST_SECTIONS:
+            for row in ([dollar] if dollar else []) + members:
+                _cite_row(cited, row)
+    if isinstance(board.get("research"), dict):
+        for block in research_by_section(board).values():
+            for market in block["markets"]:
+                for entry in market["entries"]:
+                    cited.cite(entry.get("product"), cited.published.get(_product_key(entry.get("product"))))
+    return cited
+
+
+def cited_products(board: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every Hedgeye product the review cites: id, label and the latest edition read (an instant or a date)."""
+    return _cited(board).items() if isinstance(board, dict) else []
+
+
+def _lines_block(members: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Each market's Kalshi line monitor (gate, graded lines, held lines), passed through for the report to fold."""
+    markets = []
+    for row in members:
+        if not isinstance(row.get("kalshiLines"), dict):
+            continue
+        levels = _curve_levels(row)
+        markets.append({**row["kalshiLines"], "levels": levels} if levels else row["kalshiLines"])
+    return {"markets": markets} if markets else None
+
+
+def _curve_levels(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The levels the settlement curve marks: the Alpha Code, and the Risk Range when it is on the price Kalshi settles on
+    (not a related instrument's range, such as COMPQ for the Nasdaq-100)."""
+    number = lambda value: value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    levels: dict[str, Any] = {}
+    risk_range = row.get("range") or {}
+    low, high = number(risk_range.get("low")), number(risk_range.get("high"))
+    if low is not None and high is not None and high > low and not row.get("rangePrice") \
+            and risk_range.get("fit") != "related-only":
+        levels.update({"rangeLow": low, "rangeHigh": high})
+        # A range whose top is above the all-time high draws that line blue.
+        if ((row.get("structure") or {}).get("allTimeHigh") or {}).get("rangeTopAbove"):
+            levels["rangeHighAth"] = True
+    code = _alpha_code(row) or {}
+    for key in ("trade", "trend"):
+        if number(code.get(key)) is not None:
+            levels[key] = code[key]
+    if "trade" in levels or "trend" in levels:
+        levels["approximate"] = bool(code.get("approximate"))
+    return levels or None
+
+
+def _fenced(kind: str, value: dict[str, Any]) -> list[str]:
+    return [f"```{kind}", json.dumps(value, ensure_ascii=False, separators=(",", ":")), "```", ""]
+
+
 def render_setup_board(board: dict[str, Any]) -> str:
     rows = [row for row in board.get("rows") or [] if isinstance(row, dict)]
-    priced = [row for row in rows if row.get("id") != "cpi"]
+    cited = _cited(board)
+    priced = [row for row in rows if not _forecast_row(row)]
     sources = board.get("sources") or {}
     # Boards captured with the morning's products carry Alpha Codes in the range cell and a research block.
     with_research = isinstance(board.get("research"), dict)
@@ -496,74 +793,112 @@ def render_setup_board(board: dict[str, Any]) -> str:
     market_date = board.get("marketDate") or str(board.get("asOf") or "")[:10]
     lines = []
     for section_id, label, members in _section_rows(board, rows):
-        if not members:
+        # GDP with no quarter listed has nothing to show, so its section is left out.
+        if not members or (section_id == "growth" and not any(member.get("forecasts") for member in members)):
             continue
         lines += [f"## {label}", ""]
-        if section_id == "inflation":
-            for cpi in members:
-                # Every published nowcast month from the current release on; older captures carry one forecast.
-                forecasts = cpi.get("forecasts") or [{**(cpi.get("forecast") or {}),
-                                                      "eventTicker": ((cpi.get("events") or [{}])[0]).get("eventTicker")}]
-                with_consensus = any("consensus" in forecast for forecast in forecasts)
-                rows = []
+        if section_id in FORECAST_SECTIONS:
+            # CPI and GDP each get their own table: the market, then the month or quarter the forecast tracks.
+            with_consensus = any("consensus" in forecast for member in members for forecast in member.get("forecasts") or [])
+            rows = []
+            for member in members:
+                # Every published forecast period from the current release on; older captures carry one CPI forecast.
+                forecasts = member.get("forecasts") or ([] if member.get("id") == "gdp" else [
+                    {**(member.get("forecast") or {}), "eventTicker": ((member.get("events") or [{}])[0]).get("eventTicker")}])
                 for forecast in forecasts:
+                    quarter = re.match(r"^(\d{4})-Q([1-4])$", str(forecast.get("reportQuarter") or ""))
                     month = re.match(r"^(\d{4})-(\d{2})$", str(forecast.get("reportMonth") or ""))
                     coded = re.search(r"-(\d{2})([A-Z]{3})$", str(forecast.get("eventTicker") or ""))
-                    label = (f"{MONTHS[int(month[2]) - 1]} {month[1]}" if month
-                             else f"{MONTHS[MONTH_CODES[coded[2]] - 1]} 20{coded[1]}" if coded and coded[2] in MONTH_CODES else NA)
+                    period = (f"Q{quarter[2]} {quarter[1]}" if quarter else f"{MONTHS[int(month[2]) - 1]} {month[1]}" if month
+                              else f"{MONTHS[MONTH_CODES[coded[2]] - 1]} 20{coded[1]}" if coded and coded[2] in MONTH_CODES else NA)
                     published = _pacific_zoned(forecast.get("publishedAt"))
                     # Boards captured with the survey consensus show it where older ones named the Kalshi contract.
                     second = (_number(forecast.get("consensus"), percent=True) if isinstance(forecast.get("consensus"), (int, float)) else NA
                               ) if with_consensus else (
                         _event_label({"eventTicker": forecast.get("eventTicker")}) if forecast.get("eventTicker") else NA)
-                    rows.append([f"{cpi.get('label') or 'CPI YoY'} · {label}", second,
-                                 *(_number(forecast.get(key), percent=True) if forecast.get("available") else NA
+                    # GDP prints one figure per quarter, so its Low and High read N/A.
+                    rows.append([str(member.get("label") or "CPI YoY"), period, second,
+                                 *(_number(forecast.get(key), percent=True)
+                                   if forecast.get("available") and isinstance(forecast.get(key), (int, float)) else NA
                                    for key in ("lower", "base", "upper")),
                                  published if published != DASH else NA])
-                lines += _table(["Market", "Consensus" if with_consensus else "Kalshi", "Low", "Base", "High", "Published"], rows)
+            if rows:
+                lines += _table(["Market", "Period", "Consensus" if with_consensus else "Kalshi", "Low", "Base", "High", "Published"], rows)
+            if held := _lines_block(members):
+                lines += _fenced("analyst-lines", held)
+            # What the morning's products say about inflation (CPI) or growth and jobs (GDP).
+            if block := research_blocks.get(section_id):
+                lines += _fenced("analyst-research", block)
             continue
         drivers = _driver_block(board, members, label)
-        if drivers["volatility"] or drivers.get("correlations"):
+        if drivers["volatility"] or drivers.get("correlations") or drivers.get("moves"):
             lines += ["```analyst-drivers", json.dumps(drivers, ensure_ascii=False, separators=(",", ":")), "```", ""]
         table = []
         dollar = _dollar_row(board.get("usd"))
         for row in ([dollar] if dollar else []) + members:
             price, tick, trade, risk_range = (row.get(key) or {} for key in ("price", "tick", "trade", "range"))
             trend_product = "Crypto Quant" if risk_range.get("product") == "crypto-quant" else "Risk Ranges"
-            table.append([_market_cell(row), _bias_cell(tick.get("direction")), _bias_cell(trade.get("direction")),
-                          _bias_cell(row.get("trend")), *([_volume_cell(row)] if with_volume else []), _range_cell(row),
+            breaks = row.get("alphaBreaks") or {}
+            trend_break = breaks.get("trend")
+            table.append([_market_cell(row), _bias_cell(tick.get("direction")), _bias_cell(trade.get("direction"), breaks.get("trade"), "Trade"),
+                          _bias_cell(row.get("trend"), trend_break, "Trend"), *([_volume_cell(row)] if with_volume else []), _range_cell(row),
                           *([_structure_cell(row)] if sessions else []),
                           _as_of_cell(price.get("asOf"), [
                               (tick.get("date"), f"HedgAI {tick.get('ticker') or ''}".strip() if tick else None),
-                              (trade.get("date"), trade.get("source")),
-                              (risk_range.get("date") if row.get("trend") else None, trend_product if row.get("trend") else None)],
+                              # A Trade stated on a stand-in (QQQ for the Nasdaq-100) names it, as the Tick does.
+                              (trade.get("date"), f"{trade.get('source') or ''} {trade.get('ticker') or ''}".strip()
+                               if trade.get("proxy") else trade.get("source")),
+                              (_eastern_date(trend_break.get("since")), f"Alpha Code {_number(trend_break.get('level'))}") if trend_break
+                              else (risk_range.get("date") if row.get("trend") else None, trend_product if row.get("trend") else None)],
                               market_date)])
         lines += _table(["Market", "Tick", "Trade", "Trend", *(["Volume"] if with_volume else []), "Price and Risk Range",
                          *(["Structure"] if sessions else []), "Status"], table)
+        # Only a withheld price is noted under the table; the explanatory proxy, inverse-Tick and
+        # Kalshi-rule footnotes were removed at Tim's request (2026-11-16).
         notes = []
-        for row in members:
-            if row.get("rangePrice") and row.get("range"):
-                notes.append(f"{row['label']} {_number((row.get('price') or {}).get('value'))}; its bar shows the "
-                             f"{row['range'].get('ticker')} range and {row['rangePrice'].get('label')} price.")
         for row in members:
             if rejected := row.get("priceRejected"):
                 notes.append(f"{row['label']} price withheld: {rejected.get('symbol')} returned "
                              f"{_number(rejected.get('value'))}, inconsistent with its Risk Range.")
-        inverse = [f"{row['label']} ({row['tick']['ticker']})" for row in members if (row.get("tick") or {}).get("inverse")]
-        if inverse:
-            notes.append("Tick for " + ", ".join(inverse) + " is a Treasury price ETF signal, read inversely as a yield direction.")
-        if section_id == "rates":
-            notes.append("Kalshi yield contracts pay if the daily Treasury yield reaches the line on any business day this month.")
+            roll = row.get("roll") or {}
+            if roll.get("mismatch"):
+                ranged, trading = roll.get("range") or {}, roll.get("trading") or {}
+                gap = roll.get("gapPct")
+                gap = f", {gap:+.1f}%" if isinstance(gap, (int, float)) and not isinstance(gap, bool) else ""
+                subject = "Kalshi's lines centre on" if roll.get("source") == "kalshi" else "the price is"
+                notes.append(f"**{row['label']} contract mismatch:** the Risk Range is on the {ranged.get('month')} contract "
+                             f"({_number(ranged.get('price'))}); {subject} the {trading.get('month')} contract "
+                             f"({_number(trading.get('price'))}{gap}). The {trading.get('month')} price is shown without a range position; no setup "
+                             f"until the range moves to {trading.get('month')}.")
         if notes:
             lines += [" ".join(notes), ""]
+        # Boards captured with the line monitor fold each market's Kalshi lines under its section's table.
+        if monitor := _lines_block(members):
+            lines += _fenced("analyst-lines", monitor)
+        # Boards captured with sizing show each setup's position and line split under its section's table.
+        sizing = _sizing_block(members)
+        if sizing:
+            lines += ["```analyst-sizing", json.dumps(sizing, ensure_ascii=False, separators=(",", ":")), "```", ""]
         block = research_blocks.get(section_id)
         if block:
             lines += ["```analyst-research", json.dumps(block, ensure_ascii=False, separators=(",", ":")), "```", ""]
 
+    # Boards captured with the Kalshi positions end with the whole book.
+    if isinstance(board.get("kalshiBook"), dict):
+        lines += ["## Account", "", *_fenced("analyst-kalshi-book", board["kalshiBook"])]
+    # Boards captured with the paper ledger say how the sized tickets have done so far.
+    paper = board.get("paper")
+    if isinstance(paper, dict) and paper.get("tickets"):
+        settled, opened = paper.get("settled") or 0, paper.get("open") or 0
+        result = (f"{settled} settled, {paper.get('wonTickets') or 0} won, {paper['returnOnStake'] * 100:+.1f}% on stake after fees"
+                  if settled and isinstance(paper.get("returnOnStake"), (int, float)) else "none settled yet")
+        lines += [f"Paper tickets: {result}" + (f"; {opened} open." if opened else "."), ""]
+    # Hedgeye products as the body cites them, then the CPI publications and the market data feeds.
     dated = [(label, _pacific_zoned(sources.get(key))) for key, label in (
-        ("riskRanges", "Risk Ranges"), ("cryptoQuant", "Crypto Quant"), ("inflationNowcast", "Inflation Nowcast"),
-        ("cpiConsensus", "Trading Economics CPI consensus"))]
-    named = [f"{label} {date}" for label, date in dated if date != DASH] + ["HedgAI Signals", "Cboe volatility indices", "Kalshi"]
+        ("inflationNowcast", "Inflation Nowcast"), ("cpiConsensus", "Trading Economics CPI consensus"),
+        ("gdpOutlook", str(sources.get("gdpOutlookLabel") or "Hedgeye GDP outlook")))]
+    named = (cited.named() + [f"{label} {date}" for label, date in dated if date != DASH]
+             + ["HedgAI Signals", "Cboe volatility indices", "Kalshi"])
     lines += ["Sources: " + ", ".join(named), ""]
     if with_research:
         products = board["research"].get("products") or []

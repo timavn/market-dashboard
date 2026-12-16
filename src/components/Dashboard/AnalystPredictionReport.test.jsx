@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ReactMarkdown from 'react-markdown';
-import AnalystPredictionReport from './AnalystPredictionReport';
+import AnalystPredictionReport, { BoardLinesContext, boardLines } from './AnalystPredictionReport';
 import { remarkAnalystProcessColors } from './analystProcessColors';
 import { analystWorkspaceApi } from '../../services/analyst/analystClient';
 import { findQuote } from './AnalystSourceEmail';
@@ -61,6 +61,16 @@ test('saved review puts dates in reading tables, keeps footer sources, and enabl
   expect(props.children.trim()).toMatch(/Sources: \[Source\]\(https:\/\/example.com\/report\)$/);
   expect(props.children).not.toContain('review-date://');
   expect(props.remarkPlugins).toContainEqual([remarkAnalystProcessColors, { reviewKind: 'prediction-markets-review' }]);
+});
+
+test('saved boards drop the proxy-range, inverse-Tick and Kalshi-rule footnotes but keep a withheld price', () => {
+  const markdown = ['## Rates', '',
+    'Tick for UST 2Y (SHY), UST 10Y (UST) is a Treasury price ETF signal, read inversely as a yield direction. Kalshi yield contracts pay if the daily Treasury yield reaches the line on any business day this month.', '',
+    '## Indices', '',
+    'Gold price withheld: GC=F returned 1, inconsistent with its Risk Range. Nasdaq-100 27,493; its bar shows the COMPQ range and Nasdaq Composite price.', ''].join('\n');
+  const { container } = render(<AnalystPredictionReport messageId="m" markdown={markdown} citations={[]} />);
+  expect(container).not.toHaveTextContent(/read inversely|reaches the line|its bar shows/);
+  expect(container).toHaveTextContent('Gold price withheld: GC=F returned 1, inconsistent with its Risk Range.');
 });
 
 test('research tables use bordered table layout with a final date column and full-name tooltips', () => {
@@ -194,6 +204,17 @@ test('bias cells stack direction, date and product; missing readings read N/A', 
   expect(trend.firstChild).toHaveClass('analyst-process--negative');
   expect([...market.children].map(span => span.textContent)).toEqual(['Nasdaq-100', 'COMPQ range']);
   expect(container).not.toHaveTextContent(/BIAS\(|MKT\(/);
+});
+
+test('a Neutral read from a broken Alpha Code line explains itself in the tooltip only', () => {
+  ReactMarkdown.renderSpy.mockClear();
+  render(<AnalystPredictionReport markdown="## Oil" />);
+  const { td: Cell } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
+  const value = 'BIAS(Neutral;;;Below the Top 3 Things Trade line 97 since Nov 2 08:22 · The Call Bullish Oct 21 reads Neutral until reclaimed)';
+  const { container } = render(<table><tbody><tr><Cell node={{ children: [{ type: 'text', value }] }}>{value}</Cell></tr></tbody></table>);
+  const trade = container.querySelector('td');
+  expect([...trade.children].map(span => span.textContent)).toEqual(['Neutral']);
+  expect(trade).toHaveAttribute('title', 'Neutral · Below the Top 3 Things Trade line 97 since Nov 2 08:22 · The Call Bullish Oct 21 reads Neutral until reclaimed');
 });
 
 test('boards with price history stack the 20-session Z-score under the market name', () => {
@@ -429,10 +450,12 @@ test('CPI nowcast reads Low · Base · High, Low red and High green on the value
   ReactMarkdown.renderSpy.mockClear();
   render(<AnalystPredictionReport markdown={markdown} />);
   // Saved reports titled the first column "Nowcast low".
-  expect(ReactMarkdown.renderSpy.mock.calls[0][0].children).toContain('| Market | Kalshi | Low | Base | High | Published |');
+  // Saved reports also named the month after the market; it now has its own Period column.
+  expect(ReactMarkdown.renderSpy.mock.calls[0][0].children).toContain(['| Market | Period | Kalshi | Low | Base | High | Published |',
+    '| --- | --- | --- | --- | --- | --- | --- |', '| CPI YoY | Oct 2026 | N/A | 3.77% | 3.88% | 3.99% | Oct 16 13:11 PDT |'].join('\n'));
   const { td: Cell, table: Table } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
   const cell = value => <Cell node={{ children: [{ type: 'text', value }] }}>{value}</Cell>;
-  const headers = ['Market', 'Kalshi', 'Low', 'Base', 'High', 'Published'];
+  const headers = ['Market', 'Period', 'Kalshi', 'Low', 'Base', 'High', 'Published'];
   const node = { children: [{ tagName: 'thead', children: [{ tagName: 'tr', children: headers.map(value => ({ tagName: 'th', children: [{ type: 'text', value }] })) }] }] };
   const { container } = render(<Table node={node}><tbody><tr>{cell('CPI')}{cell('N/A')}{cell('3.77%')}</tr></tbody></Table>);
   expect(container.querySelector('.analyst-table-frame')).toHaveClass('is-nowcast');
@@ -465,8 +488,8 @@ test('volume draws under Tick, Trade and Trend as one shaded cell per window, an
   expect(volume.colSpan).toBe(3);
   expect([...volume.querySelectorAll('.analyst-prediction-volume__window')].map(cell => cell.textContent))
     .toEqual(['1D+54%', '15D+35%', '30D+35%', '90D+8%']);
-  // A saved board without the Trend side leaves the windows uncolored.
-  expect(volume.querySelector('.analyst-prediction-volume__window')).toHaveClass('analyst-prediction-volume__window', { exact: true });
+  // A saved board without the Trend side still reads each number by its sign.
+  expect(volume.querySelector('.analyst-prediction-volume__window')).toHaveClass('analyst-prediction-volume__window', 'is-on', { exact: true });
   expect(volume).toHaveAttribute('title', 'IBIT volume on 2026-10-21 vs the prior session and its 15-, 30- and 90-day averages');
   // A saved board without the day's direction shows AV with the plain outline when it isn't against the Trend.
   expect(within(top).getByText('AV', { selector: '.analyst-prediction-structure-move' })).toHaveClass('analyst-prediction-structure-move', { exact: true });
@@ -489,21 +512,36 @@ test('the Z column joins Tick, Trade and Trend on top, each over one volume wind
     <tbody><Row node={rowNode}>{rowNode.children.map((node, index) => <Cell key={index} node={node}>{values[index]}</Cell>)}</Row></tbody>
   </Table>);
   expect(container.querySelector('.analyst-table-frame')).toHaveClass('has-z');
-  expect(container.querySelectorAll('col')).toHaveLength(8);
-  const [top, under] = container.querySelectorAll('tbody tr');
-  // Market and the cells after Trend run the full height; Z, Tick, Trade and Trend take the top half.
-  expect([...top.children].map(cell => [cell.className, cell.rowSpan])).toEqual([['', 2], ['analyst-prediction-z-cell', 1],
+  expect(container.querySelector('.analyst-table-frame')).toHaveClass('has-row-labels');
+  // A label column after Market names each row.
+  expect(container.querySelectorAll('col')).toHaveLength(9);
+  expect([...container.querySelectorAll('th')].map(th => th.textContent)).toEqual(['Market', '', 'Z', 'Tick', 'Trade', 'Trend', 'Price and Risk Range', 'Structure', 'Status']);
+  const [top, keys, under] = container.querySelectorAll('tbody tr');
+  expect(container.querySelectorAll('tbody tr')).toHaveLength(3);
+  // Market and the cells after Trend run the full height; Signal, Z, Tick, Trade and Trend take the top row.
+  expect([...top.children].map(cell => [cell.className, cell.rowSpan])).toEqual([['', 3], ['analyst-prediction-row-label', 1], ['analyst-prediction-z-cell', 1],
     ['analyst-prediction-bias-cell', 1], ['analyst-prediction-bias-cell', 1], ['analyst-prediction-bias-cell', 1],
-    ['analyst-prediction-range-cell', 2], ['analyst-prediction-structure-cell', 2], ['analyst-prediction-as-of-cell', 2]]);
-  const z = top.children[1];
+    ['analyst-prediction-range-cell', 3], ['analyst-prediction-structure-cell', 3], ['analyst-prediction-as-of-cell', 3]]);
+  expect(top.children[1]).toHaveTextContent(/^Signal$/);
+  const z = top.children[2];
   expect(z).toHaveTextContent(/^−2\.3$/);
   expect(z).toHaveAttribute('title', 'Z-score -2.3 vs. the prior 20 daily closes');
   expect(z.querySelector('.analyst-prediction-z--stretched')).toHaveTextContent('−2.3');
-  // One volume window to a cell, under Z, Tick, Trade and Trend.
+  // The window keys, then one volume reading to a cell, under Z, Tick, Trade and Trend.
+  expect([...keys.children].map(cell => cell.textContent)).toEqual(['', '1D', '15D', '30D', '90D']);
   expect([...under.children].map(cell => [cell.className, cell.colSpan, cell.textContent])).toEqual([
-    ['analyst-prediction-volume-cell is-window', 1, '1D−36%'], ['analyst-prediction-volume-cell is-window', 1, '15D−31%'],
-    ['analyst-prediction-volume-cell is-window', 1, '30D−30%'], ['analyst-prediction-volume-cell is-window', 1, '90D−33%']]);
-  expect(under.children[0]).toHaveAttribute('title', 'USO volume on 2026-10-27 vs the prior session and its 15-, 30- and 90-day averages');
+    ['analyst-prediction-row-label', 1, 'Volume'],
+    ['analyst-prediction-volume-cell is-window', 1, '−36%'], ['analyst-prediction-volume-cell is-window', 1, '−31%'],
+    ['analyst-prediction-volume-cell is-window', 1, '−30%'], ['analyst-prediction-volume-cell is-window', 1, '−33%']]);
+  expect(under.children[1]).toHaveAttribute('title', 'USO volume on 2026-10-27 vs the prior session and its 15-, 30- and 90-day averages');
+  // With price changes on the board, a Price row sits between the keys and Volume.
+  const pricedNode = { tagName: 'tr', children: values.map((value, index) => ({ tagName: 'td', children: [text(index === 5 ? 'VOL(-36;-31;-30;-33;2026-10-27;USO;;+0.3;-2.1;;+11.0)' : value)] })) };
+  const priced = render(<table><tbody><Row node={pricedNode}>{pricedNode.children.map((node, index) => <Cell key={index} node={node}>x</Cell>)}</Row></tbody></table>).container;
+  expect([...priced.querySelectorAll('tbody tr')].map(row => [...row.children].filter(cell => !cell.rowSpan || cell.rowSpan === 1).map(cell => cell.textContent)).slice(1)).toEqual([
+    ['', '1D', '15D', '30D', '90D'], ['Price', '+0.3%', '−2.1%', 'N/A', '+11.0%'], ['Volume', '−36%', '−31%', '−30%', '−33%']]);
+  expect(priced.querySelector('tbody tr td').rowSpan).toBe(4);
+  expect([...priced.querySelectorAll('.analyst-prediction-volume__price')].map(price => price.className.replace('analyst-prediction-volume__price', '').trim()))
+    .toEqual(['is-on', 'is-against', '', 'is-on']);
   expect(container).not.toHaveTextContent(/Z\(|VOL\(/);
 });
 
@@ -534,23 +572,36 @@ test('an unavailable volume reads N/A in each window, and saved boards title As 
   const { td: Cell } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
   const { container } = render(<table><tbody><tr><Cell node={{ children: [{ type: 'text', value: 'VOL(;;;-12;;)' }] }} /></tr></tbody></table>);
   expect([...container.querySelectorAll('.analyst-prediction-volume__value')].map(cell => cell.textContent)).toEqual(['N/A', 'N/A', 'N/A', '−12%']);
-  expect(container.querySelectorAll('.is-on, .is-against')).toHaveLength(0);
+  // N/A stays plain; a number reads by its own sign.
+  expect([...container.querySelectorAll('.analyst-prediction-volume__window')].map(window => window.className.replace('analyst-prediction-volume__window', '').trim()))
+    .toEqual(['', '', '', 'is-against']);
 });
 
 test.each([
-  // A pullback against the Trend: lighter is the setup (green), heavier a warning (red).
-  ['-', ['is-on', 'is-against', 'is-on', ''], 'Against the Trend: lighter volume reads green, heavier red'],
-  // A move with the Trend: heavier confirms (green), lighter says nothing.
-  ['+', ['', 'is-on', '', ''], 'With the Trend: heavier volume reads green'],
-])('volume windows on a day %s the Trend read green when good for its side and red when bad', (side, tones, sentence) => {
+  ['-', 'Day against the Trend'],
+  ['+', 'Day with the Trend'],
+  ['', 'averages'],
+])('volume windows read green when up and red when down on a day %s the Trend', (side, sentence) => {
   ReactMarkdown.renderSpy.mockClear();
   render(<AnalystPredictionReport markdown="## Metals" />);
   const { td: Cell } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
   const value = `VOL(-12;+8;-30;0;2026-10-27;GLD;${side})`;
   const { container } = render(<table><tbody><tr><Cell node={{ children: [{ type: 'text', value }] }} /></tr></tbody></table>);
+  // The Trend never changes a number's color: positive green, negative red, zero plain.
   expect([...container.querySelectorAll('.analyst-prediction-volume__window')].map(window => window.className.replace('analyst-prediction-volume__window', '').trim()))
-    .toEqual(tones);
+    .toEqual(['is-against', 'is-on', 'is-against', '']);
   expect(container.querySelector('td').title).toContain(sentence);
+});
+
+test('a board with price changes draws a price row above the volume in each window', () => {
+  ReactMarkdown.renderSpy.mockClear();
+  render(<AnalystPredictionReport markdown="## Metals" />);
+  const { td: Cell } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
+  const { container } = render(<table><tbody><tr><Cell node={{ children: [{ type: 'text', value: 'VOL(-12;+8;-30;0;2026-10-27;GLD;;+0.3;-2.1;;+11.0)' }] }} /></tr></tbody></table>);
+  const windows = [...container.querySelectorAll('.analyst-prediction-volume__window')].map(window => [...window.children].map(line => line.textContent));
+  expect(windows).toEqual([['1D', '+0.3%', '−12%'], ['15D', '−2.1%', '+8%'], ['30D', 'N/A', '−30%'], ['90D', '+11.0%', '0%']]);
+  expect([...container.querySelectorAll('.analyst-prediction-volume__price')].map(price => price.className.replace('analyst-prediction-volume__price', '').trim()))
+    .toEqual(['is-on', 'is-against', '', 'is-on']);
 });
 
 test('a research Source opens the product\'s own email at the quoted line, and the line alone without one', async () => {
@@ -652,4 +703,49 @@ test('a market whose only mention reads under another market is Not mentioned, i
   render(<Pre node={node}><code>ignored</code></Pre>);
   const rows = within(screen.getByRole('region', { name: 'Morning research' })).getAllByRole('row').map(row => [...row.cells].map(cell => cell.textContent));
   expect(rows.slice(1)).toEqual([['Palladium', 'Not mentioned'], ['Copper', 'Not mentioned']]);
+});
+
+describe('Kalshi lines open from the board rows', () => {
+  const ladder = [[84, 0.97], [86, 0.86], [88, 0.6], [90, 0.3], [92, 0.1], [94, 0.03]];
+  const wti = { id: 'wti', market: 'WTI', event: 'KXWTI-26NOV1614', held: [], open: false, shade: 'SHORT',
+    summary: { price: 88.5, centre: 88.6, unit: null, closeTime: '2026-11-16T19:30:00Z' },
+    lines: { side: null, lines: ladder.map(([strike, odds]) => ({ ticker: `T${strike}`, strike, subtitle: `Above $${strike}`, kalshiOdds: odds })) } };
+  const brent = { ...wti, id: 'brent', market: 'Brent', shade: null };
+  const fence = '```';
+  const block = `${fence}analyst-lines\n${JSON.stringify({ markets: [wti, brent] })}\n${fence}`;
+
+  it('claims only the markets a setup board or the CPI nowcast lists, not the research table', () => {
+    const markdown = ['## Oil', '| Market | Z | Tick | Price and Risk Range |', '| --- | --- | --- | --- |', '| WTI | Z(-1) | BIAS(Neutral;;) | RR(82;93;88;2;) |',
+      '', '| Market | Product | Context |', '| --- | --- | --- |', '| Brent | The Call | Oil weak |', '', block,
+      '## Rates', '| Market | Consensus | Low | Base | High | Published |', '| --- | --- | --- | --- | --- | --- |', '| CPI YoY · Nov 2026 | N/A | 3.6% | 3.7% | 3.8% | Nov 10 |'].join('\n');
+    expect([...boardLines(markdown).markets.keys()]).toEqual(['WTI']);
+    const cpi = { ...wti, id: 'cpi', market: 'CPI YoY' };
+    expect([...boardLines(`${markdown}\n\n${fence}analyst-lines\n${JSON.stringify({ markets: [cpi] })}\n${fence}`).markets.keys()]).toEqual(['WTI', 'CPI YoY']);
+  });
+
+  it('keeps the setup shading on the market cell and draws no order book or curve, on the row or from the lines block', () => {
+    ReactMarkdown.renderSpy.mockClear();
+    render(<AnalystPredictionReport markdown="## Oil" />);
+    const { td: Cell, tr: Row, table: Table, pre: Pre } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
+    const text = value => ({ type: 'text', value });
+    const headers = ['Market', 'Z', 'Tick', 'Price and Risk Range'];
+    const values = ['WTI', 'Z(-1)', 'BIAS(Neutral;;)', 'RR(82;93;88;2;)'];
+    const headNode = { tagName: 'tr', children: headers.map(value => ({ tagName: 'th', children: [text(value)] })) };
+    const rowNode = { tagName: 'tr', children: values.map(value => ({ tagName: 'td', children: [text(value)] })) };
+    const table = { children: [{ tagName: 'thead', children: [headNode] }, { tagName: 'tbody', children: [rowNode] }] };
+    const board = { markets: new Map([['WTI', wti]]) };
+    const { container } = render(<BoardLinesContext.Provider value={board}><Table node={table}>
+      <thead><Row node={headNode}>{headers.map(value => <th key={value}>{value}</th>)}</Row></thead>
+      <tbody><Row node={rowNode}>{rowNode.children.map((node, index) => <Cell key={index} node={node}>{values[index]}</Cell>)}</Row></tbody>
+    </Table></BoardLinesContext.Provider>);
+    const cell = container.querySelector('td.analyst-board-market');
+    expect(cell).toHaveClass('is-shade-short');
+    expect(cell).toHaveTextContent(/^WTI$/);
+    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+
+    const code = { tagName: 'code', properties: { className: ['language-analyst-lines'] }, children: [text(JSON.stringify({ markets: [wti, brent] }))] };
+    const { container: none } = render(<BoardLinesContext.Provider value={board}><Pre node={{ children: [code] }} /></BoardLinesContext.Provider>);
+    expect(none).toBeEmptyDOMElement();
+  });
 });

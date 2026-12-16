@@ -48,16 +48,13 @@ test('a withheld price draws the range without a dot or price', () => {
   const container = draw('RR(4100;4224;;0;)');
   expect(container.querySelector('.analyst-range-bar__dot')).toBeNull();
   expect(container.querySelector('.analyst-range-bar__price')).toBeNull();
-  expect(container.querySelector('.analyst-range-bar__position')).toHaveTextContent('—');
+  expect(container.querySelector('.analyst-range-bar__position')).toBeNull();
 });
 
-test('the position reads green from 66%, red at 33% and below, ink between', () => {
-  const tone = token => draw(token).querySelector('.analyst-range-bar__position').className;
-  expect(tone('RR(0;100;66;0;)')).toContain('is-top');
-  expect(tone('RR(0;100;65;0;)')).toContain('is-middle');
-  expect(tone('RR(0;100;34;0;)')).toContain('is-middle');
-  expect(tone('RR(0;100;33;0;)')).toContain('is-bottom');
-  expect(tone('RR(0;100;;0;)')).toBe('analyst-range-bar__position');
+test('the position percent is not drawn beside the bar; it stays in the tooltip', () => {
+  const container = draw('RR(0;100;66;0;)');
+  expect(container.querySelector('.analyst-range-bar__position')).toBeNull();
+  expect(screen.getByRole('img').getAttribute('aria-label')).toMatch(/· 66%$/);
 });
 
 test('the Alpha Code reads AC Trade/Trend in the bottom-left corner, AC N/A without one, with black dots at its levels inside the range', () => {
@@ -79,4 +76,14 @@ test('the Alpha Code reads AC Trade/Trend in the bottom-left corner, AC N/A with
     expect(draw(token).querySelector('.analyst-range-bar__alpha-code')).toHaveTextContent('AC : N/A');
     expect(draw(token).querySelector('.analyst-range-bar__alpha-code')).toHaveClass('is-na');
   }
+});
+
+test('a price on another contract month than the range keeps the blue dot, with no position', () => {
+  expect(parsePredictionRange('RR(3.01;3.40;3.65;2;;@roll)')).toEqual({ low: 3.01, high: 3.4, price: 3.65, decimals: 2, unit: '', offContract: true });
+  expect(parsePredictionRange('RR(87.00;96.00;87.97;2;;92;;0;1;Early Look;@roll)').alphaCode.product).toBe('Early Look');
+  const container = draw('RR(3.01;3.40;3.65;2;;@roll)');
+  expect(container.querySelector('.analyst-range-bar__price--above')).toHaveTextContent('3.65');
+  expect(container.querySelector('.analyst-range-bar__dot')).toHaveClass('is-off');
+  expect(container.querySelector('.analyst-range-bar__position')).toBeNull();
+  expect(screen.getByRole('img').getAttribute('aria-label')).toMatch(/^Price 3\.65 \(contract month trading/);
 });

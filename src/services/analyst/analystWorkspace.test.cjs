@@ -1481,7 +1481,7 @@ test('market close and restarted workers keep scheduled captures out of conversa
  };
  const {workspace,api}=await fixture(t,external);
  const daily=attachDailyWorkflow({workspace,request:reviewTransport(external),now:()=>observed});
- for(const time of ['19:55:00Z','20:05:00Z','20:29:59Z','20:30:00Z','21:00:00Z']){
+ for(const time of ['19:55:00Z','20:04:59Z','20:05:00Z','20:30:00Z','21:00:00Z']){
   observed=new Date(`${date}T${time}`);
   await daily.tick();await daily.tick();
  }
@@ -1491,7 +1491,7 @@ test('market close and restarted workers keep scheduled captures out of conversa
  const capture=await api('/automation/portfolio-close');
  assert.equal(capture.status,'pending','only the Hermes POST starts the close capture');
  assert.equal(capture.reason,'not_started');
- assert.equal(capture.scheduledTime,'16:30');
+ assert.equal(capture.scheduledTime,'16:05');
  const baseline=await api('/automation/portfolio-close/baseline');
  assert.equal(baseline.sessionDate,'2026-09-25','the baseline is the preceding session');
  assert.equal(baseline.status,'pending');
@@ -1499,7 +1499,7 @@ test('market close and restarted workers keep scheduled captures out of conversa
 
 test('Hermes close capture starts one headless portfolio review after the close, never before, without a chat', async t => {
  const {attachDailyWorkflow}=require('./analystDaily.cjs');
- let observed=new Date('2026-09-28T20:29:00Z');
+ let observed=new Date('2026-09-28T20:04:00Z');
  const starts=[];
  const run=()=>({runId:`close-run-${starts.length}`,conversationId:'review:portfolio-review',reviewKind:'portfolio-review',createdAt:observed.toISOString()});
  const external=async(url,options={})=>{
@@ -1514,7 +1514,7 @@ test('Hermes close capture starts one headless portfolio review after the close,
  const early=await post();
  assert.equal(early.status,'scheduled');
  assert.equal(early.reason,'before_capture_time');
- observed=new Date('2026-09-28T20:30:00Z');
+ observed=new Date('2026-09-28T20:05:00Z');
  const started=await post();
  assert.equal(started.status,'running',JSON.stringify(started));
  assert.equal(started.runId,'close-run-1');
@@ -1590,7 +1590,7 @@ test('Stop durably interrupts a queued review before awaiting absent or slow wor
 // findings table: a row-level state column plus the stored payload.
 const inboxNow=new Date('2026-09-22T16:00:00Z');
 const attentionRow=(id,state,overrides={})=>({id,source_id:id,symbol:'AMZN',action:'verification issue',state,unread:1,
- updated_at:'2026-09-22T15:59:00Z',fingerprint:`${id}-fingerprint`,payload:{attentionVersion:1,id,state:'open',kind:'operational',priority:1,
+ updated_at:'2026-09-22T15:59:00Z',fingerprint:`${id}-fingerprint`,payload:{attentionVersion:1,id,state:'open',kind:'account',priority:1,
   publicationTime:'2026-09-22T15:30:00Z',presentation:{subject:'IB Gateway',date:'2026-09-22',rows:[{label:'Issue',text:'Portfolio cannot refresh.'}]},...overrides}});
 const signalRow=(id,date,value,state)=>({id,source_id:id,symbol:'AMZN',action:'signal change',state,unread:1,updated_at:`${date}T01:00:00Z`,
  fingerprint:`${id}-fingerprint`,payload:{quantity:15,holdingsVerified:true,holdingsVerifiedAt:'2026-09-14T19:00:00Z',
@@ -1598,7 +1598,7 @@ const signalRow=(id,date,value,state)=>({id,source_id:id,symbol:'AMZN',action:'s
   event:{entityId:'AMZN',entityType:'ticker',productKey:'risk-ranges',productLabel:'Risk Ranges',eventType:'risk_range',fieldPath:'data.AMZN',
    signalValue:value,qualityStatus:'validated',publishedAt:`${date}T00:00:00Z`,marketDate:date,sourceMessageId:id,sourceUrl:`https://app.hedgeye.com/feed_items/${id}`}}});
 const inboxHistory=()=>[
- attentionRow('open-operational','open'),
+ attentionRow('open-operational','open',{kind:'operational'}),
  attentionRow('open-portfolio','open',{kind:'portfolio',priority:0,quantity:5,holdingsVerified:true,holdingsVerifiedAt:'2026-09-22T15:59:30Z'}),
  attentionRow('stale-portfolio','open',{kind:'portfolio',quantity:5,holdingsVerified:true,holdingsVerifiedAt:'2026-09-22T15:00:00Z'}),
  attentionRow('acknowledged','open',{priority:2}),
@@ -1623,8 +1623,10 @@ test('the attention Inbox is identical with and without superseded, resolved and
  assert.ok(projected.length<rows.length);
  const filtered=buildAnalystInbox({attentionVersion:1,unread:projected.filter(row=>row.unread).length,findings:projected},inboxNow);
  assert.deepEqual(filtered,full);
- assert.deepEqual(full.findings.map(row=>row.id),['open-portfolio','payload-state-only','open-operational','acknowledged']);
- assert.equal(full.unread,3);
+ // Operational issues belong in Systems, apart from the Inbox and its count.
+ assert.deepEqual(full.findings.map(row=>row.id),['open-portfolio','payload-state-only','acknowledged']);
+ assert.deepEqual(full.systemIssues.map(row=>row.id),['open-operational']);
+ assert.equal(full.unread,2);
  // The legacy projection still derives a transition from superseded history,
  // which is why the route never filters it.
  const legacy=buildAnalystInbox({findings:rows},inboxNow);

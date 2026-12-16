@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from prediction_review import prediction_contract_row
+from prediction_setup_board import cited_products
 from daily_research_rollup import accepted_snapshots, publication_time, CAPTURE_SELECTION, PRODUCTS as DAILY_PRODUCTS
 from prediction_research_rollup import accepted_prediction_snapshots, PRODUCTS as PREDICTION_PRODUCTS
 from research_cadence import publication_matches_expected
@@ -51,7 +52,15 @@ _COVERAGE_MISSING = {"late": "RESEARCH_PUBLICATION_LATE", "missing": "RESEARCH_P
                      "not due": "RESEARCH_NOT_DUE"}
 BAD_STATES = {"failed", "error", "offline", "disconnected", "unavailable", "stale", "cache-only", "cached", "mock", "seed", "seeded", "synthetic", "inferred", "fallback"}
 BAD_FLAGS = {"stale", "isStale", "cached", "cacheOnly", "cachedOnly", "fromCache", "from_cache", "mock", "isMock", "seed", "seeded", "synthetic", "inferred", "fallback", "refreshFailed", "disconnected"}
-GATEWAY_DEPENDENCIES = {"portfolio", "portfolioOpenOrders", "balance", "portfolioBalance", "portfolioFactors"}
+GATEWAY_DEPENDENCIES = {"portfolio", "portfolioOpenOrders", "balance", "portfolioBalance", "portfolioFactors",
+                        "portfolioExecutions", "portfolioSessionCloses"}
+# Daily Review inputs after the broker reads, in display order (mirrors analystReviewSourceCatalog.cjs).
+DAILY_REVIEW_SOURCES = (("portfolioSizing", "Security betas"), ("marketPrices", "Market prices"),
+                        ("volatilityIndices", "Volatility indices"), ("predictionBoard", "Kalshi account"),
+                        ("kalshiActivity", "Kalshi fills and settlements"))
+# Portfolio Audit inputs after the broker reads, in display order (mirrors analystReviewSourceCatalog.cjs).
+PORTFOLIO_AUDIT_SOURCES = (("portfolioRefreshResearch", "Portfolio research archive"), ("heldResearchEvents", "Security research"),
+                           ("securityRecords", "Labels, risk and product calls"), ("rothBook", "Roth IRA statement"))
 _LEGACY_PREDICTION_ASSETS = {
     "silver": "Silver", "gold": "Gold", "wti": "WTI", "brent": "Brent",
     "bitcoin": "Bitcoin", "sp500": "S&P 500", "nasdaq100": "Nasdaq 100", "cpi": "CPI",
@@ -224,6 +233,17 @@ PREDICTION_BOARD_SOURCES = (
     ("volatilityIndices", "Volatility indices", "volatility", None),
     ("usdCorrelations", "USD correlations", "usdCorrelations", None),
     ("kalshiContracts", "Kalshi contracts", "kalshi", None),
+)
+# Options Review board inputs, in display order (analystReviewSourceCatalog.cjs), in the same four-part form.
+OPTIONS_BOARD_SOURCES = (
+    ("risk-ranges", "Risk Ranges", "riskRanges", "riskRanges"),
+    ("etf-pro", "ETF Pro", "etfPro", "etfPro"),
+    ("crypto-quant", "Crypto Quant", "cryptoQuant", "cryptoQuant"),
+    ("hedgai-signals", "HedgAI Signals", "hedgai", "hedgai"),
+    ("tradeResearch", "Trade research", "securityIntelligence", None),
+    ("marketPrices", "Benchmark prices", "quotes", None),
+    ("optionChains", "IBKR option chains", "optionChains", "optionChains"),
+    ("optionPositions", "IBKR option positions", "optionPositions", None),
 )
 
 
@@ -587,6 +607,40 @@ def _review_sources(run, store, research_products, prediction_universe):
             if diagnostic:
                 item["diagnostic"] = diagnostic
             items.append(item)
+    elif kind == "daily-review":
+        items = connection_items + [
+            dependency("portfolio", "IBKR holdings", live=True), dependency("portfolioBalance", "IBKR account exposure", live=True),
+            dependency("portfolioExecutions", "IBKR fills today", live=True),
+            dependency("portfolioSessionCloses", "IBKR prior closes", live=True),
+            dependency("portfolioOpenOrders", "IBKR open orders", live=True),
+            *(dependency(name, label) for name, label in DAILY_REVIEW_SOURCES)]
+    elif kind == "portfolio-audit":
+        items = connection_items + [
+            dependency("portfolio", "IBKR holdings", live=True), dependency("portfolioBalance", "IBKR account exposure", live=True),
+            *(dependency(name, label) for name, label in PORTFOLIO_AUDIT_SOURCES)]
+    elif kind == "options-review":
+        # One row per independently loaded board input.
+        board = read("optionsBoard")
+        checkpoint = _object(dependencies.get("optionsBoard"))
+        statuses = _object(board.get("sourceStatus"))
+        dates = _object(board.get("sources"))
+        captured = board.get("asOf") or checkpoint.get("updatedAt")
+        items = []
+        # A saved board lists the inputs it was built from; one still loading lists today's, without benchmark prices.
+        used = set(statuses) or {row[2] for row in OPTIONS_BOARD_SOURCES} - {"quotes"}
+        for source_id, label, status_key, date_key in OPTIONS_BOARD_SOURCES:
+            if status_key not in used:
+                continue
+            if not checkpoint:
+                item = _item(source_id, label, pending)
+                if not active:
+                    item["diagnostic"] = _missing_diagnostic(NOT_ATTEMPTED, state)
+                items.append(item)
+                continue
+            ready = statuses.get(status_key) == "ready"
+            published = dates.get(date_key) if ready and date_key else None
+            items.append(_item(source_id, label, "ready" if ready else "unavailable",
+                               published or (captured if ready else None), published))
     elif kind == "prediction-markets-review" and not _LEGACY_PREDICTION_DEPENDENCIES & set(dependencies):
         # Setup board review: one row per independently loaded input.
         board = read("predictionBoard")
@@ -603,6 +657,16 @@ def _review_sources(run, store, research_products, prediction_universe):
                 items.append(item)
                 continue
             ready = statuses.get(status_key) == "ready"
+            if source_id == "tradeResearch":
+                # Each Hedgeye product the review cites is its own row, at the latest edition read.
+                # Risk Ranges and Crypto Quant keep their feed rows. The aggregate row stays only to
+                # show a failed Trade feed, or when the review cites no other product.
+                cited = [product for product in cited_products(board) if product["id"] not in {"risk-ranges", "crypto-quant"}]
+                for product in cited:
+                    published = product["publishedAt"] if _date(product["publishedAt"]) else None
+                    items.append(_item(product["id"], product["label"], "ready", published or captured, published))
+                if cited and ready:
+                    continue
             published = dates.get(date_key) if ready and date_key else None
             items.append(_item(source_id, label, "ready" if ready else "unavailable",
                                published or (captured if ready else None), published))

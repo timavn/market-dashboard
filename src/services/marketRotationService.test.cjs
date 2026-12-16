@@ -376,3 +376,26 @@ test('an unchanged observation after failure preserves retained state and origin
     assert.equal(newer.factors[0].retained, undefined);
   } finally { service.dispose(); }
 });
+
+test('the first start after the path move carries the old snapshot forward without changing the old file', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rotation-legacy-'));
+  const legacyReferenceFilePath = path.join(directory, 'old.json');
+  const referenceFilePath = path.join(directory, 'runtime', 'new.json');
+  const live = async url => ({ ok: true, json: async () => payload(new URL(url).pathname.split('/').at(-1), {}) });
+  const offline = async () => { throw new Error('Offline'); };
+  const services = [];
+  const start = options => { const service = createMarketRotationService({ now: () => NOW, ...options }); services.push(service); return service; };
+  try {
+    const original = await start({ referenceFilePath: legacyReferenceFilePath, fetchImpl: live }).getSnapshot();
+    const legacyText = fs.readFileSync(legacyReferenceFilePath, 'utf8');
+    const moved = await start({ referenceFilePath, legacyReferenceFilePath, fetchImpl: offline }).getSnapshot();
+    assert.equal(moved.factors[0].spreadPp, original.factors[0].spreadPp);
+    assert.equal(moved.factors[0].marketDate, original.factors[0].marketDate);
+    await start({ referenceFilePath, legacyReferenceFilePath, fetchImpl: live }).getSnapshot();
+    assert.ok(fs.existsSync(referenceFilePath));
+    assert.equal(fs.readFileSync(legacyReferenceFilePath, 'utf8'), legacyText);
+  } finally {
+    services.forEach(service => service.dispose());
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

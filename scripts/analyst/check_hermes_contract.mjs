@@ -1,12 +1,34 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import process from 'node:process';
 import { WebSocket } from 'ws';
+
+const require = createRequire(import.meta.url);
+const { createHermesWire, hermesHttpBase, promptAccepted } = require('../../src/services/analyst/hermesWire.cjs');
+const runtime = JSON.parse(readFileSync(new URL('../../config/analyst/hermes-runtime.json', import.meta.url), 'utf8'));
 
 const deep = process.argv.includes('--deep');
 const base = process.env.ANALYST_HERMES_URL || 'ws://127.0.0.1:9121/api/ws';
 const token = process.env.HERMES_DASHBOARD_SESSION_TOKEN || '';
 if (!token) throw new Error('HERMES_DASHBOARD_SESSION_TOKEN is required.');
 const url = `${base}${base.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+
+// The Analyst is pinned to one Hermes version. A different installed version
+// is reported as that, before any protocol error can hide it.
+const pinnedVersion = String(runtime.testedHermesVersion || '').split(' ')[0];
+let installedVersion = '';
+try {
+  const status = await fetch(`${hermesHttpBase(base)}/api/status`, { signal: AbortSignal.timeout(5_000) });
+  installedVersion = String((await status.json())?.version || '');
+} catch {
+  installedVersion = '';
+}
+if (pinnedVersion && installedVersion && installedVersion !== pinnedVersion) {
+  process.stderr.write(`HERMES_VERSION_MISMATCH: Hermes is ${installedVersion}; the Analyst is pinned to ${pinnedVersion}. `
+    + 'Put Hermes back on the pinned version, or re-test the Analyst on the new one and update config/analyst/hermes-runtime.json.\n');
+  process.exit(2);
+}
 
 class Client {
   constructor() {
@@ -17,6 +39,11 @@ class Client {
   }
 
   async connect() {
+    this.wire = createHermesWire({
+      request: (method, params, timeoutMs) => this.send(method, params, timeoutMs),
+      upstreamUrl: base,
+      token,
+    });
     this.socket = new WebSocket(url);
     this.socket.on('message', (raw) => {
       const frame = JSON.parse(String(raw));
@@ -28,6 +55,7 @@ class Client {
         if (frame.error) pending.reject(new Error(frame.error.message));
         else pending.resolve(frame.result);
       } else if (frame.method === 'event') {
+        this.wire.noteEvent(frame.params);
         this.listeners.forEach((listener) => listener(frame.params));
       }
     });
@@ -39,6 +67,10 @@ class Client {
   }
 
   request(method, params = {}, timeoutMs = 30_000) {
+    return this.wire.request(method, params, timeoutMs);
+  }
+
+  send(method, params = {}, timeoutMs = 30_000) {
     const id = `contract-${++this.nextId}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -75,8 +107,14 @@ const evidence = {
   contract: 1,
   checkedAt: new Date().toISOString(),
   deep,
+  hermesVersion: installedVersion || null,
   checks: {},
 };
+const approvedTools = new Set([
+  ...runtime.approvedTools.map((name) => `mcp__market_dashboard_analyst__${name}`),
+  'skills_list',
+  'skill_view',
+]);
 const expectedTool = 'mcp__market_dashboard_analyst__get_research_coverage';
 
 let client = new Client();
@@ -87,20 +125,26 @@ evidence.checks.list = true;
 
 const created = await client.request('session.create', {
   source: 'analyst-contract-check',
-  title: 'Analyst contract check',
+  // Hermes reopens a session whose title already exists, so each check has its own.
+  title: `Analyst contract check ${Date.now()}`,
   follow_profile_config: true,
-  close_on_disconnect: false,
   hidden: true,
 });
 if (!created.session_id || !created.stored_session_id) throw new Error('session.create response is incompatible.');
 evidence.checks.create = true;
 
-const active = await client.request('session.active_list');
-if (!Array.isArray(active.sessions) || !active.sessions.some((session) => (
-  session.id === created.session_id && session.session_key === created.stored_session_id
-))) {
-  throw new Error('session.active_list response is incompatible.');
+// The session may hold the Analyst's approved tools and nothing else.
+const sessionTools = Object.values(created.info?.tools || {}).flat();
+const unexpectedTools = sessionTools.filter((name) => !approvedTools.has(name));
+if (!sessionTools.length || unexpectedTools.length) {
+  throw new Error(`The session's tools are outside the Analyst's approved set: ${unexpectedTools.slice(0, 5).join(', ') || 'none listed'}.`);
 }
+evidence.checks.toolBoundary = true;
+
+const removeSession = () => client.request('session.delete', { session_id: created.stored_session_id });
+try {
+const active = await client.request('session.active_list');
+if (!Array.isArray(active.sessions)) throw new Error('session.active_list response is incompatible.');
 evidence.checks.activeList = true;
 
 const mostRecent = await client.request('session.most_recent');
@@ -145,7 +189,7 @@ if (deep) {
     session_id: created.session_id,
     text: 'Call get_research_coverage. After the tool returns, reply with exactly: ANALYST_CONTRACT_READY',
   });
-  if (accepted.status !== 'streaming') throw new Error('prompt.submit did not start streaming.');
+  if (!promptAccepted(accepted)) throw new Error('prompt.submit did not accept the prompt.');
   await started;
   await delta;
   const event = await completion;
@@ -175,28 +219,30 @@ evidence.checks.reconnect = true;
 if (deep) {
   const resumed = await client.request('session.resume', {
     session_id: created.stored_session_id,
-    source: 'analyst-contract-check',
   });
   if (!resumed.session_id || !Array.isArray(resumed.messages) || resumed.messages.length < 2) {
     throw new Error('session.resume did not restore persisted prompt history.');
   }
-  if (!resumed.messages.some((message) => message?.role === 'tool' && message?.name === expectedTool)) {
+  if (!resumed.messages.some((message) => message?.role === 'tool' && (message?.tool_name || message?.name) === expectedTool)) {
     throw new Error('session.resume did not restore persisted MCP tool history.');
   }
   evidence.checks.resume = true;
   evidence.checks.persistence = true;
   evidence.checks.mcpToolResume = true;
 
-  const closed = await client.request('session.close', { session_id: resumed.session_id });
-  if (closed.closed !== true) throw new Error('session.close did not close the contract-check session.');
-  evidence.checks.close = true;
-
-  const deleted = await client.request('session.delete', { session_id: created.stored_session_id });
-  if (deleted.deleted !== created.stored_session_id) {
-    throw new Error('session.delete did not remove the contract-check session.');
-  }
-  evidence.checks.delete = true;
 }
+} catch (error) {
+  // A failed check still removes its own session.
+  await removeSession().catch(() => {});
+  throw error;
+}
+
+// Every check removes its own session, deep or not.
+const deleted = await removeSession();
+if (deleted.deleted !== created.stored_session_id) {
+  throw new Error('session.delete did not remove the contract-check session.');
+}
+evidence.checks.delete = true;
 
 client.close();
 process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);

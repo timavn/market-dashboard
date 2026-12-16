@@ -30,3 +30,18 @@ test('API restarts restore the persisted merged reference with its original obse
   fs.writeFileSync(referencePath, JSON.stringify({ schemaVersion: 1, snapshot: { ...snapshot(), seeded: true } }));
   assert.equal(first.read(), null);
 });
+
+test('the first start after the path move carries the old file forward, and the new file wins afterwards', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'market-daily-legacy-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const legacyReferencePath = path.join(directory, 'old.json');
+  const referencePath = path.join(directory, 'runtime', 'new.json');
+  createMarketDailyReferenceStore({ referencePath: legacyReferencePath, now: () => NOW }).write(snapshot());
+  const legacyText = fs.readFileSync(legacyReferencePath, 'utf8');
+  const store = createMarketDailyReferenceStore({ referencePath, legacyReferencePath, now: () => NOW });
+  assert.equal(store.read().breadth.advancing, 300);
+  store.write({ ...snapshot(), breadth: { advancing: 310, declining: 193 } });
+  assert.equal(store.read().breadth.advancing, 310);
+  assert.equal(fs.readFileSync(legacyReferencePath, 'utf8'), legacyText);
+  assert.equal(createMarketDailyReferenceStore({ referencePath: path.join(directory, 'absent.json'), now: () => NOW }).read(), null);
+});

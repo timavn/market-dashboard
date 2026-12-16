@@ -247,6 +247,8 @@ export function onceAcrossPredictionResearch(markdown) {
       continue;
     }
     if (!Array.isArray(block?.markets)) continue;
+    // CPI and GDP list what was said about inflation and about growth, whether or not the sentence also reads under a market it names.
+    if (block.section === 'inflation' || block.section === 'growth') continue;
     const markets = block.markets.map(row => {
       if (!Array.isArray(row?.entries)) return row;
       const entries = row.entries.filter(entry => {

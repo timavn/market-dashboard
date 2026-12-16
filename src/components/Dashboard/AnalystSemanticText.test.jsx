@@ -88,9 +88,9 @@ test('ticker and currency coloring is restricted to portfolio review content', (
 });
 
 test('structured reports convert captured timestamps to Pacific and emphasize priority facts', () => {
-  const captured = 'Account U25779973 · fresh 71-position book · engine scan: 1,829 · Oct 5, 2026 at 14:17 UTC · held Long in Quad 1';
+  const captured = 'Account U11112222 · fresh 71-position book · engine scan: 1,829 · Oct 5, 2026 at 14:17 UTC · held Long in Quad 1';
   render(<p data-testid="priority-facts"><AnalystSemanticText>{captured}</AnalystSemanticText></p>);
-  for (const key of ['U25779973', '71', '1,829', 'Oct 5, 2026 07:17 PDT']) {
+  for (const key of ['U11112222', '71', '1,829', 'Oct 5, 2026 07:17 PDT']) {
     expect(screen.getByText(key, { exact: true })).toHaveClass('analyst-process--key');
   }
   expect(screen.getByText('Long')).toHaveClass('analyst-process--positive');

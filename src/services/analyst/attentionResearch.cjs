@@ -1,16 +1,30 @@
 const { createHash } = require('node:crypto');
 const { evaluatePortfolioRule } = require('../../utils/portfolioReviewRules.js');
+const { isCashLikeSymbol } = require('../../utils/signalWeightedPositionSizing.js');
 const { sourceActionEvidence, describeAnalystFinding } = require('../../utils/analystFindingPresentation.cjs');
-const { STANCE_PRODUCTS, foldStanceEvents, scanHoldings, stanceCall } = require('./stanceBook.cjs');
+const { STANCE_PRODUCTS, retiredStanceEvent, foldStanceEvents, scanHoldings, stanceCall } = require('./stanceBook.cjs');
 const { MESSAGE_ID, TERM } = require('../../utils/sourceEmailClip.cjs');
+const { alphaCodeVerdict, brokenAlphaCodeLine } = require('./alphaCodeWatch.cjs');
+const { sessionsBetween } = require('./marketLevels.cjs');
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const text = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 const symbolOf = value => ({ 'BRK-B': 'BRK.B', 'BRK B': 'BRK.B', 'BF-B': 'BF.B' }[String(value).toUpperCase()] || String(value || '').toUpperCase());
 // A citation to an emailed publication names the stored email and its ticker, so the
 // Source popover can show the original clipped around that ticker.
-const emailClip = (messageId, ticker) => (MESSAGE_ID.test(String(messageId || '')) && TERM.test(ticker)
-  ? { sourceMessageId: messageId, clipTicker: ticker } : {});
+// A name that cannot be searched for ("Market") still opens the email, just unmarked.
+const emailClip = (messageId, ticker) => (MESSAGE_ID.test(String(messageId || ''))
+  ? { sourceMessageId: messageId, ...(TERM.test(String(ticker || '')) ? { clipTicker: ticker } : {}) } : {});
+// A watched line that carries the product's own sentence opens its email at that sentence,
+// not at the ticker's first mention; a level read off a chart has no sentence.
+const lineClip = line => { const clip = emailClip(line.messageId, line.label); return { ...clip, ...(clip.sourceMessageId && text(line.quote) ? { clipQuote: text(line.quote) } : {}) }; };
+// A citation stored by its email's address or file path opens that email too.
+const STORED_EMAIL = /(?:gmail:\/\/message\/|\/messages\/\d{4}-\d{2}-\d{2}\/[^/]+\/)([a-f0-9]{8,32})/i;
+function withActualEmail(citation, symbol) {
+  if (!citation || citation.sourceMessageId) return citation;
+  const stored = String(citation.sourceUri || citation.sourceUrl || '').match(STORED_EMAIL)?.[1];
+  return stored ? { ...citation, ...emailClip(stored, symbol) } : citation;
+}
 const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const time = value => Date.parse(value);
 // The display name from the central security record (/api/security-universe identity).
@@ -27,9 +41,10 @@ const row = (label, value) => ({ label, text: value });
 const pct = value => `${value.toFixed(2)}%`;
 // Each security has its own MIN / MAX, so a sizing alert states them rather
 // than relying on the reader to remember the band. ATR and the stop get their own lines.
+const processLimitRow = rule => row('Process limits', `MIN ${pct(rule.minWeight)} / ${number(rule.maxWeight) !== null ? `MAX ${pct(rule.maxWeight)}` : 'MAX unavailable'}`);
 function processLimitRows(rule) {
   if (number(rule.minWeight) === null) return [];
-  return [row('Process limits', `MIN ${pct(rule.minWeight)} / ${number(rule.maxWeight) !== null ? `MAX ${pct(rule.maxWeight)}` : 'MAX unavailable'}`),
+  return [processLimitRow(rule),
     ...(number(rule.atrPct) !== null ? [row('ATR', `${pct(rule.atrPct)} of price${rule.atrFloorApplied ? ' (1.25% floor sets the band)' : ''}`)] : []),
     ...(number(rule.stopPrice) !== null ? [row('Stop', `${rule.stopPrice.toFixed(2)} · 2 × ATR from last close${number(rule.stopLossPctNlv) !== null ? ` · ${pct(rule.stopLossPctNlv)} of NLV at this weight` : ''}`)] : [])];
 }
@@ -74,7 +89,7 @@ function finding({ key, material, symbol, kind, action, publishedAt, rows, sourc
   return { attentionVersion: 1, id, sourceId: id, symbol, action, state: 'open', kind, priority, ...(severity ? { severity } : {}),
     publicationTime: new Date(publishedAt).toISOString(), fingerprint: hash(severity ? [material, severity] : material), ...state,
     presentation: { subject: symbol, date: String(publishedAt).slice(0, 10), rows,
-      sourceLinks: sourceLinks.filter(link => linked(link.citation)).filter((link, i, all) => all.findIndex(other => (other.citation.id || other.citation.sourceUri) === (link.citation.id || link.citation.sourceUri)) === i) } };
+      sourceLinks: sourceLinks.map(link => ({ ...link, citation: withActualEmail(link.citation, symbol) })).filter(link => linked(link.citation)).filter((link, i, all) => all.findIndex(other => (other.citation.id || other.citation.sourceUri) === (link.citation.id || link.citation.sourceUri)) === i) } };
 }
 function signalEvidence(holding, field, now) {
   const source = holding.sources?.[field];
@@ -134,9 +149,12 @@ function durationRows(context, symbol, now) {
       at = readingTime(descriptor?.publishedAt, descriptor?.sourceDate);
     }
     // A line broken after the latest reading reads the side the price crossed to.
-    const broken = ['trade', 'trend'].includes(field) && alphaCodeBreak(context.alphaCodeWatch, symbol, field);
-    if (broken && time(broken.at) > Math.max(at, listed?.at ?? -Infinity)) return alphaCodeRow(label, broken.line);
-    if (listed && ['trade', 'trend'].includes(field) && !(SIGNALS.includes(value) && at >= listed.at)) {
+    const fromListing = listed && ['trade', 'trend'].includes(field) && !(SIGNALS.includes(value) && at >= listed.at);
+    // A reading whose Alpha Code line the price has crossed since reads Neutral until reclaimed.
+    const broken = ['trade', 'trend'].includes(field)
+      && brokenAlphaCodeLine(context.alphaCodeWatch, symbol, field, fromListing ? { value: listed.value, at: listed.at } : { value, at });
+    if (broken) return alphaCodeRow(label, broken, fromListing ? listed.value : value);
+    if (fromListing) {
       const text = listed.value ? listed.value[0] + listed.value.slice(1).toLowerCase() : 'N/A';
       return { ...row(label, text), basis: listed.basis, note: listed.note };
     }
@@ -144,20 +162,36 @@ function durationRows(context, symbol, now) {
   });
 }
 // Alpha Code lines are watched by the symbol quoted for them (CL=F for WTI, USO for itself).
-const alphaLines = (watch, symbol) => Object.values(watch?.lines || {}).filter(line => line.symbol === symbol);
-function alphaCodeBreak(watch, symbol, field) {
-  const line = alphaLines(watch, symbol).find(candidate => candidate.duration === field);
-  const last = line?.breaks?.at(-1);
-  return last && line.side === last.to ? { line, at: last.at } : null;
-}
+const PRICE_DURATIONS = ['trade', 'trend'];
+const alphaLines = (watch, symbol) => Object.values(watch?.lines || {}).filter(line => line.symbol === symbol && PRICE_DURATIONS.includes(line.duration));
+const priceLineSymbols = watch => [...new Set(Object.values(watch?.lines || {}).filter(line => PRICE_DURATIONS.includes(line.duration)).map(line => line.symbol))];
 const level = value => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
-// Break times read as the dashboard's other clock times: Pacific, 24-hour.
-const clock = value => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value));
-const alphaSide = side => (side === 'above' ? 'Bullish' : side === 'below' ? 'Bearish' : null);
-function alphaCodeRow(label, line) {
-  const side = alphaSide(line.side);
-  return { ...row(label, side || 'N/A'), basis: 'inferred',
-    note: `Price ${side ? `${line.side} ` : 'at '}the ${line.productLabel || 'Alpha Code'} ${label} line ${level(line.level)}; inferred, not stated by the source` };
+const lineLevel = (line, value = line.level) => `${level(value)}${line.unit === '%' ? '%' : ''}`;
+// A code printed today or the session before can demand an exit; an older one only notifies.
+const FRESH_PRINT_SESSIONS = 1;
+// Funds that are the coded market one-for-one: holding one is holding the market. A yield
+// line runs opposite to the long-duration fund that tracks it.
+const TRACKERS = { 'BZ=F': [['BNO', 1]], '^KS11': [['EWY', 1]], 'DX-Y.NYB': [['UUP', 1]], SILVER: [['SLV', 1]], UST10Y: [['ZROZ', -1]], UST2Y: [['ZROZ', -1]] };
+function exposure(context, symbol, verified, now) {
+  const own = holdingState(context.holdings, symbol, verified, now);
+  if (own.quantity) return { state: own, sign: 1, via: null };
+  for (const [ticker, sign] of TRACKERS[symbol] || []) {
+    const state = holdingState(context.holdings, ticker, verified, now);
+    if (state.quantity) return { state, sign, via: ticker };
+  }
+  return { state: own, sign: 1, via: null };
+}
+// Break times read in local Pacific time, 24-hour, with the zone named ("08:14 PST").
+const clock = value => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(new Date(value));
+const titled = value => (value ? value[0] + value.slice(1).toLowerCase() : null);
+// A watched line's chip: the published call while the price holds its side, Neutral once broken.
+function alphaCodeRow(label, line, published = line.reading?.value) {
+  const verdict = alphaCodeVerdict(line, published ? { ...line.reading, value: published } : line.reading);
+  const where = `Price ${line.side ? `${line.side} ` : 'at '}the ${line.productLabel || 'Alpha Code'} ${label} line ${level(line.level)}`;
+  const note = verdict === 'NEUTRAL' && published && published !== 'NEUTRAL'
+    ? `${where} since ${clock(line.since)}: the ${titled(published)} ${label} reads Neutral until the price is back on its side; inferred, not stated by the source`
+    : `${where}; inferred, not stated by the source`;
+  return { ...row(label, titled(verdict) || 'N/A'), basis: 'inferred', note };
 }
 // A broken Alpha Code line is the Trade or Trend change Hedgeye confirms the next
 // morning. One card per instrument states each break; it is red only when the
@@ -165,24 +199,34 @@ function alphaCodeRow(label, line) {
 function alphaCodeFindings(context, now, verified) {
   const watch = context.alphaCodeWatch;
   const output = [];
-  for (const symbol of [...new Set(Object.values(watch?.lines || {}).map(line => line.symbol))]) {
+  for (const symbol of priceLineSymbols(watch)) {
     const lines = alphaLines(watch, symbol).sort((left, right) => left.duration.localeCompare(right.duration));
     const broken = lines.filter(line => line.breaks?.length);
     if (!broken.length) continue;
-    const state = holdingState(context.holdings, symbol, verified, now);
+    const { state, sign, via } = exposure(context, symbol, verified, now);
     const held = state.quantity > 0 ? 'Long' : state.quantity < 0 ? 'Short' : null;
-    const rows = [...(held ? positionRows(state) : [])];
+    // A single stock nobody holds is watched for its chips, not announced.
+    if (lines[0].scope === 'security' && !held) continue;
+    const rows = [...(held ? positionRows(state) : []), ...(via ? [row('Held via', via)] : [])];
     let opposed = null;
     for (const line of broken) {
       const last = line.breaks.at(-1);
       const name = line.duration === 'trade' ? 'Trade' : 'Trend';
-      const side = alphaSide(last.to);
-      // Every cross of the session in order, so a reclaim never hides the break before it.
-      const crosses = line.breaks.map(cross => `${cross.to === 'below' ? 'Broke' : 'Reclaimed'} ${level(line.level)} at ${level(cross.price)} (${clock(cross.at)})`);
-      rows.push(row(`${name} line`, `${crosses.join(' → ')} → ${name} ${side.toLowerCase()}`));
-      if (held && line.side === last.to && (held === 'Long') === (last.to === 'below')) opposed ||= line.duration;
+      // Every cross of the session, one per line, newest first: the top line is the
+      // latest cross and the call it leaves; a reclaim never hides the break before it.
+      // A broken line reads its duration Neutral; reclaiming it restores the published call.
+      const crosses = line.breaks.map(cross => `${cross.to === 'below' ? 'Broke' : 'Reclaimed'} ${lineLevel(line)} at ${lineLevel(line, cross.price)} (${clock(cross.at)})`).reverse();
+      crosses[0] += ` → ${name} ${(alphaCodeVerdict(line) || 'NEUTRAL').toLowerCase()}`;
+      rows.push(row(`${name} line`, crosses.join('\n')));
+      // Only a fresh print can demand an exit: a line printed days ago still notifies, in blue.
+      const printedRecently = sessionsBetween(line.printedDate || line.marketDate, watch.marketDate) <= FRESH_PRINT_SESSIONS;
+      if (held && printedRecently && line.side === last.to && (held === 'Long') === ((sign > 0) === (last.to === 'below'))) opposed ||= line;
     }
-    if (opposed) rows.push(row('Context', opposed === 'trade' ? `Trade broke vs ${held} → exit.` : 'Trend broke → reduce to MIN.'));
+    if (opposed) {
+      const name = opposed.duration === 'trade' ? 'Trade' : 'Trend';
+      const cross = opposed.breaks.at(-1);
+      rows.push(row('Context', `${opposed.label} broke ${name} ${lineLevel(opposed)} at ${lineLevel(opposed, cross.price)} vs ${held}${via ? ` ${via}` : ''} → ${opposed.duration === 'trade' ? 'exit' : 'reduce to MIN'}.`));
+    }
     rows.push(...DURATIONS.map(([field, label]) => {
       const line = lines.find(candidate => candidate.duration === field);
       return line ? alphaCodeRow(label, line) : row(label, 'N/A');
@@ -191,11 +235,162 @@ function alphaCodeFindings(context, now, verified) {
     const sourceLinks = broken.map(line => ({ label: `${line.productLabel || 'Research'} Alpha Code`, citation: {
       id: `cite_${hash(['alpha-code', line.symbol, line.duration, line.level, line.marketDate]).slice(0, 28)}`,
       title: `${line.productLabel || 'Research'}: ${line.label} Alpha Code`, product: line.product, publicationDate: line.marketDate,
-      ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...emailClip(line.messageId, line.label) } }));
+      ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...lineClip(line) } }));
     output.push(finding({ key: [symbol, 'alpha-code-break'], material: [symbol, broken.map(line => [line.duration, line.level, line.breaks.at(-1)])],
       symbol: broken[0].label, kind: opposed ? 'portfolio' : 'market', priority: opposed ? 0 : 1, severity: opposed ? ACTION_REQUIRED : null,
       action: `${broken.map(line => line.duration).join(' and ')} line ${broken.length > 1 ? 'breaks' : 'break'}`, publishedAt: latest, rows, sourceLinks,
       state: held ? state : {} }));
+  }
+  return output;
+}
+// A printed code matters on the morning it lands and the session after.
+const printedNow = (line, watch) => sessionsBetween(line.printedDate, watch.marketDate) <= FRESH_PRINT_SESSIONS;
+const printTime = line => line.publishedAt || `${line.printedDate}T12:00:00Z`;
+const lineCitation = (line, title) => ({ label: `${line.productLabel || 'Research'} Alpha Code`, citation: {
+  id: `cite_${hash(['level', line.id, line.level, line.printedDate || line.marketDate]).slice(0, 28)}`, title, product: line.product, publicationDate: line.printedDate || line.marketDate,
+  ...(line.excerpt ? { excerpt: line.excerpt } : {}), ...lineClip(line) } });
+// A code printed for the first time in the window, or a printed level moved.
+function alphaCodePrintFindings(context, now, verified) {
+  const watch = context.alphaCodeWatch;
+  const output = [];
+  for (const symbol of priceLineSymbols(watch)) {
+    const all = alphaLines(watch, symbol).sort((left, right) => left.duration.localeCompare(right.duration));
+    const lines = all.filter(line => line.printedDate && printedNow(line, watch) && (line.isNew || line.change));
+    if (!lines.length) continue;
+    const { state, via } = exposure(context, symbol, verified, now);
+    const held = state.quantity > 0 ? 'Long' : state.quantity < 0 ? 'Short' : null;
+    if (lines[0].scope === 'security' && !held) continue;
+    const named = line => (line.duration === 'trade' ? 'Trade' : 'Trend');
+    // The two levels together read as the code; a single printed level has none.
+    const code = pick => (all.length === 2 ? ` ${all.sort((left, right) => (left.duration === 'trade' ? -1 : right.duration === 'trade' ? 1 : 0)).map(pick).join('/')}` : '');
+    const moved = lines.filter(line => line.change);
+    const copy = moved.length
+      ? `${lines[0].label} Alpha Code changed.`
+      // A lone printed level keeps its Trade/Trend name, since there is no pair to read.
+      : `${lines[0].label} Alpha Code${all.length === 2 ? code(line => lineLevel(line)) : ` ${lines.map(line => `${named(line)} ${lineLevel(line)}`).join(', ')}`}.`;
+    const codeAt = pick => (all.length === 2 ? code(pick).trim() : moved.map(line => `${named(line)} ${pick(line)}`).join(', '));
+    const change = moved.length ? [row('Previous', codeAt(line => lineLevel(line, line.change?.from ?? line.level))), row('New', codeAt(line => lineLevel(line)))] : [];
+    const printed = lines[0].printedDate;
+    output.push(finding({ key: [symbol, 'alpha-code-print', printed], material: [symbol, printed, lines.map(line => [line.duration, line.level, line.change?.from ?? null])],
+      symbol: lines[0].label, kind: 'market', priority: 1, action: moved.length ? 'alpha code changed' : 'new alpha code', publishedAt: printTime(lines[0]),
+      rows: [...(held ? positionRows(state) : []), ...(via ? [row('Held via', via)] : []), row('Signal', copy), ...change],
+      sourceLinks: lines.map(line => lineCitation(line, `${line.productLabel || 'Research'}: ${line.label} Alpha Code`)), state: held ? state : {} }));
+  }
+  return output;
+}
+// One cross per line, newest first, as the Trade and Trend line rows read.
+const crossHistory = (line, wording) => line.breaks.map(cross => `${wording(cross)} (${clock(cross.at)})`).reverse().join('\n');
+// The SPX flip line and the day's PV bands.
+function spxLevelFindings(context) {
+  const watch = context.alphaCodeWatch;
+  const output = [];
+  const lines = Object.values(watch?.lines || {});
+  const flip = lines.find(line => line.duration === 'flip');
+  if (flip && printedNow(flip, watch) && (flip.isNew || flip.change)) {
+    output.push(finding({ key: ['SPX', 'flip-line', flip.printedDate], material: ['SPX', 'flip-line', flip.printedDate, flip.level, flip.change?.from ?? null], symbol: 'SPX', kind: 'market', priority: 1,
+      action: flip.change ? 'flip line changed' : 'flip line printed', publishedAt: printTime(flip),
+      rows: [row('Signal', flip.change ? `SPX flip line ${level(flip.change.from)} → ${level(flip.level)}.` : `SPX flip line ${level(flip.level)}.`)],
+      sourceLinks: [lineCitation(flip, `${flip.productLabel || 'Research'}: SPX flip line`)] }));
+  }
+  if (flip?.breaks?.length) {
+    const last = flip.breaks.at(-1);
+    output.push(finding({ key: ['SPX', 'flip-line-cross'], material: ['SPX', 'flip-line-cross', flip.level, last], symbol: 'SPX', kind: 'market', priority: 1, action: 'flip line cross', publishedAt: last.at,
+      rows: [row('Signal', last.to === 'below' ? `SPX below flip line ${level(flip.level)} → short gamma: respect breakouts, widen stops.` : `SPX above flip line ${level(flip.level)} → long gamma: fade first touches.`),
+        ...(flip.breaks.length > 1 ? [row('Crosses', crossHistory(flip, cross => `${cross.to === 'below' ? 'Below' : 'Above'} ${level(flip.level)} at ${level(cross.price)}`))] : [])],
+      sourceLinks: [lineCitation(flip, `${flip.productLabel || 'Research'}: SPX flip line`)] }));
+  }
+  const gamma = watch?.regime?.tiles?.spxGammaExposure;
+  for (const band of lines.filter(line => ['pvUpper', 'pvLower'].includes(line.duration) && line.breaks?.length)) {
+    const last = band.breaks.at(-1);
+    const name = band.duration === 'pvUpper' ? 'upper' : 'lower';
+    const outward = last.to === (band.duration === 'pvUpper' ? 'above' : 'below');
+    const stance = gamma === 'Negative' ? ' in short gamma → respect the break' : gamma === 'Positive' ? ' in long gamma → fade the first touch' : '';
+    output.push(finding({ key: ['SPX', band.duration, band.marketDate], material: ['SPX', band.duration, band.level, last], symbol: 'SPX', kind: 'market', priority: 1, action: 'pv band cross', publishedAt: last.at,
+      rows: [row('Signal', outward ? `SPX through ${name} PV band ${level(band.level)}${stance}.` : `SPX back inside ${name} PV band ${level(band.level)}.`)],
+      sourceLinks: [lineCitation(band, 'Market Structure: SPX PV bands')] }));
+  }
+  return output;
+}
+// Low / Moderate / High, the same regime names as the VIX bucket table.
+const VOL_REGIME_BY_NAME = { Investable: 'Low', Chop: 'Moderate', 'F Bucket': 'High' };
+const volRegime = bucket => bucket.regime || VOL_REGIME_BY_NAME[bucket.name] || bucket.name;
+// The VIX bucket lines, from the same bucket table the rest of the site reads.
+function vixFindings(context) {
+  const lines = Object.values(context.alphaCodeWatch?.lines || {}).filter(line => line.duration === 'vix' && line.breaks?.length);
+  if (!lines.length) return [];
+  const crosses = lines.flatMap(line => line.breaks.map(cross => ({ ...cross, line }))).sort((left, right) => left.at.localeCompare(right.at));
+  const last = crosses.at(-1);
+  const bucket = last.to === 'above' ? last.line.above : last.line.below;
+  return [finding({ key: ['VIX', 'bucket-cross'], material: ['VIX', 'bucket-cross', last.line.level, last.to, last.at], symbol: 'VIX', kind: 'market', priority: 1, action: 'vix bucket cross', publishedAt: last.at,
+    rows: [row('Signal', `VIX ${last.to === 'above' ? '≥' : '<'} ${level(last.line.level)} → ${volRegime(bucket)} Volatility Regime.`)], sourceLinks: [] })];
+}
+// The book's direction by weight, or by position count while weights are unavailable. Holdings
+// need not be current for this: a Risk Off call should not wait for a broker reconnect.
+function netLong(book) {
+  const weighted = (book?.currentHoldings || []).filter(item => number(item.quantity) && number(item.currentHolding?.weightPct) !== null);
+  if (weighted.length) return weighted.reduce((sum, item) => sum + Math.sign(item.quantity) * item.currentHolding.weightPct, 0) > 0;
+  const positions = (book?.positions || []).filter(position => position.category !== 'event_contract' && number(position.quantity));
+  return positions.length ? positions.reduce((sum, position) => sum + Math.sign(position.quantity), 0) > 0 : null;
+}
+const REGIME_ACTIONS = {
+  spxGammaExposure: { subject: 'SPX', name: 'SPX gamma', to: { Negative: 'wider ranges; respect breakouts', Positive: 'tighter ranges; fade first touches' } },
+  systematicFlowRisk: { subject: 'SPX', name: 'Systematic flow', to: { Bearish: 'expect selling on breakdowns', Bullish: 'expect buying on breakouts' } },
+  pvBandRiskReward: { subject: 'SPX', name: 'PV band risk/reward', to: {} },
+  strategicAllocation: { subject: 'Market', name: 'Strategic Allocation', to: { 'Risk Off': 'cut gross', 'Risk On': 'tighter stops' } },
+};
+const GAMMA_READ = {
+  Negative: { sign: -1, text: 'Below 0, dealers hedge with the move, which widens swings both ways. Further below 0 is stronger. It says volatility, not direction.' },
+  Positive: { sign: 1, text: 'Above 0, dealers hedge against the move, which narrows swings. Further above 0 is stronger. It says volatility, not direction.' },
+};
+const MIN_THROTTLE_HISTORY = 10;
+// How unusual the reading is against the stored editions; too few editions say nothing.
+function throttleRank(value, history) {
+  if (!(history?.values?.length >= MIN_THROTTLE_HISTORY)) return null;
+  const { values, since } = history;
+  const span = `readings since ${monthDay(since)}`;
+  if (value < Math.min(...values)) return `lowest of ${values.length + 1} ${span}; prior low ${Math.min(...values).toFixed(2)}`;
+  if (value > Math.max(...values)) return `highest of ${values.length + 1} ${span}; prior high ${Math.max(...values).toFixed(2)}`;
+  return value < 0 ? `more negative than ${values.filter(item => item > value).length} of the prior ${values.length} ${span}`
+    : `higher than ${values.filter(item => item < value).length} of the prior ${values.length} ${span}`;
+}
+// One standard deviation of a day's move implied by the annualized 10-day figure.
+function realizedRow(regime) {
+  const realized = number(regime.realizedVolatility);
+  if (realized === null) return [];
+  const daily = realized / Math.sqrt(252);
+  const price = number(regime.spxPrice);
+  return [row('10-day realized', `${level(realized)}% ÷ √252 ≈ ${daily.toFixed(1)}% a day${price ? `, about ${Math.round(price * daily / 100).toLocaleString('en-US')} SPX points` : ''}.`)];
+}
+function gammaRows(regime, to) {
+  const value = number(regime.gammaThrottle);
+  if (value === null) return [];
+  const read = GAMMA_READ[to];
+  return [row('Gamma throttle', [value.toFixed(2), throttleRank(value, regime.throttleHistory)].filter(Boolean).join(' · ')),
+    ...(read && Math.sign(value) === read.sign ? [row('What it means', read.text)] : []), ...realizedRow(regime)];
+}
+// What the newest Market Structure edition changed, all blue notifications. Risk Off against a
+// net long book stays up for as long as the tile reads Risk Off, until dismissed.
+function regimeFindings(context) {
+  const watch = context.alphaCodeWatch;
+  const regime = watch?.regime;
+  if (!regime?.date) return [];
+  const output = [];
+  const publishedAt = regime.publishedAt || `${regime.date}T12:00:00Z`;
+  const card = (tile, from, to, date) => {
+    const words = REGIME_ACTIONS[tile];
+    const action = words.to[to];
+    return finding({ key: ['market-regime', tile, date, 'note'], material: ['market-regime', tile, date, from, to], symbol: words.subject,
+      kind: 'market', priority: 1, severity: null, action: `${words.name.toLowerCase()} change`, publishedAt,
+      rows: [row('Signal', `${words.name} ${from} → ${to}${action ? ` → ${action}` : ''}.`),
+        ...(tile === 'spxGammaExposure' ? gammaRows(regime, to) : [])],
+      sourceLinks: [{ label: 'Market Structure', citation: { id: `cite_${hash(['market-regime', tile, date]).slice(0, 28)}`, title: `Market Structure: ${words.name}`, product: 'market-structure', publicationDate: date, excerpt: `${words.name}: ${to}`, ...emailClip(regime.messageId, 'SPX'), ...(regime.chartUrl ? { sourceImageUrl: regime.chartUrl } : {}) } }] });
+  };
+  const standing = regime.riskOff && regime.tiles?.strategicAllocation === 'Risk Off' && netLong(context.holdings) === true;
+  if (standing) output.push(card('strategicAllocation', regime.riskOff.from, 'Risk Off', regime.riskOff.since));
+  if (sessionsBetween(regime.date, watch.marketDate) > FRESH_PRINT_SESSIONS) return output;
+  for (const change of regime.changes || []) {
+    if (!REGIME_ACTIONS[change.id] || (standing && change.id === 'strategicAllocation')) continue;
+    output.push(card(change.id, change.from, change.to, regime.date));
   }
   return output;
 }
@@ -213,8 +408,10 @@ function portfolioFindings(context, now, verified) {
     if (rule.status !== 'conflict') continue;
     const field = rule.rule === 'TRADE_BREAK' ? 'trade' : 'trend';
     let publishedAt = candidate.sources?.[field]?.publishedAt;
-    const sources = ['trade', 'trend'].filter(key => signalEvidence(candidate, key, now)).map(key => ({ label: `${key === 'trade' ? 'Trade' : 'Trend'} source`, citation: candidate.sources[key].citation }));
-    if (['RISK_CAP', 'ABOVE_MAX'].includes(rule.rule)) {
+    const sizingRule = ['RISK_CAP', 'ABOVE_MAX'].includes(rule.rule);
+    // A sizing limit is the dashboard's own calculation; a published Trade or Trend is not what raised it.
+    const sources = sizingRule ? [] : ['trade', 'trend'].filter(key => signalEvidence(candidate, key, now)).map(key => ({ label: `${key === 'trade' ? 'Trade' : 'Trend'} source`, citation: candidate.sources[key].citation }));
+    if (sizingRule) {
       // Only ATR and the reference close size a position; a captured beta is not evidence.
       const metrics = Object.entries(candidate.sizingInputs || {}).filter(([key, value]) => ['atr14', 'referencePrice'].includes(key) && value && !invalid(value) && dated(value.asOf, now) && value.source && number(value.value) !== null);
       publishedAt = metrics.map(([, value]) => value.asOf).sort().at(-1);
@@ -254,9 +451,6 @@ const OPENS = { ADD: null, BUY: 'Long', 'BUY-SOME': 'Long', 'INITIATE-LONG': 'Lo
 // unlike a generic Sell headline they need no report prose to establish scope.
 function typedChange(event, evidence) {
   if (event.eventType === 'signal_strength_removed') return { action: 'REMOVE', side: 'Long' }; // The main list is bullish signals only.
-  // Signal Strength Shorts (since 2026-10-15) is its own bearish list.
-  if (event.eventType === 'signal_strength_short_added') return { action: 'OPEN', side: 'Short' };
-  if (event.eventType === 'signal_strength_short_removed') return { action: 'REMOVE', side: 'Short' };
   let source = {};
   try {
     const parsed = JSON.parse(event.excerpt);
@@ -299,33 +493,81 @@ function awaitingHoldingsCheck(context) {
   }
   return awaiting;
 }
+// A product followed in one account is checked against that account's own book (from the
+// IBKR activity statement, dated), never the live Gateway book of another account.
+function accountState(book, symbol) {
+  const quantity = (book.positions || []).filter(position => symbolOf(position.symbol) === symbol).reduce((sum, position) => sum + position.quantity, 0);
+  return { holdingsVerified: true, holdingsVerifiedAt: book.fetchedAt || book.asOf, quantity, currentHolding: null, account: book.account };
+}
+// A product that adds a position the book does not hold is a blue Action to open it (user-specified 2026-12-08:
+// "if I don't have that long, make that an alert too", for every product). An add to a position book (Investing
+// Ideas, ETF Pro, Go-Anywhere) stands a week, the way a one-time trim does. A Real-Time Alert is a call for that
+// day's price, and Signal Strength adds several names a day to a screen, not a book: both stand for their market date only.
+const ADD_WINDOW_DAYS = 7;
+const daysSince = (date, today) => Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${String(date).slice(0, 10)}T00:00:00Z`)) / 86400000);
+const addIsCurrent = (date, today, window = ADD_WINDOW_DAYS) => { const age = daysSince(date, today); return age >= 0 && age <= window; };
+const openVerb = side => (side === 'Long' ? 'buy' : 'short');
+const shortDate = value => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${String(value).slice(0, 10)}T12:00:00Z`));
 function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
-  if (!verified) return [];
   const awaiting = awaitingHoldingsCheck(context);
   // The latest instruction per security and product decides; a later re-add
   // from the same product supersedes its earlier removal.
   const latest = new Map();
+  const instructions = [];
+  // An add from an earlier day stands only while it is still the product's last word on the security.
+  const lastWord = new Map();
   for (const event of context.events || []) {
     // Signal Strength, ETF Pro and Real-Time Alerts are standing stances in the stance book.
-    if (STANCE_PRODUCTS.has(event.productKey)) continue;
+    if (STANCE_PRODUCTS.has(event.productKey) || retiredStanceEvent(event)) continue;
     const instruction = sourceInstruction(event, now);
     // A generic alert headline cannot establish full versus partial action.
     // Require its exact report body/subject or an explicit partial typed action.
     if (!instruction || (instruction.exit && !instruction.evidence.report)) continue;
-    const { symbol, actionKey } = instruction;
+    instructions.push(instruction);
+    const slot = `${instruction.symbol}\u0000${event.productKey}`;
+    if (!(time(lastWord.get(slot)) >= time(event.publishedAt))) lastWord.set(slot, event.publishedAt);
+  }
+  for (const instruction of instructions) {
+    const { symbol, actionKey, event } = instruction;
     const conditionId = `attention:portfolio:${hash([symbol, 'source-action', event.productKey, actionKey]).slice(0, 28)}`;
     const existing = (context.previousAttention || []).find(item => item.id === conditionId && !['resolved', 'superseded'].includes(item.state));
     const date = String(event.marketDate || event.publishedAt).slice(0, 10);
-    if (date !== context.marketDate && !existing && !awaiting.has(`${date}\u0000${symbol}`)) continue;
     const slot = `${symbol}\u0000${event.productKey}`;
+    const standingAdd = instruction.change?.action === 'OPEN' && context.marketDate && addIsCurrent(date, context.marketDate)
+      && time(lastWord.get(slot)) === time(event.publishedAt);
+    if (date !== context.marketDate && !existing && !standingAdd && !awaiting.has(`${date}\u0000${symbol}`)) continue;
     const previous = latest.get(slot);
     if (!previous || time(previous.event.publishedAt) < time(event.publishedAt)) latest.set(slot, instruction);
   }
   const output = [];
   for (const { symbol, event, evidence, exit, change, actionKey } of latest.values()) {
     // Only a red Trade/Trend break replaces a source instruction; a sizing review never hides one.
-    if (conflicts.some(item => item.symbol === symbol && item.severity === ACTION_REQUIRED)) continue;
-    const state = holdingState(context.holdings, symbol, true, now);
+    const scoped = PRODUCT_ACCOUNTS[event.productKey];
+    const accountBook = scoped ? context.accountBooks?.[event.productKey] : null;
+    // An account-scoped product waits for that account's book; every other product for the live book.
+    if (scoped ? !(accountBook && Array.isArray(accountBook.positions) && accountBook.asOf) : !verified) continue;
+    if (!scoped && conflicts.some(item => item.symbol === symbol && item.severity === ACTION_REQUIRED)) continue;
+    const state = scoped ? accountState(accountBook, symbol) : holdingState(context.holdings, symbol, true, now);
+    // An account that follows the product mirrors its adds too: a blue Action to open the position
+    // until that account's statement shows it held on the published side. Every other product's add
+    // is checked against the live book: not held at all is the same blue Action (held the other way
+    // is the red card below).
+    if (change?.action === 'OPEN' && change.side && (scoped ? Math.sign(state.quantity) !== (change.side === 'Long' ? 1 : -1) : !state.quantity)) {
+      const product = event.productLabel || 'The source';
+      const openRows = scoped ? [row('Action', `${product} added ${symbol} (${change.side}) → buy ${change.side}`), row('Account', scoped),
+        row('Account position', state.quantity ? `${state.quantity > 0 ? 'Long' : 'Short'} (as of ${shortDate(accountBook.asOf)})` : `Not held (as of ${shortDate(accountBook.asOf)})`)]
+        : [row('Action', `${product} added ${symbol} (${change.side}), not held → ${openVerb(change.side)}`), ...positionRows(state)];
+      const range = publishedRange(event);
+      if (range) openRows.push(row('Published range', range));
+      openRows.push(...durationRows(context, symbol, now));
+      const citation = { id: evidence.report?.citationId || `cite_${hash(event.sourceMessageId).slice(0, 24)}`, title: evidence.report?.title || event.productLabel,
+        product: event.productKey, publicationDate: event.marketDate, sourceUri: event.sourceUrl || `gmail://message/${event.sourceMessageId}`,
+        excerpt: evidence.report?.bodyText || event.excerpt, ...emailClip(event.sourceMessageId, symbol) };
+      output.push(finding({ key: [symbol, 'source-action', event.productKey, actionKey], material: [actionKey, change.side, range, scoped ? accountBook.asOf : String(event.marketDate || event.publishedAt).slice(0, 10)],
+        symbol, kind: 'opportunity', priority: 1, action: 'add', publishedAt: event.publishedAt, rows: openRows,
+        sourceLinks: [{ label: event.productLabel || 'Source', citation }], state: { ...state, event } }));
+      continue;
+    }
     if (!state.quantity) continue;
     const held = state.quantity > 0 ? 'Long' : 'Short';
     if (exit ? exit[0] !== held : !contradicts(change, held)) continue;
@@ -340,7 +582,10 @@ function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
         : `${product} went ${change.side} vs your ${held} → review`;
     const range = publishedRange(event);
     const headline = text(event.excerpt).startsWith('{') ? '' : text(event.excerpt);
-    const rows = [...positionRows(state), row('Action', actionText)];
+    // Go-Anywhere is followed only in the Roth IRA, so its cards name that account first, under Ticker.
+    // The account's position is dated: its statement runs a business day or two behind.
+    const rows = [...(scoped ? [row('Account', scoped), row('Account position', `${held} (as of ${shortDate(accountBook.asOf)})`)] : positionRows(state)),
+      row('Action', actionText)];
     if (range) rows.push(row('Published range', range));
     if (contextLines.length || headline) rows.push(row('Context', contextLines.length ? contextLines.join(' ') : headline));
     rows.push(...durationRows(context, symbol, now));
@@ -352,8 +597,41 @@ function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
       symbol, kind: 'portfolio', priority: 0, severity: ACTION_REQUIRED, action: exit ? evidence.action.toLowerCase() : change.action === 'REMOVE' ? 'remove' : 'opposing position',
       publishedAt: event.publishedAt, rows, sourceLinks: [{ label: event.productLabel || 'Source', citation }], state: { ...state, event } }));
   }
+  output.push(...publishedBookFindings(context, now, new Set(output.map(item => `${item.event?.productKey}\u0000${item.symbol}`))));
   return output;
 }
+// The account follows the product's whole published list, not only the day's changes: every
+// listed ETF the account does not hold on its side is a blue Action to buy it. Today's adds
+// already have their own card. A held ETF the list no longer names is left alone (it may be cash).
+function publishedBookFindings(context, now, covered) {
+  const output = [];
+  for (const [productKey, account] of Object.entries(PRODUCT_ACCOUNTS)) {
+    const book = context.accountBooks?.[productKey];
+    if (!book?.published?.rows || !Array.isArray(book.positions) || !book.asOf) continue;
+    const label = context.productLabels?.[productKey] || PRODUCT_LABELS[productKey] || productKey;
+    for (const listed of book.published.rows) {
+      const symbol = symbolOf(listed.ticker);
+      if (!symbol || covered.has(`${productKey}\u0000${symbol}`)) continue;
+      const state = accountState(book, symbol);
+      if (Math.sign(state.quantity) === (listed.side === 'Long' ? 1 : -1)) continue;
+      const rows = [row('Action', `${label} holds ${symbol} (${listed.side}) → buy ${listed.side}`), row('Account', account),
+        row('Account position', state.quantity ? `${state.quantity > 0 ? 'Long' : 'Short'} (as of ${shortDate(book.asOf)})` : `Not held (as of ${shortDate(book.asOf)})`),
+        ...(listed.dateAdded ? [row('In the book since', shortDate(listed.dateAdded))] : []), ...durationRows(context, symbol, now)];
+      const messageId = book.published.messageId;
+      const citation = { id: `cite_${hash([productKey, book.published.date, symbol]).slice(0, 24)}`, title: label, product: productKey,
+        publicationDate: book.published.date, sourceUri: messageId ? `gmail://message/${messageId}` : null, excerpt: `${listed.etf || symbol} · ${listed.side}`,
+        ...(messageId ? emailClip(messageId, symbol) : {}) };
+      const event = { productKey, productLabel: label, marketDate: book.published.date, publishedAt: `${book.published.date}T12:00:00Z`, sourceMessageId: messageId };
+      output.push(finding({ key: [symbol, 'published-book', productKey, listed.side], material: [listed.side, book.published.date, book.asOf, state.quantity],
+        symbol, kind: 'opportunity', priority: 1, action: 'add', publishedAt: event.publishedAt, rows,
+        sourceLinks: [{ label, citation }], state: { ...state, event } }));
+    }
+  }
+  return output;
+}
+const PRODUCT_LABELS = { 'go-anywhere': 'Go-Anywhere Portfolio' };
+// Products whose calls apply to one account only.
+const PRODUCT_ACCOUNTS = { 'go-anywhere': 'Roth IRA' };
 // Without verified holdings, today's exits and removals cannot be matched to the
 // book. An Alert needs a position the Analyst confirmed, so this is only a
 // notice that the check is waiting; the user is never asked to confirm holdings.
@@ -513,10 +791,62 @@ function opportunityFindings(context, now, verified, conflicts, sentenceMemo) {
   }
   return output;
 }
-function accountFindings(context, now) {
+// Funding trims (user-specified 2026-11-29): a cash or margin shortfall names the long to sell and how much, in % of
+// NLV, never shares. The order never breaks the process: cash funds first, then longs in the top third of their Risk
+// Range (the sale the process already calls for), then the worst holding: a product against it, no product behind it,
+// above MAX, and last a mid-range long. A supported long low in its range, or with no range, is never named.
+// A cover is never suggested: buying back a short spends the cash its collateral releases, and the dashboard reads
+// no per-position margin requirement to show that a cover frees margin.
+const TRIM_LINES = 3;
+function fundingTrimCandidates(context, now, portfolio, stances) {
+  const book = context.holdings;
+  const rules = new Map(portfolio.map(item => [item.symbol, item.rule?.rule]));
+  const opposed = new Set(stances.filter(item => item.presentation.stance).map(item => item.symbol));
+  const candidates = [];
+  for (const scanned of scanHoldings(context.stanceBook, book.positions)) {
+    if (scanned.side !== 'LONG') continue;
+    const { symbol } = scanned;
+    const weight = holdingState(book, symbol, true, now).currentHolding?.weightPct ?? null;
+    const line = Object.values(context.riskRangeWatch?.lines || {}).find(item => symbolOf(item.symbol) === symbol && item.price !== null && number(item.pct) !== null);
+    const held = (book.ruleHoldings || []).find(candidate => symbolOf(candidate.holding) === symbol && candidate.heldSide === 'LONG');
+    const bullish = Boolean(held) && !invalid(held) && ['trade', 'trend'].some(field => held[field] === 'BULLISH' && signalEvidence(held, field, now));
+    const rule = rules.get(symbol);
+    let tier; let reason;
+    if (isCashLikeSymbol(symbol)) [tier, reason] = [0, 'cash fund'];
+    else if (line && ['top', 'above'].includes(line.zone)) [tier, reason] = [1, rangeWhere(line.zone, line.pct)];
+    else if (opposed.has(symbol) && scanned.opposing.length) {
+      const call = stanceCall(scanned.opposing[0]);
+      [tier, reason] = [2, `${call.product} ${titled(call.action)} ${monthDay(call.date)}`];
+    } else if (['TRADE_BREAK', 'TREND_BREAK'].includes(rule)) [tier, reason] = [2, rule === 'TRADE_BREAK' ? 'Trade broke' : 'Trend broke'];
+    else if (!scanned.supporting.length && !bullish) [tier, reason] = [3, 'no product behind it'];
+    else if (['ABOVE_MAX', 'RISK_CAP'].includes(rule)) [tier, reason] = [4, rule === 'ABOVE_MAX' ? 'above MAX' : 'too volatile to size'];
+    else if (line?.zone === 'middle') [tier, reason] = [5, `mid-range (${Math.round(line.pct)}%)`];
+    else continue;
+    // Range tiers sell the highest in range first; the others the largest, so fewer sales close the gap.
+    candidates.push({ symbol, weight, tier, reason, rank: [1, 5].includes(tier) ? line.pct : weight ?? 0 });
+  }
+  return candidates.sort((a, b) => a.tier - b.tier || b.rank - a.rank || a.symbol.localeCompare(b.symbol));
+}
+// One "SYMBOL reason → sell X% NLV" line per sale until the gap is closed. `needPct` is null when the gap cannot be
+// stated in % of NLV (a margin deficit, or no verified NLV): the first candidate is named without a size.
+function fundingTrimLines(candidates, needPct) {
+  if (needPct === null) return candidates.slice(0, 1).map(item => ({ symbol: item.symbol, text: `${item.symbol} ${item.reason} → sell first` }));
+  const lines = [];
+  let remaining = needPct;
+  for (const item of candidates.filter(candidate => candidate.weight > 0)) {
+    if (remaining <= 0 || lines.length === TRIM_LINES) break;
+    const all = item.weight <= remaining;
+    lines.push({ symbol: item.symbol, text: `${item.symbol} ${item.reason} → sell ${all ? `all (${pct(item.weight)} NLV)` : `${pct(remaining)} NLV`}` });
+    remaining = Math.round((remaining - Math.min(item.weight, remaining)) * 100) / 100;
+  }
+  if (remaining > 0) lines.push({ symbol: null, text: `${lines.length ? 'Still short' : 'No trim fits the process'} → choose a long to sell ${pct(remaining)} NLV` });
+  return lines;
+}
+function accountFindings(context, now, verified = false, portfolio = [], stances = []) {
   const account = context.account || {};
   const fresh = account.verified === true && !invalid(account) && dated(account.asOf, new Date(now.getTime() + 30000)) && now.getTime() - time(account.asOf) <= 60000;
   const output = [];
+  const candidates = verified ? fundingTrimCandidates(context, now, portfolio, stances) : null;
   for (const issue of account.issues || []) {
     if (typeof issue !== 'string') continue;
     const history = issue.match(/^Interest discrepancy \((\d{4}-\d{2}-\d{2})\):/);
@@ -527,13 +857,23 @@ function accountFindings(context, now) {
     if (!type) continue;
     const publishedAt = history ? history[1] : account.asOf;
     const citation = { id: `cite_${hash(['account', type, history?.[1] || 'current']).slice(0, 28)}`, title: 'Verified Balance Review evidence', product: 'portfolio-balance', publicationDate: String(publishedAt).slice(0, 10), sourceUri: '/api/portfolio/balance', excerpt: issue };
-    output.push(finding({ key: ['account', type, history?.[1]], material: [type, history ? issue : type], symbol: type, kind: 'account', priority: 0, action: 'review account issue', publishedAt,
-      rows: [row('Action', history ? 'Reconcile interest' : 'Fix funding/margin shortfall'), row('Context', issue)],
+    // Selling a long raises its value in cash, so a cash or buffer shortfall is closed by a sale of that size. What a
+    // sale frees against a margin deficit depends on the position's own requirement, which is not read: no size.
+    const gap = ['Cash funding', 'Policy buffer'].includes(type) ? number(Number((issue.match(/shortfall: \$([\d,]+(?:\.\d+)?)/) || [])[1]?.replace(/,/g, ''))) : null;
+    const nlv = number(account.netLiquidation);
+    const needPct = gap > 0 && nlv > 0 ? Math.ceil(gap / nlv * 10000) / 100 : null;
+    // An unverified book names nothing; a verified one with no candidate says so.
+    const trims = history || !candidates ? [] : candidates.length || needPct !== null ? fundingTrimLines(candidates, needPct)
+      : [{ symbol: null, text: 'No trim fits the process → choose a long to sell' }];
+    const action = history ? 'Reconcile interest' : trims.length ? trims.map(line => line.text).join('\n') : 'Fix funding/margin shortfall';
+    // A different named sale is a new recommendation; a changed amount for the same names is not.
+    output.push(finding({ key: ['account', type, history?.[1]], material: [type, history ? issue : type, ...(trims.length ? [trims.map(line => line.symbol)] : [])], symbol: type, kind: 'account', priority: 0, action: 'review account issue', publishedAt,
+      rows: [row('Action', action), row('Context', issue)],
       sourceLinks: [{ label: 'Balance evidence', citation }], state: history ? { researchOnly: true } : { requiresFreshBalance: true, balanceVerified: true, balanceVerifiedAt: account.asOf } }));
   }
   return { findings: output, complete: fresh && account.historyVerified === true };
 }
-const STANCE_PRODUCT_NAMES = { 'signal-strength': 'Signal Strength', 'signal-strength-shorts': 'Signal Strength Shorts', 'etf-pro': 'ETF Pro', 'real-time-alert': 'Real-Time Alert' };
+const STANCE_PRODUCT_NAMES = { 'signal-strength': 'Signal Strength', 'etf-pro': 'ETF Pro', 'real-time-alert': 'Real-Time Alert' };
 const monthDay = date => new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const amount = value => String(Math.round(value * 100) / 100);
 // Where the position is, where the calls take it, and the order between them.
@@ -552,6 +892,31 @@ function stanceOrder(context, symbol, state, side, partial, now) {
     order: { verb, quantity: Math.round((quantity - remaining) * 100) / 100, upTo: true, note: `stays ${side.toLowerCase()}` } };
 }
 const orderLine = ({ order }) => `${order.verb} ${order.quantity === null ? 'some' : `${amount(order.quantity)} ${order.quantity === 1 ? 'share' : 'shares'}`}`;
+// The three most recent product calls on a held security, either way: the standing ones and the book's
+// earlier calls, one row per product, action and day.
+const latestCalls = ({ opposing, supporting, history }) => [...new Map([...opposing, ...supporting, ...(history || [])].map(stanceCall)
+  .map(call => [[call.product, call.action, call.date].join('|'), call])).values()]
+  .sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product)).slice(0, 3);
+// A position held past the alert that closed Hedgeye's view of it. Another product still listing the held side
+// keeps it covered; with none it has no product view at all and leads the list.
+function untrackedFinding(context, now, scanned, state, sourceLinks) {
+  const { symbol, side, opposing, supporting } = scanned;
+  const exit = opposing[0];
+  const closed = stanceCall(exit);
+  const calls = latestCalls(scanned);
+  const held = side === 'LONG' ? 'Long' : 'Short';
+  const listed = [...new Set(supporting.map(item => stanceCall(item).product).filter(Boolean))];
+  const daysOut = Math.max(0, Math.round((Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`) - Date.parse(`${exit.date}T00:00:00Z`)) / 86400000));
+  const line = Object.values(context.riskRangeWatch?.lines || {}).find(item => item.symbol === symbol && item.price !== null);
+  const action = `Real-Time Alert ${titled(closed.action)} ${monthDay(exit.date)} → ${listed.length ? `still ${held} on ${listed.join(', ')}` : 'no product view; watch closer'}.`;
+  const rows = [...positionRows(state), row('Action', action),
+    row('Untracked', `${daysOut} ${daysOut === 1 ? 'day' : 'days'}`), ...calls.map(call => row(call.product, `${call.action} ${monthDay(call.date)} · ${call.bias}`)),
+    ...(line ? [riskRangeRow(context, line)] : []), ...durationRows(context, symbol, now)];
+  const result = finding({ key: [symbol, 'untracked', side], material: [side, exit.date, exit.stance, listed], symbol, kind: 'portfolio', priority: listed.length ? 2 : 1,
+    action: 'untracked', publishedAt: exit.at, rows, sourceLinks, state });
+  result.presentation.untracked = { side, closedBy: closed, since: exit.date, listed, calls };
+  return result;
+}
 // The whole verified book against every product's standing stance. Unlike a
 // source event, a stance holds until the product changes it, so the first
 // verified read after Gateway connects sees every contradiction at once.
@@ -565,6 +930,15 @@ function stanceFindings(context, now, verified) {
     const state = holdingState(context.holdings, symbol, true, now);
     if (!state.quantity) continue;
     const partial = opposing.every(item => item.partial);
+    const sourceLinks = opposing.map(item => ({ label: STANCE_PRODUCT_NAMES[item.product], citation: { id: `cite_${hash([item.sourceUri, item.slot, item.date, item.stance]).slice(0, 24)}`,
+      title: `${STANCE_PRODUCT_NAMES[item.product]}: ${symbol} ${item.label}`, product: item.product, publicationDate: item.date, sourceUri: item.sourceUri, excerpt: item.headline || `${symbol} ${item.label}`,
+      ...emailClip(item.sourceMessageId, symbol) } }));
+    // A full Real-Time Alert sell or cover is the end of Hedgeye's view, not an instruction against the position
+    // (user-specified 2026-11-24): a position still held past it joins the Untracked list in blue.
+    if (opposing.every(item => item.slot === 'real-time-alert' && item.stance.startsWith('EXIT_'))) {
+      output.push(untrackedFinding(context, now, scanned, state, sourceLinks));
+      continue;
+    }
     const key = [symbol, 'stance', scanned.side];
     // A Sell/Cover-SOME is acted on once the position shrinks from where it stood when first raised.
     const latest = opposing[0];
@@ -572,19 +946,12 @@ function stanceFindings(context, now, verified) {
       && !['resolved', 'superseded'].includes(item.state));
     const baseline = previous?.stanceBaseline?.date === latest.date ? previous.stanceBaseline : { date: latest.date, quantity: state.quantity };
     if (partial && Math.abs(state.quantity) < Math.abs(baseline.quantity)) continue;
-    // The three most recent product calls on this security, either way: the standing ones and the book's
-    // earlier calls, one row per product, action and day.
-    const calls = [...new Map([...opposing, ...supporting, ...(scanned.history || [])].map(stanceCall)
-      .map(call => [[call.product, call.action, call.date].join('|'), call])).values()]
-      .sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product)).slice(0, 3);
+    const calls = latestCalls(scanned);
     const plan = stanceOrder(context, symbol, state, scanned.side, partial, now);
     const rows = [...positionRows(state),
       ...calls.map(call => row(call.product, `${call.action} ${monthDay(call.date)} · ${call.bias}`)),
       { ...row('Order', orderLine(plan)), requiresFreshHoldings: true },
       ...durationRows(context, symbol, now)];
-    const sourceLinks = opposing.map(item => ({ label: STANCE_PRODUCT_NAMES[item.product], citation: { id: `cite_${hash([item.sourceUri, item.slot, item.date, item.stance]).slice(0, 24)}`,
-      title: `${STANCE_PRODUCT_NAMES[item.product]}: ${symbol} ${item.label}`, product: item.product, publicationDate: item.date, sourceUri: item.sourceUri, excerpt: item.headline || `${symbol} ${item.label}`,
-      ...emailClip(item.sourceMessageId, symbol) } }));
     const result = finding({ key, material: [scanned.side, opposing.map(item => [item.slot, item.stance, item.date])],
       symbol, kind: 'portfolio', priority: 0, severity: ACTION_REQUIRED, action: plan.verdict,
       publishedAt: opposing.map(item => item.at).sort().at(-1), rows, sourceLinks, state: { ...state, stanceBaseline: baseline } });
@@ -593,6 +960,119 @@ function stanceFindings(context, now, verified) {
     const name = securityName(context, symbol) || [...opposing, ...supporting].find(item => item.name)?.name;
     result.presentation.stance = { ...(name ? { name } : {}), calls, ...plan };
     output.push(result);
+  }
+  return output;
+}
+// Signal Strength, ETF Pro and Real-Time Alerts are read from the stance book, so their adds are too: a name one of
+// them newly lists or signals that the live book does not hold is the same blue Action as any other product's add.
+// A name held the other way is already the red stance card; a pasted or uploaded list is a listing, not an add.
+function stanceAddFindings(context, now, verified) {
+  if (!verified || !context.marketDate) return [];
+  const book = context.stanceBook;
+  const output = [];
+  for (const [symbol, slots] of Object.entries(book?.tickers || {})) {
+    for (const [slot, entry] of Object.entries(slots)) {
+      const side = { LONG: 'Long', SHORT: 'Short' }[entry.stance];
+      const product = STANCE_PRODUCT_NAMES[entry.product];
+      if (!side || !product || entry.manual) continue;
+      if (entry.roster && book.rosters?.[slot] && (entry.seen || entry.date) < book.rosters[slot]) continue; // Dropped off its list.
+      const alert = slot === 'real-time-alert';
+      const added = alert ? entry.date : entry.since || entry.date;
+      if (!addIsCurrent(added, context.marketDate, entry.product === 'etf-pro' ? ADD_WINDOW_DAYS : 0)) continue;
+      const state = holdingState(context.holdings, symbol, true, now);
+      if (state.quantity) continue;
+      const said = alert ? `${product} ${entry.label} signal on ${symbol}` : `${product} added ${symbol} (${side})`;
+      const rows = [row('Action', `${said}, not held → ${openVerb(side)}`), ...positionRows(state), ...durationRows(context, symbol, now)];
+      const citation = { id: `cite_${hash([entry.sourceUri, slot, added, entry.stance]).slice(0, 24)}`, title: `${product}: ${symbol} ${entry.label}`, product: entry.product,
+        publicationDate: entry.date, sourceUri: entry.sourceUri, excerpt: entry.headline || `${symbol} ${entry.label}`, ...emailClip(entry.sourceMessageId, symbol) };
+      output.push(finding({ key: [symbol, 'stance-add', slot, side], material: [side, added], symbol, kind: 'opportunity', priority: 1, action: 'add',
+        publishedAt: alert ? entry.at : `${added}T12:00:00Z`, rows, sourceLinks: [{ label: product, citation }], state }));
+    }
+  }
+  return output;
+}
+// Several products adding the same name the same way make one card: the first (a list add before an alert) leads,
+// the others follow as "Also" with their own sources. An account's own add card (Roth IRA) stays apart.
+function oneAddPerSecurity(findings) {
+  const leads = new Map();
+  const output = [];
+  for (const item of findings) {
+    const lead = item.presentation.rows[0];
+    const side = item.action === 'add' && !item.account && lead?.label === 'Action' ? lead.text.match(/, not held → (buy|short)$/)?.[1] : null;
+    const first = side && leads.get(`${item.symbol}\u0000${side}`);
+    if (!side || !first) { if (side) leads.set(`${item.symbol}\u0000${side}`, item); output.push(item); continue; }
+    const rows = first.presentation.rows;
+    const also = rows.find(entry => entry.label === 'Also');
+    const said = lead.text.replace(/, not held → (?:buy|short)$/, '');
+    if (also) also.text += `\n${said}`; else rows.splice(1, 0, row('Also', said));
+    first.presentation.sourceLinks.push(...item.presentation.sourceLinks.filter(link => !first.presentation.sourceLinks.some(kept => kept.citation.id === link.citation.id)));
+    first.fingerprint = hash([first.fingerprint, said]);
+  }
+  return output;
+}
+// Where a held position stands in its published range, one condition → action line each.
+const rangeFigure = value => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Past either end still reads as that end's third, with the true percentage (127%, -20%).
+const rangeWhere = (zone, pct) => `${['top', 'above'].includes(zone) ? 'Top' : 'Bottom'} 1/3 RR (${Math.round(pct)}%)`;
+const beyondRange = zone => ['above', 'below'].includes(zone);
+function rangeAction(side, zone) {
+  const withPosition = side === 'Long' ? { top: 'reduce position', above: 'reduce position', bottom: 'add to position' } : { bottom: 'reduce position', below: 'reduce position', top: 'add to position' };
+  return withPosition[zone] || `moving against your ${side}`;
+}
+const lowerFirst = value => value[0].toLowerCase() + value.slice(1);
+const rangeSource = line => (line.cadence === 'weekly' ? `${line.source}; ${monthDay(line.asOf)}` : line.source || 'Risk Ranges');
+const rangeCitation = line => [{ label: rangeSource(line), citation: { id: `cite_${hash(['risk-range', line.symbol, line.low, line.high, line.asOf]).slice(0, 28)}`,
+  title: `${line.source || 'Risk Ranges'}: ${line.symbol} Risk Range`, product: line.sourceId || 'risk-ranges', publicationDate: line.asOf, excerpt: `${line.symbol} ${rangeFigure(line.low)}–${rangeFigure(line.high)}`, ...emailClip(line.messageId, line.symbol) } }];
+// The row's text stays for the Analyst's context; the card draws the bar from `range`.
+function riskRangeRow(context, line) {
+  const printed = alphaLines(context.alphaCodeWatch, line.symbol);
+  const levelOf = duration => printed.find(item => item.duration === duration)?.level ?? null;
+  return { ...row('Risk Range', `${rangeFigure(line.low)}–${rangeFigure(line.high)} · ${rangeSource(line)}`),
+    range: { low: line.low, high: line.high, price: line.price, decimals: 2, unit: '',
+      ...(printed.length ? { alphaCode: { trade: levelOf('trade'), trend: levelOf('trend'), approximate: printed.some(item => item.approximate), dots: true, product: printed[0].productLabel || '' } } : {}) } };
+}
+function riskRangeFindings(context, now, verified) {
+  const watch = context.riskRangeWatch;
+  if (!verified || !watch) return [];
+  const output = [];
+  const rangeRow = line => riskRangeRow(context, line);
+  // The security's own MIN / MAX, from the same sizing rule the Above MAX cards use.
+  const sizeLimits = (symbol, state) => {
+    const held = (context.holdings.ruleHoldings || []).find(candidate => symbolOf(candidate.holding) === symbol);
+    if (!held) return [];
+    const rule = evaluatePortfolioRule({ ...held, weightPct: state.currentHolding?.weightPct ?? null }, context.holdings.asOf);
+    return number(rule.minWeight) === null ? [] : [processLimitRow(rule)];
+  };
+  for (const line of Object.values(watch.lines || {})) {
+    const state = holdingState(context.holdings, line.symbol, true, now);
+    if (!state.quantity || line.price === null) continue;
+    const side = state.quantity > 0 ? 'Long' : 'Short';
+    const weight = state.currentHolding ? ` to ${state.currentHolding.weightPct.toFixed(2)}%` : '';
+    const add = (line.adds || []).filter(item => item.date === watch.marketDate && (item.to > 0) === (state.quantity > 0)).at(-1);
+    const card = (key, material, action, signal, publishedAt, beyond) => output.push(finding({ key, material, symbol: line.symbol, kind: 'market', priority: 1, action, publishedAt,
+      rows: [...positionRows(state), ...sizeLimits(line.symbol, state), { ...row('Signal', signal), ...(beyond ? { beyondRange: true } : {}) }, rangeRow(line), ...durationRows(context, line.symbol, now)], sourceLinks: rangeCitation(line), state }));
+    if (add) {
+      card([line.symbol, 'risk-range-add', add.date], [line.symbol, add.date, add.zone, side], 'added at the wrong end of the range',
+        `${side} added${weight} in ${lowerFirst(rangeWhere(add.zone, add.pct))} → should be MIN size.`, add.at, beyondRange(add.zone));
+      continue;
+    }
+    const entry = line.entries?.at(-1);
+    if (!entry || entry.to !== line.zone || line.zone === 'middle') continue;
+    card([line.symbol, 'risk-range'], [line.symbol, line.zone, side, entry.at], rangeAction(side, line.zone),
+      `${rangeWhere(line.zone, line.pct)} → ${rangeAction(side, line.zone)}.`, entry.at, beyondRange(line.zone));
+  }
+  for (const note of watch.sizeNotes || []) {
+    const state = holdingState(context.holdings, note.symbol, true, now);
+    if (!state.quantity) continue;
+    const side = state.quantity > 0 ? 'Long' : 'Short';
+    if (note.side && note.side !== side.toUpperCase()) continue;
+    const weight = state.currentHolding ? ` You hold ${state.currentHolding.weightPct.toFixed(2)}%.` : '';
+    const instruction = `${{ covered: 'Cover', sold: 'Sell', trimmed: 'Trim', bought: 'Buy', added: 'Add', shorted: 'Short' }[note.verb] || 'Size'} to ${note.size}`;
+    output.push(finding({ key: [note.symbol, 'size-note', note.date, note.size], material: [note.symbol, note.date, note.size], symbol: note.symbol, kind: 'market', priority: 1,
+      action: instruction.toLowerCase(), publishedAt: `${note.date}T12:00:00Z`,
+      rows: [...positionRows(state), row('Signal', `${instruction}.${weight}`), ...durationRows(context, note.symbol, now)],
+      sourceLinks: [{ label: 'Real-Time Alert', citation: { id: `cite_${hash(['size-note', note.symbol, note.date, note.size]).slice(0, 28)}`, title: `Real-Time Alert: ${note.symbol} at ${note.size}`,
+        product: 'real-time-alert', publicationDate: note.date, excerpt: note.excerpt, ...(note.sourceUri ? { sourceUri: note.sourceUri } : {}), ...emailClip(note.messageId, note.symbol) } }], state }));
   }
   return output;
 }
@@ -608,10 +1088,12 @@ function evaluateResearchAttention(context = {}, now = new Date()) {
   if (!verified) diagnostics.push({ component: 'holdings', status: 'unavailable' });
   const portfolio = portfolioFindings(context, now, verified);
   const stances = stanceFindings(context, now, verified);
-  const actions = [...stances, ...sourceActionFindings(context, now, verified, portfolio, sentenceMemo), ...pendingCheckFindings(context, now, verified)];
+  const actions = [...stances, ...oneAddPerSecurity([...sourceActionFindings(context, now, verified, portfolio, sentenceMemo), ...stanceAddFindings(context, now, verified)]),
+    ...pendingCheckFindings(context, now, verified)];
   const opportunities = opportunityFindings(context, now, verified, [...portfolio, ...stances], sentenceMemo);
-  const accounts = accountFindings(context, now);
-  const alphaCodes = alphaCodeFindings(context, now, verified);
+  const accounts = accountFindings(context, now, verified, portfolio, stances);
+  const alphaCodes = [...alphaCodeFindings(context, now, verified), ...alphaCodePrintFindings(context, now, verified),
+    ...spxLevelFindings(context), ...vixFindings(context), ...regimeFindings(context), ...riskRangeFindings(context, now, verified)];
   const completeKinds = [];
   if (verified && context.holdings.researchComplete !== false && context.research?.scanComplete === true) completeKinds.push('portfolio');
   if (context.research?.scanComplete === true && Array.isArray(context.documents?.products)) completeKinds.push('opportunity', 'market');

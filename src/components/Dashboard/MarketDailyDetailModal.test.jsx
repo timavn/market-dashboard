@@ -49,3 +49,18 @@ test('keeps a wide card expansion at its original left edge and width without ce
     left: 40, top: 120, width: 900,
   });
 });
+
+test('opens directly under the card header band, over the compact rows, and uses the height down to the dock', () => {
+  const card = document.createElement('section');
+  const heading = document.createElement('h2');
+  heading.className = 'market-daily-strip__heading';
+  card.append(heading);
+  const dock = document.createElement('nav');
+  dock.className = 'dashboard-bottom-navigation';
+  document.body.append(card, dock);
+  jest.spyOn(card, 'getBoundingClientRect').mockReturnValue(rectangle(40, 300, 120));
+  jest.spyOn(heading, 'getBoundingClientRect').mockReturnValue({ left: 40, right: 340, width: 300, top: 40, bottom: 58, height: 18 });
+  jest.spyOn(dock, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 1000, width: 1000, top: 700, bottom: 760, height: 60 });
+
+  expect(getMarketDailyExpansionPosition(card)).toMatchObject({ left: 40, top: 58, width: 300, height: 640, maxHeight: 640 });
+});

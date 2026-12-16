@@ -92,7 +92,7 @@
 }
 
 /* Each destination has one labeled button. */
-.dashboard-top-navigation__links > .dashboard-top-navigation__group-trigger,
+.dashboard-top-navigation__links > .dashboard-top-navigation__item,
 .dashboard-top-navigation__utilities > .dashboard-top-navigation__item + .dashboard-top-navigation__item,
 .dashboard-top-navigation .market-events-navigation-trigger {
   border-left: 1px solid var(--navigation-rule);

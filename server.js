@@ -176,6 +176,7 @@ const {
   getConfig: getFlexConfig,
   getReconciliation: getFlexReconciliation,
   publicConfigStatus: getFlexPublicConfigStatus,
+  readAccountPositions: readFlexAccountPositions,
   startFlexActivitySync,
   stopFlexActivitySync,
 } = require('./src/services/ibkrFlexService.cjs');
@@ -321,12 +322,6 @@ const {
   normalizeRequestedSymbols,
 } = require('./src/utils/securityIntelligence.cjs');
 const { createSecurityIntelligenceWorkerService } = require('./src/services/securityIntelligenceWorkerService.cjs');
-const {
-  PRESIGNED_POST_TTL_SECONDS,
-  buildPortfolioPresignedPostParams,
-  createPortfolioUploadKey,
-  validatePortfolioUploadRequest,
-} = require('./src/utils/portfolioUploadPolicy.cjs');
 const { createAnalystRoutes } = require('./src/routes/analyst.cjs');
 const { createPortfolioRefreshResearchWorkerService } = require('./src/services/analyst/portfolioRefreshResearchWorkerService.cjs');
 const { createCurrencyPairsHandler } = require('./src/routes/currencyPairsHandler.cjs');
@@ -1296,7 +1291,8 @@ const predictionHistorySymbol = (symbol) => (symbol.startsWith('^')
   ? Object.keys(YAHOO_TICKER_MAP).find((key) => YAHOO_TICKER_MAP[key] === symbol) || symbol : symbol);
 // The survey consensus changes a few times a month; one read an hour is plenty.
 let predictionCpiConsensus = null;
-const loadPredictionSetupBoard = createSetupBoardLoader({
+// The setup board's readers, kept by name so the Options Review board reads the same Hedgeye inputs.
+const predictionBoardInputs = {
   loadRiskRanges: async ({ now }) => {
     const envelope = await loadRiskRangePublicationEnvelope({ now });
     const date = envelope?.manifest?.publicationDate;
@@ -1321,6 +1317,18 @@ const loadPredictionSetupBoard = createSetupBoardLoader({
   loadPeriodReturns: (symbol) => getPeriodReturnsCached(symbol),
   loadKalshiEvents: (series) => require('./src/services/kalshiClient')
     .kalshiFetch('/events', { series_ticker: series, status: 'open', limit: 200 }).then((body) => body?.events || []),
+  // A setup's lines with their quotes and resting size, and the account they are sized against. Read-only.
+  loadKalshiMarkets: (eventTicker) => require('./src/services/kalshiClient')
+    .paginateKalshi('/markets', { event_ticker: eventTicker, status: 'open', limit: 1000 }, 'markets'),
+  loadKalshiBalance: () => require('./src/services/kalshiClient').kalshiFetch('/portfolio/balance'),
+  // Open positions for the line monitor's held lines and Kalshi book. Read-only.
+  loadKalshiPositions: () => require('./src/services/kalshiClient')
+    .kalshiFetch('/portfolio/positions', { count_filter: 'position', limit: 1000 }),
+  // One line's full order book, so the line monitor can price a bet at what it would actually fill at. Read-only.
+  // The Kalshi roll's high, for the bankroll limits that halve in a drawdown. Local and untracked.
+  rollHighFile: path.join(__dirname, 'data', 'prediction-bankroll', 'roll-high.json'),
+  loadKalshiOrderbook: (ticker) => require('./src/services/kalshiClient')
+    .kalshiFetch(`/markets/${encodeURIComponent(ticker)}/orderbook`).then((body) => body?.orderbook_fp || body?.orderbook || null),
   // The market date's Hedgeye products, read for Alpha Codes, levels, signals and positions.
   // A product not yet published that morning is simply absent.
   // Crypto Quant is stored as the Bitcoin Trend Tracker; it is only asked for when reading an earlier day.
@@ -1328,6 +1336,8 @@ const loadPredictionSetupBoard = createSetupBoardLoader({
     dynamodb.get({ TableName: 'HedgeyeDailySnapshot', Key: { date: marketDate,
       snapshotType: product === 'crypto-quant' ? 'bitcoin-trend-tracker' : product } }).promise()
       .then((result) => (result.Item ? [product, result.Item] : null))))).filter(Boolean)),
+  loadLatestEditions: async ({ products }) => Object.fromEntries(await Promise.all(products.map((product) =>
+    queryLatestSnapshotsByType(product, { limit: 1 }).then((rows) => [product, rows[0] || null])))),
   // Earlier primary Risk Ranges publications, for higher highs and higher lows. Weekdays are
   // probed back from the board's publication; holidays simply have none.
   loadRiskRangeHistory: async ({ before, sessions }) => {
@@ -1364,9 +1374,9 @@ const loadPredictionSetupBoard = createSetupBoardLoader({
   loadVolumeHistory: async (symbols) => Object.fromEntries((await Promise.all(symbols.map((symbol) => fetchYahooAdjustedHistory(symbol, {
     cacheScope: 'prediction-volume', period1: String(Math.floor(Date.now() / 1000) - 200 * 86400),
   }).then(({ bars }) => [symbol, bars], () => null)))).filter(Boolean)),
-  // Recent daily closes for each market's own price, for its Z-score. Treasury yields read FRED.
+  // Recent daily closes for each market's own price, for its Z-score and 1-, 15-, 30- and 90-day changes. Treasury yields read FRED.
   loadPriceHistory: async (symbols) => Object.fromEntries((await Promise.all(symbols.map((symbol) => (getTickerMapping(symbol).source === 'fred'
-    ? fetchFredHistoricalData(getTickerMapping(symbol).ticker, 3).then((rows) => (rows || []).map((row) => ({ date: row.date, close: row.value })))
+    ? fetchFredHistoricalData(getTickerMapping(symbol).ticker, 4).then((rows) => (rows || []).map((row) => ({ date: row.date, close: row.value })))
     : fetchYahooMaximumAdjustedHistory(predictionHistorySymbol(symbol)).then(({ bars }) => bars.map((bar) => ({ date: bar.date, close: bar.rawClose }))))
     .then((closes) => [symbol, closes], () => null)))).filter(Boolean)),
   loadCpiConsensus: async () => {
@@ -1377,7 +1387,37 @@ const loadPredictionSetupBoard = createSetupBoardLoader({
   },
   // The archive is constructed later in this file; the board reads it per request.
   loadPublishedStatements: ({ date }) => publishedTradeArchive.loadStatements({ date }),
+  // The Analyst's live Alpha Code watch: a broken line reads its Trade or Trend Neutral.
+  loadAlphaCodeWatch: () => analystRoutes.dailyWorkflow?.alphaCodeWatch?.() ?? null,
   marketDateFor: (now) => defaultResearchMarketDate(now),
+};
+const loadPredictionSetupBoard = createSetupBoardLoader(predictionBoardInputs);
+// Options Review board (Analyst): the range and Trend Hedgeye publishes on each watchlist name, beside IBKR's call and
+// put quotes at three expiries and the options the account holds. Read-only: contract lookups and snapshots, never an order.
+const loadOptionsReviewBoard = require('./src/services/optionsReviewBoard.cjs').createOptionsBoardLoader({
+  loadRiskRanges: predictionBoardInputs.loadRiskRanges,
+  loadCryptoQuant: predictionBoardInputs.loadCryptoQuant,
+  loadHedgai: predictionBoardInputs.loadHedgai,
+  loadSecurityIntelligence: predictionBoardInputs.loadSecurityIntelligence,
+  loadPublishedStatements: predictionBoardInputs.loadPublishedStatements,
+  loadEtfPro: () => loadEtfProReferenceRanges(),
+  // The account's open options, for the review's side panels.
+  loadPortfolio: () => portfolioDataProvider.getPortfolioSnapshot(process.env.IBKR_ACCOUNT_ID || undefined),
+  marketDateFor: predictionBoardInputs.marketDateFor,
+  loadOptionChains: ({ symbols }) => sidecarRequest('/options/board', {
+    method: 'POST', body: { symbols }, timeoutMs: 60_000 }),
+});
+// One read at a time: a second request while a board is loading shares it instead of asking IBKR twice.
+let optionsReviewBoardLoading = null;
+app.get('/api/options-review/board', async (req, res) => {
+  try {
+    optionsReviewBoardLoading ||= loadOptionsReviewBoard({ now: new Date() })
+      .finally(() => { optionsReviewBoardLoading = null; });
+    res.json(await optionsReviewBoardLoading);
+  } catch (error) {
+    console.error('[options-review-board]', error.message);
+    res.status(503).json({ error: 'Options board unavailable' });
+  }
 });
 // The market day's Alpha Code lines with live prices, for the Analyst's line watch. The
 // levels are re-read every few minutes as the morning's products arrive; prices on every call.
@@ -1386,25 +1426,307 @@ let alphaCodeLevels = null;
 app.get('/api/analyst/alpha-code-lines', async (req, res) => {
   try {
     const { alphaCodeLines } = require('./src/services/analyst/alphaCodeWatch.cjs');
+    const { buildLevelWatch, levelSymbols } = require('./src/services/analyst/marketLevels.cjs');
+    const quoted = async (symbol) => {
+      const quote = await getQuote(symbol).catch(() => null);
+      const price = Number(quote?.price);
+      return quote && Number.isFinite(price) && price > 0 && isQuoteUsableNow(quote, symbol) ? { quote, price } : null;
+    };
     const now = new Date();
     const marketDate = defaultResearchMarketDate(now);
     if (!alphaCodeLevels || alphaCodeLevels.marketDate !== marketDate || now.getTime() - alphaCodeLevels.at > researchRefreshMs(now.getTime(), ALPHA_CODE_LEVELS_MS)) {
-      const board = await loadPredictionSetupBoard({ now, researchDate: marketDate });
-      alphaCodeLevels = { at: now.getTime(), marketDate, lines: alphaCodeLines(board) };
+      const [board, statements, marketStructure] = await Promise.all([
+        loadPredictionSetupBoard({ now, researchDate: marketDate }),
+        publishedTradeArchive.loadStatements({ date: marketDate }).catch(() => null),
+        queryLatestSnapshotsByType('market-structure', { limit: 120 }).catch(() => []),
+      ]);
+      const checks = Object.fromEntries((await Promise.all(levelSymbols(statements).map(async (symbol) => {
+        const seen = await quoted(symbol);
+        return seen ? [symbol, seen.price] : null;
+      }))).filter(Boolean));
+      // A restart answers before the archive has loaded; read it again shortly rather than
+      // serving five minutes of a watch with no printed codes.
+      const archiveRead = statements?.alphaCodes?.length > 0;
+      alphaCodeLevels = { at: archiveRead ? now.getTime() : now.getTime() - ALPHA_CODE_LEVELS_MS + 30_000, marketDate,
+        ...buildLevelWatch({ marketDate, boardLines: alphaCodeLines(board), statements, marketStructure, prices: checks }) };
+      // Market Structure's levels and tiles open the email they were printed in.
+      const structureEmail = date => (date ? marketStructureEmailId(date).catch(() => null) : null);
+      if (alphaCodeLevels.regime) alphaCodeLevels.regime.messageId = await structureEmail(alphaCodeLevels.regime.date);
+      for (const line of alphaCodeLevels.lines.filter(item => item.product === 'market-structure' && !item.messageId)) line.messageId = await structureEmail(line.printedDate);
     }
-    const { lines } = alphaCodeLevels;
+    const { lines, regime, coverage } = alphaCodeLevels;
     const prices = Object.fromEntries((await Promise.all([...new Set(lines.map((line) => line.symbol))].map(async (symbol) => {
-      const quote = await getQuote(symbol).catch(() => null);
-      const price = Number(quote?.price);
+      const seen = await quoted(symbol);
       // A delayed quote keeps the time it was observed, so a break is dated when the price was seen.
-      return quote && Number.isFinite(price) && price > 0 && isQuoteUsableNow(quote, symbol)
-        ? [symbol, { price, asOf: quote.observedAt || now.toISOString(), source: quote.observation?.source || null,
-          delayed: quote.observation?.dataType === 'delayed' }] : null;
+      return seen ? [symbol, { price: seen.price, asOf: seen.quote.observedAt || now.toISOString(), source: seen.quote.observation?.source || null,
+        delayed: seen.quote.observation?.dataType === 'delayed' }] : null;
     }))).filter(Boolean));
-    res.json({ marketDate, lines, prices });
+    res.json({ marketDate, lines, prices, regime, coverage });
   } catch (error) {
     console.error('[alpha-code-lines]', error.message);
     res.status(503).json({ error: 'Alpha Code lines unavailable' });
+  }
+});
+
+// The email a stored product snapshot was read from, for Source links. Editions never change.
+const snapshotEmailIds = new Map();
+async function snapshotEmailId(snapshotType, date) {
+  const key = `${snapshotType}|${date}`;
+  if (snapshotEmailIds.has(key)) return snapshotEmailIds.get(key);
+  const result = await dynamodb.get({ TableName: 'HedgeyeDailySnapshot', Key: { date, snapshotType }, ProjectionExpression: 'htmlSource' }).promise().catch(() => null);
+  const messageId = String(result?.Item?.htmlSource || '').match(/\/messages\/\d{4}-\d{2}-\d{2}\/[^/]+\/([a-f0-9]{8,32})-/i)?.[1] || null;
+  if (messageId) snapshotEmailIds.set(key, messageId);
+  return messageId;
+}
+// Market Structure's snapshot does not name its email; the research ledger does. The newest wins.
+const marketStructureEmailIds = new Map();
+async function marketStructureEmailId(marketDate) {
+  if (marketStructureEmailIds.has(marketDate)) return marketStructureEmailIds.get(marketDate);
+  const ids = new Set();
+  let ExclusiveStartKey;
+  do {
+    const page = await dynamodb.query({ TableName: 'ResearchEntityEventsV1', IndexName: 'marketDate-index', KeyConditionExpression: '#date = :date', FilterExpression: '#product = :product',
+      ProjectionExpression: 'sourceMessageId', ExpressionAttributeNames: { '#date': 'marketDate', '#product': 'productKey' }, ExpressionAttributeValues: { ':date': marketDate, ':product': 'market-structure' },
+      ...(ExclusiveStartKey ? { ExclusiveStartKey } : {}) }).promise();
+    for (const item of page.Items || []) if (item.sourceMessageId) ids.add(item.sourceMessageId);
+    ExclusiveStartKey = page.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  const messageId = [...ids].sort().at(-1) || null;
+  if (messageId) marketStructureEmailIds.set(marketDate, messageId);
+  return messageId;
+}
+
+// Books for products that are followed in one account only. Go-Anywhere runs in the Roth IRA,
+// which the Gateway session does not list, so its holdings come from the newest IBKR activity
+// statement: the one statement account that is not the primary (Gateway) account.
+app.get('/api/analyst/account-books', (req, res) => {
+  try {
+    const primary = String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim();
+    const others = getFlexConfig().expectedAccountIds.filter(accountId => accountId !== primary);
+    const roth = primary && others.length === 1 ? readFlexAccountPositions(others[0]) : null;
+    res.json({ books: roth ? { 'go-anywhere': { account: 'Roth IRA', asOf: roth.asOf, fetchedAt: roth.fetchedAt,
+      positions: roth.positions.map(({ symbol, quantity, marketValue }) => ({ symbol, quantity, marketValue })) } } : {} });
+  } catch {
+    res.status(503).json({ error: 'Account books unavailable' });
+  }
+});
+
+// Each held security's published range with a live price, for the Analyst's range watch,
+// and what Keith has said about his own size in the last week of Real-Time Alerts.
+const RISK_RANGE_NOTES_MS = 5 * 60_000;
+const RISK_RANGE_MAX_SYMBOLS = 200;
+let riskRangeSizeNotes = null;
+app.get('/api/analyst/risk-range-lines', async (req, res) => {
+  try {
+    const { sizeNotesFromEvents } = require('./src/services/analyst/riskRangeWatch.cjs');
+    const { loadStanceLedger } = require('./src/services/analyst/stanceBook.cjs');
+    const symbols = [...new Set(String(req.query.symbols || '').split(',').map(symbol => symbol.trim().toUpperCase()).filter(Boolean))].slice(0, RISK_RANGE_MAX_SYMBOLS);
+    const now = new Date();
+    const batches = [];
+    for (let offset = 0; offset < symbols.length; offset += securityUniverse.MAX_SYMBOLS) batches.push(symbols.slice(offset, offset + securityUniverse.MAX_SYMBOLS));
+    const records = await Promise.all(batches.map(batch => securityUniverse.load(batch, { fields: ['research'] }).catch(() => null)));
+    const ranges = records.flatMap(record => Object.values(record?.rows || {})).map(({ symbol, research }) => {
+      const field = research?.riskRange;
+      const [low, high] = [Number(field?.value?.lrr), Number(field?.value?.hrr)];
+      // A proxy or unmatched reading is another instrument's range; this security has no bar of its own.
+      return field?.status === 'available' && field.match === 'direct' && low > 0 && high > low
+        ? { symbol, low, high, source: field.source || null, sourceId: field.sourceId || null, asOf: field.asOf || null, cadence: field.cadence || 'daily', messageId: field.sourceMessageId || null } : null;
+    }).filter(Boolean);
+    // The printing product's own email (daily sheet, Early Look, Investing Ideas, a tracker), named by its stored copy.
+    for (const range of ranges.filter(item => item.sourceId && item.asOf && !item.messageId)) range.messageId = await snapshotEmailId(range.sourceId, range.asOf);
+    const prices = Object.fromEntries((await Promise.all(ranges.map(async ({ symbol }) => {
+      const quote = await getQuote(symbol).catch(() => null);
+      const price = Number(quote?.price);
+      return quote && Number.isFinite(price) && price > 0 && isQuoteUsableNow(quote, symbol)
+        ? [symbol, { price, asOf: quote.observedAt || now.toISOString(), source: quote.observation?.source || null, delayed: quote.observation?.dataType === 'delayed' }] : null;
+    }))).filter(Boolean));
+    if (!riskRangeSizeNotes || now.getTime() - riskRangeSizeNotes.at > RISK_RANGE_NOTES_MS) {
+      const ledger = await loadStanceLedger(dynamodb, { days: 7, now }).catch(() => null);
+      if (ledger) riskRangeSizeNotes = { at: now.getTime(), notes: sizeNotesFromEvents(ledger.events) };
+    }
+    res.json({ marketDate: defaultResearchMarketDate(now), complete: records.every(Boolean), ranges, prices, sizeNotes: riskRangeSizeNotes?.notes || [] });
+  } catch (error) {
+    console.error('[risk-range-lines]', error.message);
+    res.status(503).json({ error: 'Risk range lines unavailable' });
+  }
+});
+
+// A security's closes under the range the daily sheet printed for each session; none is carried forward.
+const RISK_RANGE_HISTORY_SESSIONS = 60;
+app.get('/api/analyst/risk-range-history', async (req, res) => {
+  try {
+    const symbol = String(req.query.symbol || '').trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol)) return res.status(400).json({ error: 'symbol is required' });
+    const { rangeHistory } = require('./src/services/analyst/riskRangeWatch.cjs');
+    const instrument = resolveHistoryInstrument(symbol);
+    const [history, daily] = await Promise.all([
+      fetchYahooSizingHistory(symbol).catch(() => null),
+      dynamodb.query({ TableName: 'RiskRangeData', KeyConditionExpression: 'ticker = :ticker', ExpressionAttributeValues: { ':ticker': symbol } }).promise().then(result => result.Items || []).catch(() => []),
+    ]);
+    const bars = (history?.bars || []).map(bar => ({ date: String(bar.date || '').slice(0, 10), close: Number(bar.rawClose ?? bar.close ?? bar.adjustedClose) }));
+    const rows = rangeHistory({ bars, daily: daily.map(item => ({ date: item.date, low: Number(item.lrr), high: Number(item.hrr) })), sessions: RISK_RANGE_HISTORY_SESSIONS });
+    res.json({ symbol, listing: instrument?.yahooSymbol || symbol, rows });
+  } catch (error) {
+    console.error('[risk-range-history]', error.message);
+    res.status(503).json({ error: 'Risk range history unavailable' });
+  }
+});
+
+// How closely each stock follows the sector ETF it is filed under (?pairs=JACK:XLY,SAIA:XLI),
+// on the shared two-year daily bars, and which sector ETF it follows best.
+const SECTOR_FIT_MAX_PAIRS = 100;
+app.get('/api/analyst/sector-fit', async (req, res) => {
+  try {
+    const { SECTOR_ETFS, buildSectorFit } = require('./src/utils/exposureLabDiagnostics.cjs');
+    const assignments = [...new Map(String(req.query.pairs || '').split(',').map(pair => pair.trim().toUpperCase().split(':'))
+      .filter(([symbol, etf]) => /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol || '') && SECTOR_ETFS.includes(etf))
+      .map(([symbol, etf]) => [symbol, { symbol, etf }])).values()].slice(0, SECTOR_FIT_MAX_PAIRS);
+    if (assignments.length === 0) return res.status(400).json({ error: 'pairs must list SYMBOL:SECTOR_ETF' });
+    const symbols = [...new Set([...assignments.map(item => item.symbol), ...SECTOR_ETFS])];
+    const loaded = await mapWithConcurrency(symbols, 6, async symbol => [symbol, (await fetchYahooSizingHistory(symbol).catch(() => null))?.bars || []]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ historicalOnly: true, executable: false, generatedAt: new Date().toISOString(),
+      ...buildSectorFit({ assignments, histories: Object.fromEntries(loaded) }) });
+  } catch (error) {
+    console.error('[sector-fit]', error.message);
+    res.status(503).json({ error: 'Sector fit unavailable' });
+  }
+});
+
+// The board's sized tickets, kept on paper and scored at settlement. Nothing here places an order.
+const predictionPaperLedger = require('./src/services/predictionPaperLedger.cjs').createPaperLedger({ dynamodb,
+  loadKalshiMarkets: (eventTicker) => require('./src/services/kalshiClient')
+    .paginateKalshi('/markets', { event_ticker: eventTicker, limit: 1000 }, 'markets') });
+app.get('/api/prediction-markets/paper-ledger', async (req, res) => {
+  try {
+    await predictionPaperLedger.settle({ force: req.query.settle === '1' });
+    res.json(await predictionPaperLedger.summary({ tickets: req.query.tickets === '1' }));
+  } catch (error) {
+    console.error('[prediction-paper-ledger]', error.message);
+    res.status(503).json({ error: 'Paper ledger unavailable' });
+  }
+});
+
+// Every Kalshi contract the board reads, kept with all its readings (first board of the day, near each event's close,
+// at each real fill) and scored at settlement, so indicators can be compared once the sample is large. Real fills are
+// stored beside them; the first run backfills Kalshi's whole fill history. Read-only toward Kalshi: nothing places orders.
+const predictionContractSnapshots = require('./src/services/predictionContractSnapshots.cjs').createContractSnapshots({ dynamodb,
+  loadKalshiMarkets: (eventTicker) => require('./src/services/kalshiClient')
+    .paginateKalshi('/markets', { event_ticker: eventTicker, limit: 1000 }, 'markets'),
+  loadFills: (floor) => require('./src/services/kalshiClient')
+    .paginateKalshi('/portfolio/fills', { ...(floor ? { min_ts: floor } : {}), limit: 200 }, 'fills', 100),
+  loadBoard: ({ now }) => loadPredictionSetupBoard({ now }),
+  marketDateFor: (now) => defaultResearchMarketDate(now) });
+const runPredictionSnapshots = () => predictionContractSnapshots.tick()
+  .catch((error) => console.error('[prediction-snapshots]', error.message));
+setTimeout(() => {
+  runPredictionSnapshots();
+  setInterval(runPredictionSnapshots, 5 * 60_000).unref();
+}, 60_000).unref();
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD (31 days at most), &type=fills for the real fills, &format=csv for a spreadsheet.
+app.get('/api/prediction-markets/snapshots', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const type = req.query.type === 'fills' ? 'fills' : 'snapshots';
+    const rows = await predictionContractSnapshots.list({ from: String(req.query.from || ''), to: String(req.query.to || ''), type });
+    if (req.query.format !== 'csv') return res.json({ type, rows: rows.length, list: rows });
+    const { toCsv } = require('./src/services/predictionContractSnapshots.cjs');
+    res.type('text/csv').set('Content-Disposition', `attachment; filename="kalshi-${type}-${req.query.from}-${req.query.to}.csv"`).send(toCsv(rows));
+  } catch (error) {
+    if (error.statusCode !== 400) console.error('[prediction-snapshots]', error.message);
+    res.status(error.statusCode || 503).json({ error: error.statusCode === 400 ? error.message : 'Contract snapshots unavailable' });
+  }
+});
+
+// The dock's Performance window: Individual and Roth IRA from daily account values out of the IBKR Flex statements,
+// Kalshi from the stored fills scored to settlement. Research: the contract snapshot study.
+app.get('/api/account-performance/:account', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const records = require('./src/services/performanceRecords.cjs');
+    const account = String(req.params.account || '');
+    if (account === 'kalshi') {
+      const markets = Object.fromEntries(require('./src/constants/predictionMarketUniverse.json').markets.map(market => [market.id, market.label]));
+      return res.json({ account, ...records.kalshiPerformance(await predictionContractSnapshots.allFills(), { markets }) });
+    }
+    if (!['individual', 'roth'].includes(account)) return res.status(404).json({ error: 'Unknown account' });
+    const primary = String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim();
+    const others = getFlexConfig().expectedAccountIds.filter(accountId => accountId !== primary);
+    const accountId = account === 'individual' ? primary : others.length === 1 ? others[0] : null;
+    const book = accountId ? readFlexAccountPositions(accountId) : null;
+    if (!book) return res.json({ account, available: false, reason: 'No IBKR statement for this account' });
+    // IBKR's own daily values when the Flex query carries its NAV section; otherwise the values rebuilt from each
+    // day's statement (positions at IBKR's marks + ending cash, accruals left out).
+    const rebuilt = book.navHistory.length ? null : require('./src/services/ibkrFlexNavHistory.cjs').navHistory(accountId, { dataDir: getFlexConfig().dataDir });
+    const nav = rebuilt || book.navHistory;
+    if (nav.length < 2) return res.json({ account, available: false, statementDate: book.asOf, reason: 'nav-history-building' });
+    const performance = records.accountPerformance({ nav, flows: book.flows, asOf: book.asOf });
+    // SPY (total return) and the 13-week T-bill for the window's benchmark, beta, alpha, Sharpe and Sortino.
+    const yardsticks = performance.available
+      ? await require('./src/services/performanceBenchmark.cjs').performanceBenchmark(performance.curve[0].date)
+      : {};
+    // The short windows' intraday path: the API's own five-minute readings of the account (the Gateway sees
+    // Individual only), the last five weeks of them.
+    let intraday = {};
+    if (performance.available && account === 'individual') {
+      const end = new Date(`${performance.curve.at(-1).date}T00:00:00Z`);
+      end.setUTCDate(end.getUTCDate() - 35);
+      intraday = require('./src/services/intradayAccountValues.cjs').readings(accountId, { from: end.toISOString().slice(0, 10), dataDir: getFlexConfig().dataDir });
+    }
+    res.json({ account, statementDate: book.asOf, navSource: rebuilt ? 'rebuilt' : 'ibkr-nav', ...performance, ...yardsticks, intraday });
+  } catch (error) {
+    console.error('[account-performance]', error.message);
+    res.status(503).json({ error: 'Performance unavailable' });
+  }
+});
+// One of the Performance window's benchmarks (S&P 500, Nasdaq-100, gold, Bitcoin, …) from a date on.
+app.get('/api/performance-benchmark/:key', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const series = await require('./src/services/performanceBenchmark.cjs').benchmarkSeries(String(req.params.key || ''), String(req.query.from || ''));
+    if (!series) return res.status(404).json({ error: 'Benchmark unavailable' });
+    res.json(series);
+  } catch (error) {
+    console.error('[performance-benchmark]', error.message);
+    res.status(503).json({ error: 'Benchmark unavailable' });
+  }
+});
+// A benchmark's five-minute closes by day, for the short windows' intraday path.
+app.get('/api/performance-benchmark/:key/intraday', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const series = await require('./src/services/performanceBenchmark.cjs').benchmarkIntraday(String(req.params.key || ''), String(req.query.from || ''));
+    if (!series) return res.status(404).json({ error: 'Benchmark unavailable' });
+    res.json(series);
+  } catch (error) {
+    console.error('[performance-benchmark]', error.message);
+    res.status(503).json({ error: 'Benchmark unavailable' });
+  }
+});
+app.get('/api/prediction-markets/research', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { contractResearch } = require('./src/services/performanceRecords.cjs');
+    res.json(contractResearch(await predictionContractSnapshots.allSnapshots(), { asOf: new Date().toISOString() }));
+  } catch (error) {
+    console.error('[prediction-research]', error.message);
+    res.status(503).json({ error: 'Contract research unavailable' });
+  }
+});
+
+// Today's Kalshi fills and settlements for the Analyst's Daily Review. Read-only: two account reads, summed.
+const loadPredictionDayActivity = require('./src/services/predictionDayActivity.cjs').createDayActivityLoader({
+  loadFills: (floor) => require('./src/services/kalshiClient')
+    .paginateKalshi('/portfolio/fills', { min_ts: floor, limit: 200 }, 'fills'),
+  loadSettlements: (floor) => require('./src/services/kalshiClient')
+    .paginateKalshi('/portfolio/settlements', { min_ts: floor, limit: 200 }, 'settlements') });
+app.get('/api/prediction-markets/day-activity', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    res.json(await loadPredictionDayActivity({ since: String(req.query.since || '') }));
+  } catch (error) {
+    if (error.statusCode !== 400) console.error('[prediction-day-activity]', error.message);
+    res.status(error.statusCode || 503).json({ error: error.statusCode === 400 ? error.message : 'Kalshi activity unavailable' });
   }
 });
 
@@ -1413,7 +1735,17 @@ const predictionResearchBoards = new Map();
 app.get('/api/prediction-markets/setup-board', async (req, res) => {
   try {
     const researchDate = String(req.query.date || '');
-    if (!researchDate) return res.json(await loadPredictionSetupBoard({ now: new Date() }));
+    if (!researchDate) {
+      const board = await loadPredictionSetupBoard({ now: new Date() });
+      // The day's opening contract snapshots, written in the background; a fault never costs the board.
+      predictionContractSnapshots.recordBoard(board).catch((error) => console.error('[prediction-snapshots] open', error.message));
+      // Paper record of the sized tickets; a ledger fault never costs the board.
+      board.paper = await predictionPaperLedger.record(board).then(() => predictionPaperLedger.settle())
+        .then(() => predictionPaperLedger.summary()).then(({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }) =>
+          ({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }))
+        .catch((error) => { console.error('[prediction-paper-ledger]', error.message); return null; });
+      return res.json(board);
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(researchDate)) return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
     const cached = predictionResearchBoards.get(researchDate);
     if (cached && Date.now() - cached.at < 10 * 60_000) return res.json(cached.board);
@@ -1534,8 +1866,6 @@ const RISK_RANGE_DATA_TABLE = process.env.HEDGEYE_RISK_RANGES_TABLE
 const RESEARCH_EVENT_LEDGER_TABLE = process.env.RESEARCH_EVENT_LEDGER_TABLE
   || AWS_RESOURCE_DEFAULTS.researchEventLedgerTable
   || 'ResearchEventLedgerV2';
-// Signal Strength (longs) and Signal Strength Shorts are separate products with the same book shape.
-const isSignalStrengthType = (type) => type === 'signal-strength' || type === 'signal-strength-shorts';
 const RESEARCH_ENTITY_EVENTS_TABLE = process.env.RESEARCH_ENTITY_EVENTS_TABLE
   || AWS_RESOURCE_DEFAULTS.researchEntityEventsTable
   || 'ResearchEntityEventsV1';
@@ -2398,6 +2728,37 @@ const exposureLabSecurityIdentityResolver = createExposureLabSecurityIdentityRes
   resolveYahooSymbol: (ticker) => resolveHistoryInstrument(ticker)?.yahooSymbol || null,
 });
 
+// ETF Pro's printed range for each ETF it lists, keyed by ticker and dated by the
+// full-book edition that printed it. The last good read stands if a refresh fails.
+function etfProRangesOf(book) {
+  const asOf = book?.meta?.baseSnapshotDate || book?.meta?.snapshotDate || null;
+  if (!book || book.available === false || book.current === false || !Array.isArray(book.rows) || !asOf) return null;
+  // The full-book edition that printed the ranges, not a later action email applied on top of it.
+  const messageId = book.meta?.baseSourceMessageId || book.meta?.sourceMessageId || null;
+  return new Map(book.rows
+    .filter(row => row?.ticker && Number(row.trendLowEnd) > 0 && Number(row.trendHighEnd) > Number(row.trendLowEnd))
+    .map(row => [String(row.ticker).toUpperCase(), { lrr: Number(row.trendLowEnd), hrr: Number(row.trendHighEnd), asOf, messageId,
+      side: row.call || row.side || null }]));
+}
+// The Options Review shows each range with its own date, so it may read the last verified book, as the ETF Pro card
+// does, while an unrelated quarantined email keeps the current one withheld.
+async function loadEtfProReferenceRanges() {
+  const book = await buildEtfProResponse();
+  const reference = book?.lastKnownGood?.referenceOnly === true ? { ...book.lastKnownGood, current: true } : null;
+  return etfProRangesOf(book) || etfProRangesOf(reference);
+}
+const ETF_PRO_RANGES_MS = 5 * 60_000;
+let etfProWeeklyRanges = null;
+async function loadEtfProWeeklyRanges() {
+  if (etfProWeeklyRanges && Date.now() - etfProWeeklyRanges.at < ETF_PRO_RANGES_MS) return etfProWeeklyRanges.ranges;
+  const stale = etfProWeeklyRanges?.ranges || new Map();
+  const book = await buildEtfProResponse().catch(() => null);
+  const ranges = etfProRangesOf(book);
+  if (!ranges) return stale;
+  etfProWeeklyRanges = { at: Date.now(), ranges };
+  return ranges;
+}
+
 // The central per-ticker security record. Every loader is a lazy closure: the
 // research, archive and analyst services it reads are created later in this file.
 const securityUniverse = createSecurityUniverseService({
@@ -2418,6 +2779,8 @@ const securityUniverse = createSecurityUniverseService({
     },
     tradeArchiveStatus: () => publishedTradeArchive.status(),
     loadPublishedStatements: () => publishedTradeArchive.loadStatements({ date: defaultResearchMarketDate(new Date()) }),
+    loadAlphaCodeWatch: () => analystRoutes.dailyWorkflow?.alphaCodeWatch?.() ?? null,
+    loadWeeklyRanges: () => loadEtfProWeeklyRanges(),
   }),
   stance: createStancePiece({ getScoredStanceBook: () => analystRoutes.dailyWorkflow?.scoredStanceBook?.() }),
   marketHistory: createMarketHistoryPiece({
@@ -2428,6 +2791,12 @@ const securityUniverse = createSecurityUniverseService({
 });
 
 app.get('/api/security-universe', createSecurityUniverseHandler({ service: securityUniverse }));
+// Three reviewed labels and risk numbers for the book the Portfolio screen posts (signed % of NAV).
+app.post('/api/portfolio/risk-matrix', require('./src/routes/portfolioRiskMatrix.cjs').createPortfolioRiskMatrixHandler({
+  classification: require('./src/services/securityUniverse/pieces/classification.cjs').createClassificationPiece(),
+  loadHistory: symbol => fetchYahooSizingHistory(symbol),
+  mapConcurrent: mapWithConcurrency,
+}));
 app.get('/api/security-identities', createSecurityIdentitiesHandler({ loadIdentities: symbols => securityUniverse.identities(symbols) }));
 
 function enforceSecurityRiskMetricsCacheCapacity() {
@@ -4601,7 +4970,7 @@ app.get('/api/hedgeye/freshness', async (req, res) => {
 
     // 2. Processing Snapshots (HedgeyeDailySnapshot Table)
     // Other types are stored as single snapshot items per day
-    const snapshotTypes = ['top-3-things', 'early-look', 'bitcoin-trend-tracker', 'momo-tracker', 'signal-strength', 'signal-strength-shorts', 'portfolio-solutions', 'the-macro-show', 'the-call', 'real-time-alert', 'market-structure', 'cftc-positioning', 'etf-pro', 'inflation-nowcast'];
+    const snapshotTypes = ['top-3-things', 'early-look', 'bitcoin-trend-tracker', 'momo-tracker', 'signal-strength', 'portfolio-solutions', 'the-macro-show', 'the-call', 'real-time-alert', 'market-structure', 'cftc-positioning', 'etf-pro', 'inflation-nowcast'];
 
     // Query one bounded latest row per product through the metadata-only GSI.
     // This replaced the previous full-table scan on every status refresh.
@@ -5830,7 +6199,6 @@ async function buildHedgeyeChangelogResponse() {
       'bitcoin-trend-tracker',
       'momo-tracker',
       'signal-strength',
-      'signal-strength-shorts',
       'portfolio-solutions',
       'the-macro-show',
       'the-call',
@@ -5902,7 +6270,7 @@ async function buildHedgeyeChangelogResponse() {
           }
 
           // For signal-strength, use explicit added/removed from the PDF even with just 1 snapshot
-          if (isSignalStrengthType(type) && recentSnapshots.length === 1) {
+          if (type === 'signal-strength' && recentSnapshots.length === 1) {
             const current = recentSnapshots[0];
             const explicitAdded = (current.data?.added && Array.isArray(current.data.added)) ? current.data.added : [];
             const explicitRemoved = (current.data?.removed && Array.isArray(current.data.removed)) ? current.data.removed : [];
@@ -6008,7 +6376,7 @@ async function buildHedgeyeChangelogResponse() {
             const cryptos = snapshot.data.cryptos ? Object.keys(snapshot.data.cryptos) : [];
             const stocks = snapshot.data.stocks ? Object.keys(snapshot.data.stocks) : [];
             return [...cryptos, ...stocks];
-          } else if (isSignalStrengthType(type)) {
+          } else if (type === 'signal-strength') {
             return (snapshot.data.stocks || []).map(s => s.ticker);
           } else if (type === 'portfolio-solutions') {
             return (snapshot.data.rankings || []).map(r => r.ticker);
@@ -6092,7 +6460,7 @@ async function buildHedgeyeChangelogResponse() {
           }
 
           // Explicit Added/Removed for Signal Strength (if available)
-          if (isSignalStrengthType(type)) {
+          if (type === 'signal-strength') {
             if (current.data.added && Array.isArray(current.data.added) && current.data.added.length > 0) {
               // Since the PDF explicitly lists "Added", we trust that as the definitive source for additions
               // The diff method might pick up noise or re-ordering
@@ -6454,6 +6822,22 @@ async function loadCanonicalSecurityIntelligence({ symbols, date, historyDays = 
   return securityIntelligenceProjection.build({ version, symbols, scope, limit, cursor,
     marketDate, historyDays, now, ...inputResult.value, publishedTradeReadings });
 }
+
+// The day's repository of what each product states in prose: Trade for published
+// references (Gold/Silver/Copper spot), stated Trend and Alpha Codes. The same
+// archive read as the Predictive Markets board and the security record.
+app.get('/api/research/published-statements', async (req, res) => {
+  const marketDate = req.query.date || defaultResearchMarketDate(new Date());
+  res.setHeader('Cache-Control', 'no-store');
+  if (!isValidMarketDate(marketDate)) return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+  try {
+    const statements = await publishedTradeArchive.loadStatements({ date: marketDate });
+    return res.json({ schemaVersion: 1, marketDate, refreshedAt: publishedTradeArchive.status()?.refreshedAt ?? null, ...statements });
+  } catch (error) {
+    console.error('[API] Error in /api/research/published-statements:', error);
+    return res.status(503).json({ error: 'Published statements unavailable', details: error.message });
+  }
+});
 
 app.get('/api/research/security-intelligence', async (req, res) => {
   const now = new Date();
@@ -8318,7 +8702,7 @@ async function readAiStatusEvidence() {
     records: [gmailRecord],
     readHeartbeat: (serviceId) => getServiceHeartbeat(dynamodb, serviceId),
   });
-  return { analyst, gmail };
+  return { analyst, gmail, levels: alphaCodeLevels?.coverage || [] };
 }
 
 const systemStatusService = createSystemStatusService({
@@ -8678,61 +9062,6 @@ if (process.env.NODE_ENV === 'development') {
   });
 }
 
-// Presigned POST endpoint for bounded CSV uploads.
-app.post('/api/presigned-url', async (req, res) => {
-  try {
-    const { filename, contentType, sizeBytes } = req.body || {};
-    const validation = validatePortfolioUploadRequest({ filename, contentType, sizeBytes });
-    if (!validation.ok) {
-      return res.status(validation.statusCode).json({ error: validation.error });
-    }
-
-    const { cleanFilename, normalizedContentType } = validation;
-    const key = createPortfolioUploadKey(cleanFilename);
-    const expiresAt = new Date(Date.now() + PRESIGNED_POST_TTL_SECONDS * 1000).toISOString();
-
-    console.log(`🔗 Generating bounded presigned POST for: ${cleanFilename}`);
-
-    const params = buildPortfolioPresignedPostParams({
-      bucket: PORTFOLIO_UPLOAD_BUCKET,
-      key,
-      contentType: normalizedContentType,
-    });
-
-    const post = await new Promise((resolve, reject) => {
-      s3.createPresignedPost(params, (err, data) => {
-        if (err) {
-          console.error('❌ S3 createPresignedPost error:', err);
-          reject(err);
-        } else {
-          resolve(data);
-        }
-      });
-    });
-
-    res.json({
-      url: post.url,
-      fields: post.fields,
-      key,
-      expiresAt,
-    });
-
-  } catch (error) {
-    console.error('❌ Error generating presigned URL:', error);
-    console.error('Error details:', {
-      message: error.message,
-      code: error.code,
-      statusCode: error.statusCode
-    });
-
-    res.status(500).json({
-      error: 'Failed to generate presigned URL',
-      details: error.message,
-      code: error.code || 'UNKNOWN_ERROR'
-    });
-  }
-});
-
 // Serve static files only in production
 // In development, React dev server handles frontend (run separately on port 3000)
 if (process.env.NODE_ENV === 'production') {
@@ -8778,6 +9107,14 @@ const server = app.listen(PORT, HOST, async () => {
 
   if (process.env.NODE_ENV !== 'test') pcaRiskService.start();
   if (process.env.NODE_ENV !== 'test') riskRangeRevisionWatch.start();
+  // Five-minute readings of the Individual account through the session, for the Performance chart's intraday path.
+  if (process.env.NODE_ENV !== 'test') {
+    require('./src/services/intradayAccountValues.cjs').startRecorder({
+      accountId: String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim(),
+      request: sidecarRequest,
+      dataDir: getFlexConfig().dataDir,
+    });
+  }
 
   loginStatusService.start().catch((error) => {
     console.warn('[Login status] Initial collection failed:', error.message);

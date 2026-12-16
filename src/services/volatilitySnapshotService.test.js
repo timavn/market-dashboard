@@ -63,6 +63,7 @@ function buildFakeProvider({
   moveHistoryEnd = '2026-07-10',
   moveHistoryRows = null,
   movePrice = 200,
+  yahooQuotes = {},
 } = {}) {
   const priorRows = tradingRowsThrough('2025-12-31', '2026-07-10', 20);
   const moveRows = moveHistoryRows || tradingRowsThrough('2025-12-31', moveHistoryEnd, 20);
@@ -102,6 +103,21 @@ function buildFakeProvider({
                   regularMarketPrice: invalidMove ? null : movePrice,
                   regularMarketTime: Math.floor(new Date(moveAsOf).getTime() / 1000),
                 },
+                timestamp: moveTimestamps,
+                indicators: { quote: [{ close: moveCloses }] },
+              }],
+            },
+          },
+        };
+      }
+      const yahooMatch = url.match(/finance\/chart\/%5E([A-Z]+)$/);
+      if (yahooMatch && yahooQuotes[yahooMatch[1]]) {
+        const { price, asOf } = yahooQuotes[yahooMatch[1]];
+        return {
+          data: {
+            chart: {
+              result: [{
+                meta: { regularMarketPrice: price, regularMarketTime: Math.floor(new Date(asOf).getTime() / 1000) },
                 timestamp: moveTimestamps,
                 indicators: { quote: [{ close: moveCloses }] },
               }],
@@ -813,6 +829,73 @@ describe('createVolatilitySnapshotService', () => {
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });
     }
+  });
+
+  test('reads Yahoo for a Cboe row only when Cboe refuses the quote, keeping Cboe history for the periods', async () => {
+    const marketNow = new Date('2026-07-13T18:00:00.000Z');
+    const priorClose = tradingRowsThrough('2025-12-31', '2026-07-10', 20).at(-1).close;
+    const httpClient = buildFakeProvider({
+      cboeAsOf: '2026-07-13T13:55:00-04:00',
+      failSymbols: new Set(['VIX', 'RVX']),
+      yahooQuotes: { VIX: { price: 150, asOf: '2026-07-13T17:50:00.000Z' } },
+    });
+    const snapshot = await createVolatilitySnapshotService({
+      httpClient, now: () => marketNow, logger: { warn: jest.fn() },
+    }).fetchSnapshot();
+
+    expect(snapshot.VIX).toMatchObject({
+      availability: 'available', freshness: 'current', source: 'yahoo', sourceLabel: 'Yahoo Finance',
+      quoteMode: 'delayed', lastPx: 150, day1Ago: priorClose, asOf: '2026-07-13T17:50:00.000Z',
+    });
+    // Yahoo has no RVX: the row keeps Cboe's last official close and no request is made.
+    expect(snapshot.RVX).toMatchObject({ availability: 'reference', source: 'cboe', asOf: '2026-07-10' });
+    expect(snapshot.VVIX).toMatchObject({ availability: 'available', source: 'cboe' });
+    const yahooUrls = httpClient.get.mock.calls.map(([url]) => url).filter((url) => url.includes('yahoo'));
+    expect(yahooUrls.sort()).toEqual([
+      'https://query1.finance.yahoo.com/v8/finance/chart/%5EMOVE',
+      'https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX',
+    ]);
+  });
+
+  test('a Yahoo quote past the freshness boundary never stands in for a refused Cboe quote', async () => {
+    const snapshot = await createVolatilitySnapshotService({
+      httpClient: buildFakeProvider({
+        cboeAsOf: '2026-07-13T13:55:00-04:00',
+        failSymbols: new Set(['VIX']),
+        yahooQuotes: { VIX: { price: 150, asOf: '2026-07-13T17:29:59.000Z' } },
+      }),
+      now: () => new Date('2026-07-13T18:00:00.000Z'),
+      logger: { warn: jest.fn() },
+    }).fetchSnapshot();
+
+    expect(snapshot.VIX).toMatchObject({
+      availability: 'reference', freshness: 'refresh-delayed', source: 'cboe', asOf: '2026-07-10',
+    });
+  });
+
+  test('a newer Cboe quote replaces the Yahoo reading once Cboe answers again', async () => {
+    const failSymbols = new Set(['VIX']);
+    let currentTime = new Date('2026-07-13T18:00:00.000Z');
+    let cboeAsOf = '2026-07-13T13:55:00-04:00';
+    const provider = (options) => buildFakeProvider({
+      failSymbols, yahooQuotes: { VIX: { price: 150, asOf: '2026-07-13T17:50:00.000Z' } }, ...options,
+    });
+    let delegate = provider({ cboeAsOf });
+    const service = createVolatilitySnapshotService({
+      httpClient: { get: (...args) => delegate.get(...args) },
+      now: () => currentTime,
+      logger: { warn: jest.fn() },
+    });
+
+    expect((await service.fetchSnapshot()).VIX.source).toBe('yahoo');
+
+    failSymbols.delete('VIX');
+    currentTime = new Date('2026-07-13T18:10:00.000Z');
+    cboeAsOf = '2026-07-13T14:05:00-04:00';
+    delegate = provider({ cboeAsOf });
+    expect((await service.fetchSnapshot()).VIX).toMatchObject({
+      availability: 'available', source: 'cboe', lastPx: 200, asOf: '2026-07-13T18:05:00.000Z',
+    });
   });
 
   test('an early close ends the index session at 13:15 New York time', () => {

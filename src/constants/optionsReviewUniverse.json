@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 2,
+  "note": "Options Review watchlist (rebuilt 2026-12-15, user-specified): only securities Hedgeye publishes a range on, with listed IBKR options. At most five per asset class, in this order. `hedgeye.own` is that range and Trend: Risk Ranges and Crypto Quant daily, ETF Pro weekly (Long reads Bullish, Short Bearish). Nothing is estimated from another instrument: a name Hedgeye stops covering shows N/A. Trade is published mostly on the underlying (`benchmark`) and Tick sometimes on a related HedgAI instrument; the card names it. `inverse` marks an ETF that moves opposite to its benchmark (TLT against the 30-year yield).",
+  "maxPerSection": 5,
+  "option": {
+    "terms": [
+      {
+        "id": "short",
+        "label": "3 weeks",
+        "horizon": "Trade"
+      },
+      {
+        "id": "mid",
+        "label": "In between"
+      },
+      {
+        "id": "long",
+        "label": "3 months",
+        "horizon": "Trend"
+      }
+    ],
+    "selection": "Three expiries: nearest 3 weeks, nearest 3 months, and one between them; strike nearest the price; one call and one put each"
+  },
+  "premium": {
+    "cheapAtOrBelow": -10,
+    "expensiveAtOrAbove": 10,
+    "note": "IVOL premium = implied volatility / realized volatility - 1, in percent. At or below the cheap line premium is priced under the recent move; at or above the expensive line it is not worth buying."
+  },
+  "example": {
+    "symbol": "TLT",
+    "right": "call",
+    "shares": 100,
+    "term": "short"
+  },
+  "sections": [
+    {
+      "id": "currencies",
+      "label": "Currencies"
+    },
+    {
+      "id": "fixed-income",
+      "label": "Fixed Income"
+    },
+    {
+      "id": "equities",
+      "label": "Equities"
+    },
+    {
+      "id": "commodities",
+      "label": "Commodities"
+    },
+    {
+      "id": "crypto",
+      "label": "Crypto"
+    }
+  ],
+  "underlyings": [
+    {"symbol": "UUP", "section": "currencies", "inverse": false, "benchmark": {"label": "US Dollar Index"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "UUP"}, "trade": {"source": "published-trade", "ticker": "DXY"}, "tick": {"product": "hedgai-signals", "ticker": "UUP", "inverse": false}}},
+    {"symbol": "FXE", "section": "currencies", "inverse": false, "benchmark": {"label": "EUR/USD"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "FXE"}, "trade": {"source": "published-trade", "ticker": "EUR/USD"}, "tick": {"product": "hedgai-signals", "ticker": "ULE", "inverse": false}}},
+    {"symbol": "TLT", "section": "fixed-income", "inverse": true, "benchmark": {"label": "UST 30Y Yield"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "TLT"}, "trade": {"source": "published-trade", "ticker": "UST30Y"}, "tick": {"product": "hedgai-signals", "ticker": "PFIX", "inverse": true}}},
+    {"symbol": "HYG", "section": "fixed-income", "inverse": false, "benchmark": {"label": "High Yield"}, "hedgeye": {"own": {"product": "risk-ranges", "ticker": "HYG"}, "trade": {"source": "published-trade", "ticker": "HYG"}, "tick": {"product": "hedgai-signals", "ticker": "UJB", "inverse": false}}},
+    {"symbol": "LQD", "section": "fixed-income", "inverse": false, "benchmark": {"label": "Investment Grade"}, "hedgeye": {"own": {"product": "risk-ranges", "ticker": "LQD"}, "trade": {"source": "published-trade", "ticker": "LQD"}, "tick": null}},
+    {"symbol": "QQQ", "section": "equities", "inverse": false, "benchmark": {"label": "Nasdaq 100"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "QQQ"}, "trade": {"source": "published-trade", "ticker": "NDX", "proxy": "QQQ"}, "tick": {"product": "hedgai-signals", "ticker": "QQQ", "inverse": false}}},
+    {"symbol": "IWM", "section": "equities", "inverse": false, "benchmark": {"label": "Russell 2000"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "IWM"}, "trade": {"source": "published-trade", "ticker": "RUT", "proxy": "IWM"}, "tick": {"product": "hedgai-signals", "ticker": "IWM", "inverse": false}}},
+    {"symbol": "XLV", "section": "equities", "inverse": false, "benchmark": {"label": "Health Care"}, "hedgeye": {"own": {"product": "risk-ranges", "ticker": "XLV"}, "trade": {"source": "published-trade", "ticker": "XLV"}, "tick": {"product": "hedgai-signals", "ticker": "XLV", "inverse": false}}},
+    {"symbol": "SLV", "section": "commodities", "inverse": false, "benchmark": {"label": "Silver"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "SLV"}, "trade": {"source": "published-trade", "reference": "SILVER"}, "tick": {"product": "hedgai-signals", "ticker": "SLV", "inverse": false}}},
+    {"symbol": "CPER", "section": "commodities", "inverse": false, "benchmark": {"label": "Copper"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "CPER"}, "trade": {"source": "published-trade", "reference": "COPPER"}, "tick": {"product": "hedgai-signals", "ticker": "CPER", "inverse": false}}},
+    {"symbol": "PALL", "section": "commodities", "inverse": false, "benchmark": {"label": "Palladium"}, "hedgeye": {"own": {"product": "etf-pro", "ticker": "PALL"}, "trade": {"source": "published-trade", "reference": "PALLADIUM"}, "tick": {"product": "hedgai-signals", "ticker": "PALL", "inverse": false}}},
+    {"symbol": "IBIT", "section": "crypto", "inverse": false, "benchmark": {"label": "Bitcoin"}, "hedgeye": {"own": {"product": "crypto-quant", "ticker": "IBIT"}, "trade": {"source": "published-trade", "ticker": "BTC"}, "tick": {"product": "hedgai-signals", "ticker": "IBIT", "inverse": false}}},
+    {"symbol": "ETHA", "section": "crypto", "inverse": false, "benchmark": {"label": "Ethereum"}, "hedgeye": {"own": {"product": "crypto-quant", "ticker": "ETHA"}, "trade": {"source": "published-trade", "ticker": "ETH"}, "tick": null}},
+    {"symbol": "COIN", "section": "crypto", "inverse": false, "benchmark": {"label": "Coinbase"}, "hedgeye": {"own": {"product": "crypto-quant", "ticker": "COIN"}, "trade": {"source": "published-trade", "ticker": "COIN"}, "tick": null}}
+  ]
+}
