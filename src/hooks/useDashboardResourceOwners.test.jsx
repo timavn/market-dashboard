@@ -128,6 +128,39 @@ describe('dashboard portfolio resource owner', () => {
     unmount();
   });
 
+  it('drops the last connected status and re-reads the book once when IBKR answers offline', async () => {
+    localStorage.setItem(IBKR_SELECTED_ACCOUNT_KEY, 'A');
+    const { result, unmount } = renderHook(() => useDashboardPortfolio({ surfaceActive: true }));
+    await flush();
+    expect(result.current.portfolioData.accountId).toBe('A');
+    MarketDataService.getPortfolio.mockClear();
+    MarketDataService.getPortfolio.mockResolvedValue({ dataSource: 'ibkr_offline' });
+    MarketDataService.getProviderStatus.mockResolvedValue({ ibkr: { connected: false, status: 'gateway_offline' } });
+    await act(async () => { await result.current.refreshProviderStatus(); });
+    await act(async () => { await result.current.refreshProviderStatus(); });
+    expect(MarketDataService.getPortfolio).toHaveBeenCalledTimes(1);
+    expect(result.current.portfolioData).toBeNull();
+    // A timeout afterwards must not bring the earlier connected status back.
+    MarketDataService.getProviderStatus.mockReturnValue(new Promise(() => {}));
+    let request;
+    act(() => { request = result.current.refreshProviderStatus().catch(() => {}); });
+    await act(async () => { jest.advanceTimersByTime(3500); await request; });
+    expect(result.current.ibkrConnection.connected).toBe(false);
+    unmount();
+  });
+
+  it('stops showing the last connected status once it is older than a live book may be', async () => {
+    localStorage.setItem(IBKR_SELECTED_ACCOUNT_KEY, 'A');
+    const { result, unmount } = renderHook(() => useDashboardPortfolio({ surfaceActive: true }));
+    await flush();
+    MarketDataService.getProviderStatus.mockReturnValue(new Promise(() => {}));
+    await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+    expect(result.current.ibkrConnection).toMatchObject({ connected: true, label: 'Status delayed' });
+    await act(async () => { await jest.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(result.current.ibkrConnection.connected).toBe(false);
+    unmount();
+  });
+
   it('retains only provider-health display on timeout and suspends provider requests while document-hidden', async () => {
     localStorage.setItem(IBKR_SELECTED_ACCOUNT_KEY, 'A');
     const { result, unmount } = renderHook(() => useDashboardPortfolio({ surfaceActive: true }));
@@ -137,7 +170,7 @@ describe('dashboard portfolio resource owner', () => {
     act(() => { request = result.current.refreshProviderStatus(); });
     await act(async () => { jest.advanceTimersByTime(3500); await request; });
     expect(result.current.providerStatus).toMatchObject({ statusRefreshDelayed: true, ibkr: { connected: true } });
-    expect(result.current.ibkrConnection).toMatchObject({ statusRefreshDelayed: true, connected: true });
+    expect(result.current.ibkrConnection).toMatchObject({ statusRefreshDelayed: true, connected: true, label: 'Status delayed' });
     expect(result.current.portfolioData.accountId).toBe('A');
     let hidden = true;
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });

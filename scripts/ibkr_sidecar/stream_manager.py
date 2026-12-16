@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 from ib_insync import Contract, IB
 
+from account_summary import fresh_account_summary
 from gateway_connection_governor import GatewayConnectionGovernor
 from numeric_values import strict_contract_id, strict_finite_float, strict_market_data_type
 
@@ -424,6 +425,7 @@ class StreamManager:
         self._tickers.clear()
         self._quote_cache.clear()
         self._pending_notify.clear()
+        self.__dict__.get("_account_summary", {}).clear()
         self._broadcast_status("disconnected", "IB socket disconnected")
 
     async def _reconnect_loop(self) -> None:
@@ -652,7 +654,10 @@ class StreamManager:
                 self.last_error = f"account_summary: {exc}"
 
     async def _refresh_account_summary(self, acct: str) -> None:
-        rows = await self.ib.accountSummaryAsync(acct)
+        generation = self._connection_generation
+        rows = await fresh_account_summary(self.ib, acct)
+        if generation != self._connection_generation:
+            return  # These rows belong to a session that has since ended.
         summary: Dict[str, Any] = {"account": acct, "currency": "USD", "updated_at": now_iso()}
         for row in rows:
             tag = row.tag
@@ -1409,6 +1414,8 @@ class StreamManager:
 
     def get_account_summary_cache(self, account: Optional[str] = None) -> Dict[str, Any]:
         acct = account or self._portfolio_account
+        if not self.connected or not self.ib.isConnected():
+            return {"ok": False, "message": "IB Gateway is not connected", "summary": {}, "fetched_at": now_iso()}
         if not acct or acct not in self._account_summary:
             return {"ok": False, "message": "No cached summary", "summary": {}, "fetched_at": now_iso()}
         return {

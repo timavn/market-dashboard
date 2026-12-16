@@ -5,6 +5,7 @@ import {
   formatPerformance
 } from '../../utils/portfolioBreakdownUtils';
 import { finiteOptionalNumber } from '../../utils/portfolioNumbers';
+import useExpiryRepaint from '../../hooks/useExpiryRepaint';
 import usePortfolioMarketContext from '../../hooks/usePortfolioMarketContext';
 import { isTradingDay } from '../../utils/marketHolidays';
 import { getSecurityQuadPlaybookRanking } from '../../utils/quadPlaybookRanking';
@@ -498,38 +499,22 @@ const PortfolioBreakdown = ({
   )].sort(), [holdings]);
   const researchSymbolsKey = researchSymbols.join(',');
 
-  const [, setLiveEvidenceTick] = useState(0);
-  const liveEvidenceExpiryAt = useMemo(() => {
-    const expirations = [
-      [portfolioData?.fetchedAt, LIVE_PORTFOLIO_MAX_AGE_MS],
-      [portfolioData?.socketVerifiedAt, LIVE_PORTFOLIO_MAX_AGE_MS],
-      [portfolioData?.accountSummary?.lastUpdated, LIVE_PORTFOLIO_MAX_AGE_MS],
-      [portfolioData?.accountSummary?.socketVerifiedAt, LIVE_PORTFOLIO_MAX_AGE_MS],
-      ...holdings.map((holding) => [holding?.priceObservedAt, LIVE_MARK_MAX_AGE_MS]),
-    ].map(([value, maxAgeMs]) => {
-      const observedMs = Date.parse(String(value || ''));
-      return Number.isFinite(observedMs) ? observedMs + maxAgeMs : null;
-    }).filter(Number.isFinite);
-    return expirations.length > 0 ? Math.min(...expirations) : null;
-  }, [
+  // Expire sizing locally even if the normal portfolio refresh is delayed or
+  // hung. Each repaint re-evaluates every timestamp against Date.now.
+  const liveEvidence = useMemo(() => [
+    [portfolioData?.fetchedAt, LIVE_PORTFOLIO_MAX_AGE_MS],
+    [portfolioData?.socketVerifiedAt, LIVE_PORTFOLIO_MAX_AGE_MS],
+    [portfolioData?.accountSummary?.lastUpdated, LIVE_PORTFOLIO_MAX_AGE_MS],
+    [portfolioData?.accountSummary?.socketVerifiedAt, LIVE_PORTFOLIO_MAX_AGE_MS],
+    ...holdings.map((holding) => [holding?.priceObservedAt, LIVE_MARK_MAX_AGE_MS]),
+  ], [
     holdings,
     portfolioData?.fetchedAt,
     portfolioData?.socketVerifiedAt,
     portfolioData?.accountSummary?.lastUpdated,
     portfolioData?.accountSummary?.socketVerifiedAt,
   ]);
-
-  useEffect(() => {
-    if (!active || !Number.isFinite(liveEvidenceExpiryAt)) return undefined;
-    const delayMs = liveEvidenceExpiryAt - Date.now() + 25;
-    if (delayMs <= 0) return undefined;
-    const timeoutId = window.setTimeout(() => {
-      // Expire sizing locally even if the normal portfolio refresh is delayed
-      // or hung. The next render re-evaluates every timestamp against Date.now.
-      setLiveEvidenceTick((value) => value + 1);
-    }, Math.min(delayMs, 2_147_483_647));
-    return () => window.clearTimeout(timeoutId);
-  }, [active, liveEvidenceExpiryAt]);
+  const repaintEvidence = useExpiryRepaint(liveEvidence, { active });
 
 
   const { researchState, researchMarketDate, invalidateHistory } = usePortfolioResearch({
@@ -609,10 +594,10 @@ const PortfolioBreakdown = ({
   const factorExposureAvailable = factorValuation.available;
   useEffect(() => {
     if (!active || !factorValuation.expiresAt) return undefined;
-    const timeout = window.setTimeout(() => setLiveEvidenceTick(value => value + 1),
+    const timeout = window.setTimeout(repaintEvidence,
       Math.max(25, factorValuation.expiresAt - Date.now() + 25));
     return () => window.clearTimeout(timeout);
-  }, [active, factorValuation.expiresAt]);
+  }, [active, factorValuation.expiresAt, repaintEvidence]);
 
   // Column visibility state (shared for both tables)
   // Default selection: % Acct, % Portfolio, Buy/Sell, Intraday G/L

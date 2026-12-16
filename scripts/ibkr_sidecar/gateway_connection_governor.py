@@ -297,8 +297,19 @@ class GatewayConnectionGovernor:
 
     @staticmethod
     def _disconnect(session: Any) -> None:
+        was_connected = GatewayConnectionGovernor._is_connected(session)
         try:
             session.disconnect()
+        except Exception:
+            pass
+        if not was_connected:
+            return
+        # ib_insync clears a session's account values, positions and pending
+        # requests only when the Gateway closes the socket. When this side
+        # closes it they would survive into the next connection and read as
+        # current, so run the same cleanup here.
+        try:
+            session.wrapper.connectionClosed()
         except Exception:
             pass
 

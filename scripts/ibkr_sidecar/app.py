@@ -27,6 +27,7 @@ from gateway_connection_governor import (
     GATEWAY_NOT_AUTHENTICATED,
     GatewayConnectionGovernor,
 )
+from account_summary import fresh_account_summary
 from stream_manager import PERSISTENT_CONNECT, QUOTE_WAIT_SEC, StreamManager
 from numeric_values import strict_finite_float, strict_market_data_type
 from open_order_snapshot import fresh_open_orders
@@ -5879,7 +5880,7 @@ async def portfolio_live_account_summary(account: Optional[str] = Query(None)) -
         if acct not in accounts:
             raise RuntimeError(f"Account {acct} is not managed by the verified IB session.")
         rows = await asyncio.wait_for(
-            ib.accountSummaryAsync(acct),
+            fresh_account_summary(ib, acct),
             timeout=POSITIONS_REQUEST_TIMEOUT_SEC,
         )
         summary: Dict[str, Any] = {"account": acct, "currency": "USD"}
@@ -8124,7 +8125,7 @@ async def portfolio_account_summary(account: Optional[str] = Query(None)) -> JSO
             )
         return JSONResponse(cached)
 
-    rows = await ib.accountSummaryAsync(acct)
+    rows = await fresh_account_summary(ib, acct)
     summary: Dict[str, Any] = {"account": acct, "currency": "USD"}
     for row in rows:
         tag = row.tag
