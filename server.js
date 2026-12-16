@@ -1392,18 +1392,33 @@ const predictionBoardInputs = {
   marketDateFor: (now) => defaultResearchMarketDate(now),
 };
 const loadPredictionSetupBoard = createSetupBoardLoader(predictionBoardInputs);
-// Options Review board (Analyst): the same Hedgeye readings for each watchlist ETF's benchmark, beside IBKR's quote
-// for one call and one put about a month out. Read-only: contract lookups and snapshots, never an order.
-const loadOptionsReviewBoard = require('./src/services/optionsReviewBoard.cjs').createOptionsBoardLoader({
+// Options Review board (Analyst): the range and Trend Hedgeye publishes on each watchlist name, beside IBKR's call and
+// put quotes at three expiries and the options the account holds. Read-only: contract lookups and snapshots, never an order.
+const { completedVolumeBars, createOptionsBoardLoader, VOLUME_SETTLE_MS } = require('./src/services/optionsReviewBoard.cjs');
+const loadOptionsReviewBoard = createOptionsBoardLoader({
   loadRiskRanges: predictionBoardInputs.loadRiskRanges,
   loadCryptoQuant: predictionBoardInputs.loadCryptoQuant,
   loadHedgai: predictionBoardInputs.loadHedgai,
   loadSecurityIntelligence: predictionBoardInputs.loadSecurityIntelligence,
   loadPublishedStatements: predictionBoardInputs.loadPublishedStatements,
-  loadQuotes: predictionBoardInputs.loadQuotes,
+  loadEtfPro: () => loadEtfProReferenceRanges(),
+  // The account's open options, for the review's side panels.
+  loadPortfolio: () => portfolioDataProvider.getPortfolioSnapshot(process.env.IBKR_ACCOUNT_ID || undefined),
   marketDateFor: predictionBoardInputs.marketDateFor,
+  // Read again after the bell when the cached bars predate it, so the session's whole volume counts.
+  loadVolumeHistory: async (symbols) => Object.fromEntries(await Promise.all(symbols.map(async (symbol) => {
+    const read = (forceRefresh) => fetchYahooAdjustedHistory(symbol, { forceRefresh, cacheScope: 'prediction-volume',
+      period1: String(Math.floor(Date.now() / 1000) - 200 * 86400) });
+    try {
+      const first = await read(false);
+      const settled = (first.regularSession?.end || 0) * 1000 + VOLUME_SETTLE_MS;
+      return [symbol, completedVolumeBars(Date.now() >= settled && Date.parse(first.fetchedAt) < settled ? await read(true) : first)];
+    } catch {
+      return [symbol, null];
+    }
+  }))),
   loadOptionChains: ({ symbols }) => sidecarRequest('/options/board', {
-    method: 'POST', body: { symbols }, timeoutMs: 60_000 }),
+    method: 'POST', body: { symbols }, timeoutMs: 150_000 }),
 });
 // One read at a time: a second request while a board is loading shares it instead of asking IBKR twice.
 let optionsReviewBoardLoading = null;
@@ -2728,19 +2743,31 @@ const exposureLabSecurityIdentityResolver = createExposureLabSecurityIdentityRes
 
 // ETF Pro's printed range for each ETF it lists, keyed by ticker and dated by the
 // full-book edition that printed it. The last good read stands if a refresh fails.
+function etfProRangesOf(book) {
+  const asOf = book?.meta?.baseSnapshotDate || book?.meta?.snapshotDate || null;
+  if (!book || book.available === false || book.current === false || !Array.isArray(book.rows) || !asOf) return null;
+  // The full-book edition that printed the ranges, not a later action email applied on top of it.
+  const messageId = book.meta?.baseSourceMessageId || book.meta?.sourceMessageId || null;
+  return new Map(book.rows
+    .filter(row => row?.ticker && Number(row.trendLowEnd) > 0 && Number(row.trendHighEnd) > Number(row.trendLowEnd))
+    .map(row => [String(row.ticker).toUpperCase(), { lrr: Number(row.trendLowEnd), hrr: Number(row.trendHighEnd), asOf, messageId,
+      side: row.call || row.side || null, assetClass: row.assetClass || null }]));
+}
+// The Options Review shows each range with its own date, so it may read the last verified book, as the ETF Pro card
+// does, while an unrelated quarantined email keeps the current one withheld.
+async function loadEtfProReferenceRanges() {
+  const book = await buildEtfProResponse();
+  const reference = book?.lastKnownGood?.referenceOnly === true ? { ...book.lastKnownGood, current: true } : null;
+  return etfProRangesOf(book) || etfProRangesOf(reference);
+}
 const ETF_PRO_RANGES_MS = 5 * 60_000;
 let etfProWeeklyRanges = null;
 async function loadEtfProWeeklyRanges() {
   if (etfProWeeklyRanges && Date.now() - etfProWeeklyRanges.at < ETF_PRO_RANGES_MS) return etfProWeeklyRanges.ranges;
   const stale = etfProWeeklyRanges?.ranges || new Map();
   const book = await buildEtfProResponse().catch(() => null);
-  const asOf = book?.meta?.baseSnapshotDate || book?.meta?.snapshotDate || null;
-  if (!book || book.available === false || book.current === false || !Array.isArray(book.rows) || !asOf) return stale;
-  // The full-book edition that printed the ranges, not a later action email applied on top of it.
-  const messageId = book.meta?.baseSourceMessageId || book.meta?.sourceMessageId || null;
-  const ranges = new Map(book.rows
-    .filter(row => row?.ticker && Number(row.trendLowEnd) > 0 && Number(row.trendHighEnd) > Number(row.trendLowEnd))
-    .map(row => [String(row.ticker).toUpperCase(), { lrr: Number(row.trendLowEnd), hrr: Number(row.trendHighEnd), asOf, messageId }]));
+  const ranges = etfProRangesOf(book);
+  if (!ranges) return stale;
   etfProWeeklyRanges = { at: Date.now(), ranges };
   return ranges;
 }

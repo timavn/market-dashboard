@@ -201,16 +201,16 @@ test('pasted text is indexed from the box under Upload and then listed with the 
   expect(screen.getByRole('button', { name: /Upload & index a PDF/ }).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.change(box, { target: { value: 'Signal Strength shorts: SFM, BROS' } });
   analystApi.imports.mockResolvedValue({ imports: [{ import_id: 'note-1', filename: 'Manual Text Entry', status: 'committed', created_at: '2026-09-14T17:00:00Z' }] });
-  await act(async () => { fireEvent.click(save); });
-  expect(analystApi.post).toHaveBeenCalledWith('/sources/note', { text: 'Signal Strength shorts: SFM, BROS' });
+  fireEvent.click(save);
+  await waitFor(() => expect(analystApi.post).toHaveBeenCalledWith('/sources/note', { text: 'Signal Strength shorts: SFM, BROS' }));
   expect(await screen.findByText('Manual Text Entry')).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('Indexed for Sep 14, 2026.');
   expect(box).toHaveValue('');
   // A failed save keeps the text in the box.
   analystApi.post.mockRejectedValue(new Error('The Analyst is unavailable.'));
   fireEvent.change(box, { target: { value: 'keep me' } });
-  await act(async () => { fireEvent.click(save); });
-  expect(screen.getByRole('alert')).toHaveTextContent('The Analyst is unavailable.');
+  fireEvent.click(save);
+  expect(await screen.findByRole('alert')).toHaveTextContent('The Analyst is unavailable.');
   expect(box).toHaveValue('keep me');
 });
 
@@ -220,8 +220,8 @@ test('a CSV chosen in the upload is read and indexed as text under its file name
   expect(screen.getByTestId('analyst-pdf-input')).toHaveAttribute('accept', 'application/pdf,.pdf,text/csv,.csv');
   const file = new File(['ticker,side\nSFM,short\n'], 'movers.csv', { type: 'text/csv' });
   file.text = async () => 'ticker,side\nSFM,short\n';
-  await act(async () => { fireEvent.change(screen.getByTestId('analyst-pdf-input'), { target: { files: [file] } }); });
-  expect(analystApi.post).toHaveBeenCalledWith('/sources/note', { text: 'ticker,side\nSFM,short\n', filename: 'movers.csv' });
+  fireEvent.change(screen.getByTestId('analyst-pdf-input'), { target: { files: [file] } });
+  await waitFor(() => expect(analystApi.post).toHaveBeenCalledWith('/sources/note', { text: 'ticker,side\nSFM,short\n', filename: 'movers.csv' }));
   expect(stageAnalystPdf).not.toHaveBeenCalled();
   expect(validateAnalystPdf).not.toHaveBeenCalled();
   expect(await screen.findByRole('status')).toHaveTextContent('Indexed for Sep 14, 2026.');

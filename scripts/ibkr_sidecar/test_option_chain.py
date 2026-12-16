@@ -4,6 +4,7 @@ import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -65,6 +66,10 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual((round(mid["value"], 3), mid["basis"]), (91.505, "mid"))
         self.assertEqual(underlying_price({"close": 8.62})["basis"], "close")
         self.assertIsNone(underlying_price({})["value"])
+        # An after-hours quote dollars wide has no usable middle: the latest daily close stands in, then IBKR's prior close.
+        wide = {"bid": 29.0, "ask": 35.59, "close": 30.1}
+        self.assertEqual([(price["value"], price["basis"]) for price in (underlying_price(wide, 30.19), underlying_price(wide))],
+                         [(30.19, "close"), (30.1, "close")])
 
     def test_option_quote_keeps_missing_sides_empty_and_reads_model_volatility(self):
         contract = SimpleNamespace(right="C", strike=81.0, lastTradeDateOrContractMonth="20270115", conId=7, localSymbol="TLT C")
@@ -181,6 +186,36 @@ class BoardTests(unittest.TestCase):
         self.assertEqual((row["status"], [term["status"] for term in row["terms"]]), ("partial", ["ready", "unavailable", "ready"]))
         self.assertEqual(row["terms"][1]["reason"], "No listed strike near the price for this expiry")
         self.assertIsNone(row["terms"][1]["call"])
+
+    def test_a_shut_market_shows_the_last_session_closing_quote(self):
+        manager = FakeManager()
+        manager._open_broker_snapshot = lambda contract: (SimpleNamespace(bid=-1.0, ask=-1.0, last=None, marketDataType=1, time=None,
+            modelGreeks=SimpleNamespace(impliedVol=0.11, delta=0.5), bidGreeks=None, askGreeks=None), 1, None)
+        asked, released = [], []
+
+        class Closing:
+            def cancelMktData(self, contract):
+                released.append(contract)
+
+            def reqMktData(self, contract, ticks, snapshot, regulatory):
+                asked.append((contract.right, snapshot))
+                bid, ask = (0.96, 0.98) if contract.right == "C" else (float("nan"), -1.0)
+                return SimpleNamespace(bid=bid, ask=ask, last=None, marketDataType=2, time=None, modelGreeks=SimpleNamespace(impliedVol=0.12, delta=0.5), bidGreeks=None, askGreeks=None)
+
+        with patch.object(option_chain, "options_session", return_value=False), patch.object(option_chain, "CLOSING_QUOTE_TIMEOUT_SEC", 0.01):
+            short = asyncio.run(read_option_board(manager, ["TLT"], today=TODAY, closing_session=Closing()))["rows"][0]["terms"][0]
+            without = asyncio.run(read_option_board(manager, ["TLT"], today=TODAY))["rows"][0]["terms"][0]
+        self.assertEqual((asked.count(("C", True)), len(released)), (3, 6))
+        self.assertEqual((short["call"]["bid"], short["call"]["ask"], short["call"]["dataType"], short["call"]["asOf"], short["call"]["impliedVol"]),
+                         (0.96, 0.98, "closing", None, 0.12))
+        # A side IBKR never quoted stays empty, as does every side without the closing connection.
+        self.assertEqual((short["put"]["bid"], short["put"]["ask"], short["status"]), (None, None, "partial"))
+        self.assertIsNone(without["call"]["ask"])
+
+    def test_options_hours(self):
+        at = lambda hour, minute, day=10: datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc)
+        self.assertEqual([option_chain.options_session(moment) for moment in (at(14, 29), at(14, 30), at(21, 14), at(21, 15), at(16, 0, 12))],
+                         [False, True, True, False, False])
 
     def test_unknown_symbol_and_missing_chain_report_their_reason_without_failing_the_board(self):
         board = asyncio.run(read_option_board(FakeManager(), ["NOPE"], today=TODAY))

@@ -19,6 +19,7 @@ const row = (symbol, section, changes = {}) => ({ symbol, section, inverse: fals
   tradable: { symbol, price: 30.19, basis: 'last', asOf: '2026-12-10T18:53:00Z' },
   benchmark: { label: 'US Dollar Index', code: 'DXY', decimals: 2, unit: '', price: 105.08, priceSymbol: 'DX-Y.NYB' },
   range: { low: 104.09, high: 105.2, date: '2026-12-10', product: 'risk-ranges', ticker: 'DXY' }, position: 0.8919,
+  link: { correlation: 0.988, sensitivity: 1.041, step: '1%', observations: 63, asOf: '2026-12-09', weak: false, etfRange: { low: 29.9, high: 30.22, estimated: true } },
   tick: { direction: 'BEARISH', date: '2026-11-25', ticker: symbol }, trade: { direction: 'BULLISH', date: '2026-12-07', source: 'Early Look' },
   trend: { direction: 'BULLISH', date: '2026-12-10', product: 'risk-ranges' }, proxy: { trade: 'BULLISH', trend: 'BULLISH' },
   volatility: { asOf: '2026-12-10', impliedVol: 0.105, realizedVol: 0.131, windowDays: 21, premiumPct: -19.8, read: 'cheap',
@@ -32,10 +33,11 @@ const board = (changes = {}) => ({ version: 2, premium: { cheapAtOrBelow: -10, e
     row('TLT', 'fixed-income', { inverse: true, tradable: { symbol: 'TLT', price: 81.45, basis: 'last' },
       benchmark: { label: 'UST 30Y Yield', code: 'UST30Y', decimals: 2, unit: '%', price: 5.3 },
       range: { low: 5.26, high: 5.46, date: '2026-12-10', product: 'risk-ranges', ticker: 'UST30Y' }, position: 0.2,
+      link: { correlation: -0.82, sensitivity: -1.46, step: '0.10 in yield', observations: 63, asOf: '2026-12-09', weak: true, etfRange: { low: 79.55, high: 81.93, estimated: true } },
       tick: { direction: 'BULLISH', published: 'BEARISH', inverse: true, date: '2026-12-09', ticker: 'PFIX' }, trade: { direction: 'BULLISH', date: '2026-11-16', source: 'Macro Show' },
       trend: { direction: 'BEARISH', date: '2026-12-10', product: 'risk-ranges' }, proxy: { trade: 'BEARISH', trend: 'BULLISH' },
       option: terms(81, leg('call', 1.38, 1.4, 82.4, 1.17), leg('put', 0.89, 0.91, 80.09, -1.67)) }),
-    row('BSOL', 'crypto', { volatility: null, tick: null, trade: null, range: null, trend: null, position: null, proxy: { trade: null, trend: null },
+    row('BSOL', 'crypto', { volatility: null, tick: null, trade: null, range: null, link: null, trend: null, position: null, proxy: { trade: null, trend: null },
       benchmark: { label: 'Solana', code: 'SOL', decimals: 2, unit: '', price: null },
       option: { status: 'no-options', reason: 'No IBKR option chain', terms: [term('short', '3 weeks', 'Trade', { reason: 'No IBKR option chain' }),
         term('mid', 'In between', null, { reason: 'No IBKR option chain' }), term('long', '3 months', 'Trend', { reason: 'No IBKR option chain' })] } }),
@@ -56,7 +58,7 @@ const report = value => `## Options Review\n\n\`\`\`analyst-options-review\n${JS
 test('parses the one board block and rejects anything else', () => {
   expect(parseOptionsReview(report(board())).rows).toHaveLength(3);
   expect(parseOptionsReview('## Options Review\n\nOptions Review unavailable.')).toBeNull();
-  expect(parseOptionsReview(report({ version: 3, rows: [], sections: [] }))).toBeNull();
+  expect(parseOptionsReview(report({ version: 4, rows: [], sections: [] }))).toBeNull();
   // A review saved before the three expiries still draws, as one line.
   const saved = parseOptionsReview(report({ version: 1, sections: [], rows: [{ symbol: 'UUP', option: { status: 'ready', expiry: '2027-01-15', strike: 30,
     call: leg('call', 0.15, 0.25, 30.25, 0.2), put: null } }] }));
@@ -65,69 +67,84 @@ test('parses the one board block and rejects anything else', () => {
   expect(parseOptionsReview('```analyst-options-review\n{not json}\n```')).toBeNull();
 });
 
-test('sections keep their order and each ETF has one line an expiry, call and put side by side', () => {
+const card = name => screen.getByRole('region', { name });
+
+const research = name => within(within(card(name)).getByRole('table', { name: `${name} research` })).getAllByRole('row');
+
+test('a proxy card sets the underlying beside the instrument, each with its biases and Risk Range', () => {
   render(<AnalystOptionsReview board={board()} messageId="m1" />);
-  expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent.replace(/3 weeks.*/, '')))
-    .toEqual(['Currencies', 'Fixed Income', 'Crypto']);
-  const table = screen.getByRole('table', { name: 'Currencies options' });
-  expect(within(table).getAllByRole('columnheader').map(node => node.textContent)).toEqual(['Tradable', 'Research benchmark', 'Tick',
-    'Trade', 'Trend', 'Benchmark price and Risk Range', 'IVOL premium', 'IBKR option', 'Call', 'Put', 'Status',
-    'Expiry', 'Strike', 'IV', 'vs RVOL', 'Bid / Ask', 'Break-even', 'Premium at risk', 'Bid / Ask', 'Break-even', 'Premium at risk']);
-  expect(screen.getByRole('heading', { level: 2, name: /Currencies/ })).toHaveTextContent('3 weeks · in between · 3 months · nearest strike · IVOL premium: cheap ≤ -10%, expensive ≥ +10%');
-  const [, , call, between, long] = within(table).getAllByRole('row');
-  expect(call).toHaveTextContent('UUP30.19');
-  expect(call).toHaveTextContent('US Dollar IndexDXY');
-  expect(call).toHaveTextContent('Dec 31 21d3010.9%−15%0.15 / 0.2530.25 +0.2%$250.50 / 1.0029.00 −3.9%$100');
-  expect(within(call).getAllByRole('cell')[7]).toHaveAttribute('title', '3 weeks (Trade)');
-  // The 30-day reading: the word, then now, a week ago, a month ago and the one-year z-score; cheap is green, expensive red.
-  const vol = within(call).getAllByRole('cell')[6];
-  expect(vol).toHaveTextContent(/^CheapNow−20%1W ago−6%1M ago\+12%Z 1Y−1\.8$/);
-  expect(vol).toHaveAttribute('title', '30-day implied 10.5% against realized 13.1% over 21 trading days · IBKR daily history to Dec 10');
-  expect(within(vol).getByText('Cheap')).toHaveClass('is-positive');
-  expect(within(vol).getByText('−6%')).toHaveClass('is-neutral');
-  expect(within(vol).getByText('+12%')).toHaveClass('is-negative');
-  expect(within(call).getAllByRole('cell')[10]).toHaveAttribute('title', "This expiry's implied volatility against 12.9% realized over the last 14 trading days");
-  // An expiry the exchange does not list keeps its line, named, with the reason on hover.
-  expect(between).toHaveTextContent(/^In betweenN\/AN\/AN\/AN\/AN\/AN\/AN\/AN\/AN\/A$/);
+  expect(screen.getAllByRole('heading', { level: 2 }).map(node => node.textContent)).toEqual(['Currencies', 'Fixed Income', 'Crypto']);
+  const uup = card('UUP');
+  expect(within(screen.getByRole('region', { name: 'Currencies' })).getByRole('region', { name: 'UUP' })).toBe(uup);
+  expect(uup).toHaveTextContent(/^UUPUS Dollar/);
+  // The top bar is the centered ticker alone; Trade and Trend shade it, whatever the Tick or the option prices say.
+  expect(within(uup).getByTitle(/^Options cheap/)).toHaveClass('is-bullish');
+  expect(within(uup).getByTitle(/^Options cheap/)).toHaveTextContent(/^UUP$/);
+  const [head, tick, trade, trend, range] = research('UUP');
+  expect(head).toHaveTextContent(/^US Dollar IndexUnderlyingUUPInstrument$/);
+  // HedgAI's Tick is on UUP itself; Trade and Trend are published on the dollar and only implied for UUP.
+  expect(tick).toHaveTextContent(/^TickBearishvia UUPBearishNov 25$/);
+  expect(trade).toHaveTextContent(/^TradeBullishDec 07Bullishimplied$/);
+  expect(trend).toHaveTextContent(/^TrendBullishDec 10Bullishimplied$/);
+  expect(range).toHaveTextContent(/Published Dec 10.*Estimated$/);
+  expect(within(range).getAllByRole('img').map(bar => bar.getAttribute('aria-label'))).toEqual([
+    'Price 105.08 · Risk Range 104.09–105.20 · 89%', 'Price 30.19 · Risk Range 29.90–30.22 · 91%']);
+  expect(uup).toHaveTextContent('Moves togetherCorrelation 0.99');
+  expect(within(uup).getByTitle(/1% in US Dollar Index has moved UUP 1.04% on average/)).toBeInTheDocument();
+  expect(uup).not.toHaveTextContent('Weak');
+  // The figures take their sign's color and print no sign.
+  expect(uup).toHaveTextContent('Now1W1M3MIVOL Premium20%6%12%N/A');
+  expect(within(uup).getByText('6%')).toHaveClass('is-negative');
+  expect(within(uup).getByText('12%')).toHaveClass('is-positive');
+  const [, , short, between, long] = within(within(uup).getByRole('table', { name: 'UUP options' })).getAllByRole('row');
+  expect(short).toHaveTextContent(/^Dec 31 21d3015%0\.2530\.251\.0029\.00$/);
+  // What the card leaves out is on hover.
+  expect(within(short).getAllByRole('cell')[3]).toHaveAttribute('title', 'Bid 0.15 · break-even 0.2% above the price · $25 at risk per contract');
+  expect(within(short).getAllByRole('cell')[2]).toHaveAttribute('title', 'Implied 10.9% against 12.9% realized over the last 14 trading days');
+  expect(between).toHaveTextContent(/^In betweenN\/AN\/AN\/AN\/AN\/AN\/A$/);
   expect(within(between).getAllByRole('cell')[0]).toHaveAttribute('title', 'In between: No listed expiry in reach');
-  // A one-sided quote shows the side it has; IV falls back to the put's.
-  expect(long).toHaveTextContent('Mar 19 99d3012.0%+20%0.15 / 0.2530.25 +0.2%$25N/A / 1.0029.00 −3.9%$100');
-  expect(within(long).getAllByRole('cell')[0]).toHaveAttribute('title', '3 months (Trend) · monthly expiry');
-  expect(call).toHaveTextContent('89% of range');
-  expect(within(call).getByRole('img')).toHaveAccessibleName('Price 105.08 · Risk Range 104.09–105.20 · 89%');
-  expect(call).not.toHaveTextContent('AC :');
-  // Each reading keeps its own source and date.
-  expect(call).toHaveTextContent('TiHedgAI UUPNov 25');
-  expect(call).toHaveTextContent('TaEarly LookDec 07');
-  expect(call).toHaveTextContent('RRRisk RangesDec 10');
-  expect(call).toHaveTextContent('Dec 10 10:54');
+  expect(within(long).getAllByRole('cell')[5]).toHaveAttribute('title', expect.stringContaining('Bid N/A'));
 });
 
-test('an inverse ETF shows the published reading with its own opposite read, and Tick names its HedgAI instrument', () => {
+test('an inverse ETF reads opposite to its underlying on every horizon, and a weak link is marked', () => {
   render(<AnalystOptionsReview board={board()} />);
-  const [, , call] = within(screen.getByRole('table', { name: 'Fixed Income options' })).getAllByRole('row');
-  const cells = within(call).getAllByRole('cell');
-  expect(cells[1]).toHaveTextContent('UST 30Y YieldUST30Yinverse');
-  expect(cells[2]).toHaveTextContent(/^BearishTLT Bullish$/);
-  expect(call).toHaveTextContent('TiHedgAI PFIXDec 09');
-  expect(cells[3]).toHaveTextContent('BullishTLT Bearish');
-  expect(cells[4]).toHaveTextContent('BearishTLT Bullish');
-  expect(within(cells[4]).getByText('Bearish')).toHaveClass('is-negative');
-  expect(within(cells[4]).getByText('Bullish')).toHaveClass('is-positive');
-  expect(within(call).getByRole('img')).toHaveAccessibleName('Price 5.30% · Risk Range 5.26%–5.46% · 20%');
-  // HedgAI's own reading on the ETF is one word; a same-direction instrument is named under it.
-  expect(within(within(screen.getByRole('table', { name: 'Currencies options' })).getAllByRole('row')[2]).getAllByRole('cell')[2]).toHaveTextContent(/^Bearish$/);
-  // A direct ETF carries no second read.
-  expect(within(screen.getByRole('table', { name: 'Currencies options' })).queryByText('inverse')).toBeNull();
+  const tlt = card('TLT');
+  const [, tick, trade, trend] = research('TLT');
+  expect(tick).toHaveTextContent(/^TickBearishvia PFIXBullishvia PFIX$/);
+  expect(trade).toHaveTextContent(/^TradeBullishNov 16Bearishimplied$/);
+  expect(trend).toHaveTextContent(/^TrendBearishDec 10Bullishimplied$/);
+  expect(within(tlt).getAllByTitle('HedgAI: PFIX Bearish · Dec 09')).toHaveLength(2);
+  expect(within(tlt).getAllByTitle('Macro Show: UST 30Y Yield Bullish · Nov 16')).toHaveLength(2);
+  expect(tlt).toHaveTextContent('Moves oppositeCorrelation 0.82 opposite Weak');
+  expect(within(tlt).getByText('Weak')).toHaveClass('is-negative');
 });
 
-test('missing readings and a missing chain read N/A with the reason on hover', () => {
+test('a saved review of an ETF that is its own underlying takes one column', () => {
+  const same = board();
+  same.rows[0].link = { sameInstrument: true, etfRange: { low: 29.7, high: 30.29 } };
+  render(<AnalystOptionsReview board={same} />);
+  const [head, , trade, trend, range] = research('UUP');
+  expect(head).toHaveTextContent(/^UUPUnderlying and instrument$/);
+  expect(trade).toHaveTextContent(/^TradeBullishDec 07$/);
+  expect(trend).toHaveTextContent(/^TrendBullishDec 10$/);
+  expect(range).toHaveTextContent(/Published Dec 10$/);
+});
+
+test('a Trade published on the ETF is the instrument\'s own, not implied', () => {
+  const value = board();
+  value.rows[0].trade = { direction: 'BULLISH', date: '2026-12-07', source: 'Macro Show', ticker: 'UUP', proxy: true };
+  render(<AnalystOptionsReview board={value} />);
+  expect(research('UUP')[2]).toHaveTextContent(/^TradeBullishvia UUPBullishDec 07$/);
+});
+
+test('missing readings read N/A', () => {
   render(<AnalystOptionsReview board={board()} />);
-  const [, , call, put] = within(screen.getByRole('table', { name: 'Crypto options' })).getAllByRole('row');
-  expect(call).toHaveTextContent('BSOL30.19SolanaSOLN/AN/AN/AN/AN/A3 weeksN/AN/AN/AN/AN/AN/AN/AN/AN/A');
-  expect(within(put).getAllByRole('cell')).toHaveLength(10);
-  expect(within(put).getAllByRole('cell')[4]).toHaveAttribute('title', 'No IBKR option chain');
-  expect(call).not.toHaveTextContent('—');
+  const bsol = card('BSOL');
+  expect(bsol).toHaveTextContent(/^BSOLSolana/);
+  expect(research('BSOL').slice(1).map(line => line.textContent)).toEqual(['TickN/AN/A', 'TradeN/AN/A', 'TrendN/AN/A', 'Risk RangeN/AN/A']);
+  expect(bsol).toHaveTextContent('Correlation N/ANow1W1M3MIVOL PremiumN/AN/AN/AN/A');
+  expect(within(within(bsol).getByRole('table', { name: 'BSOL options' })).getAllByRole('row')[2]).toHaveTextContent(/^3 weeksN\/AN\/AN\/AN\/AN\/AN\/A$/);
+  expect(bsol).not.toHaveTextContent('—');
 });
 
 test('the worked example sits under its own section and compares the same dollars', () => {
@@ -148,5 +165,91 @@ test('the worked example sits under its own section and compares the same dollar
 test('a board without an example draws the tables alone', () => {
   render(<AnalystOptionsReview board={board({ example: null })} />);
   expect(screen.queryByRole('region', { name: /against shares/ })).toBeNull();
-  expect(screen.getAllByRole('table')).toHaveLength(3);
+  expect(screen.getAllByRole('table')).toHaveLength(9);
+});
+
+// Version 3: every name carries Hedgeye's own range, and the account's options come with the board.
+const current = () => {
+  const value = board({ version: 3, book: { asOf: '2026-12-15T23:40:09Z', netLiquidation: 200000, availableFunds: 107560, unread: 0,
+    lines: [{ symbol: 'QQQ', expiry: '2027-01-29', right: 'put', strike: 655, contracts: 3, direction: 'SHORT', avg: 31.47, mark: 33.4, cost: 9439.97, value: 10020, pnl: 580.03, pct: 4.72 }],
+    total: { cost: 9439.97, value: 10020, pnl: 580.03, pct: 4.72 } } });
+  const [uup, tlt, bsol] = value.rows;
+  Object.assign(uup, { trade: { ...uup.trade, ticker: 'USD' }, own: { low: 29.75, high: 30.45, trend: 'BULLISH', date: '2026-12-13', product: 'etf-pro', ticker: 'UUP', position: 'Long' } });
+  Object.assign(tlt, { own: { low: 79.8, high: 82.28, trend: 'BULLISH', date: '2026-12-13', product: 'etf-pro', ticker: 'TLT', position: 'Long' } });
+  Object.assign(bsol, { own: null });
+  return value;
+};
+
+test('a current card has one column: Hedgeye\'s own range and Trend, with Tick and Trade naming their instrument', () => {
+  render(<AnalystOptionsReview board={current()} />);
+  const [tick, trade, trend, range] = research('UUP');
+  expect(tick).toHaveTextContent(/^TickBearishNov 25$/);
+  expect(trade).toHaveTextContent(/^TradeBullishvia US Dollar Index · Dec 07$/);
+  expect(trend).toHaveTextContent(/^TrendBullishETF Pro · Dec 13$/);
+  expect(within(trend).getByTitle('ETF Pro: UUP Long · Dec 13')).toBeInTheDocument();
+  expect(within(range).getByRole('img')).toHaveAccessibleName('Price 30.19 · Risk Range 29.75–30.45 · 63%');
+  expect(range).toHaveTextContent(/ETF Pro · Dec 13$/);
+  const [tltTick, tltTrade] = research('TLT');
+  expect(tltTick).toHaveTextContent(/^TickBullishvia PFIX · Dec 09$/);
+  expect(tltTrade).toHaveTextContent(/^TradeBearishvia UST 30Y Yield · Nov 16$/);
+  // A name Hedgeye stopped listing reads N/A, and says why on hover.
+  expect(research('BSOL').map(line => line.textContent)).toEqual(['TickN/A', 'TradeN/A', 'TrendN/A', 'Risk RangeN/A']);
+  expect(within(card('BSOL')).getByTitle('Hedgeye lists no range on BSOL now')).toBeInTheDocument();
+  expect(screen.getByRole('article')).not.toHaveTextContent(/implied$|Estimated|Correlation/);
+});
+
+test('the account, the expiration calendar and the open options come with the review', () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T18:00:00Z'));
+  try {
+    render(<AnalystOptionsReview board={current()} />);
+    const book = screen.getByRole('region', { name: 'Account' });
+    expect([...book.querySelector('.analyst-book__figures').children].map(cell => cell.textContent))
+      .toEqual(['Avail$107,560', 'Acct$200,000', 'Options$10,020', 'Cost$9,440', 'Size4.7%', 'P&L$580']);
+    const calendar = within(book).getByRole('table', { name: 'Expiration calendar' });
+    expect(within(calendar).getAllByRole('row')).toHaveLength(8);
+    expect(within(calendar).getByRole('button', { name: 'Show Fri, Jan 29' })).toHaveTextContent('294.7%(4.7%)QQQ4.7655 Put4.7');
+    const rows = within(within(book).getByRole('table', { name: 'Open options' })).getAllByRole('row').map(line => line.textContent);
+    expect(rows.slice(1)).toEqual(['▾QQQBearish4.7%$580', 'Jan 29 655 PutBearish331.4733.404.7%$58044', 'All options4.7%$580']);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('no options and an unread account say so', () => {
+  const { rerender } = render(<AnalystOptionsReview board={{ ...current(), book: { netLiquidation: 200000, availableFunds: 1, lines: [], unread: 0, total: { cost: 0, value: 0, pnl: 0, pct: 0 } } }} />);
+  expect(screen.getByText('No open options.')).toBeInTheDocument();
+  rerender(<AnalystOptionsReview board={{ ...current(), book: null }} />);
+  expect(screen.getByText('IBKR positions unavailable.')).toBeInTheDocument();
+});
+
+test('volume sits under IVOL Premium, and closing quotes say so in the headings', () => {
+  const value = current();
+  value.rows[0].volume = { date: '2026-12-15', volume: 1200000, d1: 12, d15: -8, d30: -21, d90: null };
+  Object.assign(value.rows[0].option.terms[0].call, { dataType: 'closing', asOf: null });
+  render(<AnalystOptionsReview board={value} />);
+  const readings = within(card('UUP')).getByRole('table', { name: 'UUP readings' });
+  expect(within(readings).getAllByRole('row').map(line => line.textContent)).toEqual(
+    ['Now1W1M3M', 'IVOL Premium20%6%12%N/A', '1D15D30D90D', 'Volume12%8%21%N/A']);
+  expect(within(readings).getByText('21%')).toHaveClass('is-negative');
+  const options = within(card('UUP')).getByRole('table', { name: 'UUP options' });
+  expect(within(options).getAllByRole('row')[0]).toHaveTextContent('Call closePut close');
+  expect(within(options).getAllByTitle(/the last session’s closing quote/)).toHaveLength(2);
+});
+
+test('Trade and Trend alone shade the top bar', () => {
+  const shade = (trade, trend) => {
+    const value = current();
+    const uup = value.rows[0];
+    uup.trade = trade && { ...uup.trade, direction: trade };
+    uup.proxy = { trade };
+    uup.own = trend && { ...uup.own, trend };
+    uup.volatility = { ...uup.volatility, read: 'expensive' };
+    const { unmount } = render(<AnalystOptionsReview board={value} />);
+    const { className } = within(card('UUP')).getByTitle(/^Options expensive/);
+    unmount();
+    return className.match(/is-\w+/)?.[0] || 'white';
+  };
+  expect([shade('BULLISH', 'BULLISH'), shade('BEARISH', 'BEARISH'), shade('BULLISH', 'BEARISH'), shade('NEUTRAL', 'BULLISH'),
+    shade(null, 'BEARISH'), shade('BULLISH', null), shade(null, null)]).toEqual(
+    ['is-bullish', 'is-bearish', 'white', 'white', 'is-bearish', 'is-bullish', 'white']);
 });

@@ -1290,8 +1290,6 @@
    every width, less the 2px scrollbar on the right, and the reports drop their reading-width caps. */
 .analyst-panel-v2 .analyst-transcript-v2.is-composer-width { scrollbar-gutter: stable; padding-right: calc(max(24px, calc((100% - var(--analyst-review-max, 1080px)) / 2)) - 2px); }
 .analyst-panel-v2 .analyst-transcript-v2.is-composer-width .analyst-message-list { max-width: var(--analyst-review-max, 1080px); }
-/* An Options Review's twelve columns take a wider window, so its report and composer run wider with it. */
-.analyst-panel-v2 .analyst-chat-v2:has(.analyst-transcript-v2.is-options-review) { --analyst-review-max: 1190px; }
 .analyst-panel-v2 .analyst-transcript-v2.is-composer-width :is(.analyst-message.analyst-prediction-report, .analyst-message--assistant, .analyst-portfolio-markdown, .portfolio-brief-centered) { max-width: none; }
 @media (max-width: 900px) {
   .analyst-panel-v2 .analyst-transcript-v2.is-composer-width { padding-left: 14px; padding-right: 12px; }

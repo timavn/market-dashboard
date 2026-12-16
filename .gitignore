@@ -76,6 +76,10 @@ aws/lambda/*.png
 /data/prediction-bankroll/
 /data/market-quotes-reference/
 /data/volatility-reference/
+/data/runtime-reference/
+# Former homes of the two files above; read once to carry the reading forward.
+/data/market-daily/
+/data/market-rotation-reference/
 /src/services/predictionMarketsIngest/mock/.local-ingest-cache.json
 
 # Private source images and OCR verification artifacts.

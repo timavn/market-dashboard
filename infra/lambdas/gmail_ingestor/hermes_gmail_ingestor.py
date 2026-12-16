@@ -1309,6 +1309,10 @@ def registered_report_type(filename: str, subject: str) -> str:
         return "real-time-alert"
     if global_quads_eligible(subject) and not re.search(r"the macro show|macro show", subject, re.I):
         return "global-quads"
+    # A Crypto Quant headline can mention Bitcoin's Risk Range ("CRYPTO QUANT | ... Risk Range→Lower-Lows").
+    # The product it opens with decides, not the words after it.
+    if re.match(r"\s*crypto quant\b", str(subject or ""), re.IGNORECASE):
+        return "crypto-quant"
     haystack = f"{filename} {subject}".lower().replace("_", " ")
     if "monthly inflation nowcast" in haystack:
         return "inflation-nowcast"

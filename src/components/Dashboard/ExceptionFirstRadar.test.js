@@ -154,6 +154,8 @@ const USD_INDEX_BIAS = {
   source: 'Early Look',
 };
 
+afterEach(() => jest.useRealTimers());
+
 describe('Exception-First header', () => {
   test('renders published arrows and ranges across every asset table independently of quote availability', () => {
     const reading = { ...USD_INDEX_BIAS, lrr: 10.53, hrr: 20.81,
@@ -483,7 +485,9 @@ describe('Exception-First header', () => {
   });
 
   test('marks a Yahoo Nasdaq quote delayed immediately and preserves its observation time', () => {
-    const now = Date.now();
+    // Mid-session on a trading day: once the market is shut the marker is C, not D.
+    const now = Date.parse('2026-12-15T17:00:00Z');
+    jest.useFakeTimers({ now });
     const nasdaq = {
       symbol: 'NDX',
       name: 'Nasdaq 100',

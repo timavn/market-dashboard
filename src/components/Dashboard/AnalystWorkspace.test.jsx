@@ -49,10 +49,10 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const pacificToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles',
   year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 function portfolioExposureAmount(value) {
-  // Dollar-only captures repeat the Value in Current. Require one Value match
-  // across exposure sections so saved posts stay bound to their own book.
+  // Dollar-only captures show the amount in Current, the last cell of a row. Require
+  // one match across exposure sections so saved posts stay bound to their own book.
   const matches = screen.getAllByRole('region', { name: 'Exposure and risk' })
-    .flatMap(region => [...region.querySelectorAll('.portfolio-exposure-value')].flatMap(cell => within(cell).queryAllByText(value)));
+    .flatMap(region => [...region.querySelectorAll('tbody td:last-child')].flatMap(cell => within(cell).queryAllByText(value)));
   expect(matches).toHaveLength(1);
   return matches[0];
 }
@@ -1372,7 +1372,7 @@ test('a rejected compact capture clears previously verified metrics even when it
   expect(screen.getByRole('region', { name: 'Exposure and risk' })).toBe(exposure);
   expect(within(exposure).getByRole('table', { name: 'Portfolio exposure' })).toBe(exposureTable);
   expect(exposureTable.querySelectorAll('tbody tr')).toHaveLength(4);
-  expect(exposureTable.querySelectorAll('tbody td')).toHaveLength(16);
+  expect(exposureTable.querySelectorAll('tbody td')).toHaveLength(12);
   expect([...exposureTable.querySelectorAll('tbody td')].every(cell => cell.textContent === '—')).toBe(true);
   expect(screen.getByRole('region', { name: 'Action required' })).toBe(exceptions);
   expect(exceptions).toHaveTextContent('Unavailable');

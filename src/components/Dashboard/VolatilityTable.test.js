@@ -3,6 +3,8 @@ import { render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import VolatilityTable, { VOL_RANGES, getBucketForSeries } from './VolatilityTable';
 
+afterEach(() => jest.useRealTimers());
+
 describe('volatility regime buckets', () => {
   test('uses the VIX boundaries at 19 and 29', () => {
     expect(getBucketForSeries('VIX', 18.99)).toBe('green');
@@ -35,7 +37,9 @@ describe('volatility regime buckets', () => {
 
 describe('volatility table row continuity', () => {
   test('marks retained values with D and the provider observation time despite later verification', () => {
-    const now = Date.now();
+    // Mid-session on a trading day: once the market is shut the marker is C, not D.
+    const now = Date.parse('2026-12-15T17:00:00Z');
+    jest.useFakeTimers({ now });
     const asOf = new Date(now - 2 * 60 * 1000).toISOString();
     const lastVerifiedAt = new Date(now - 60 * 1000).toISOString();
     render(

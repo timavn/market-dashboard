@@ -1481,7 +1481,7 @@ test('market close and restarted workers keep scheduled captures out of conversa
  };
  const {workspace,api}=await fixture(t,external);
  const daily=attachDailyWorkflow({workspace,request:reviewTransport(external),now:()=>observed});
- for(const time of ['19:55:00Z','20:05:00Z','20:29:59Z','20:30:00Z','21:00:00Z']){
+ for(const time of ['19:55:00Z','20:04:59Z','20:05:00Z','20:30:00Z','21:00:00Z']){
   observed=new Date(`${date}T${time}`);
   await daily.tick();await daily.tick();
  }
@@ -1491,7 +1491,7 @@ test('market close and restarted workers keep scheduled captures out of conversa
  const capture=await api('/automation/portfolio-close');
  assert.equal(capture.status,'pending','only the Hermes POST starts the close capture');
  assert.equal(capture.reason,'not_started');
- assert.equal(capture.scheduledTime,'16:30');
+ assert.equal(capture.scheduledTime,'16:05');
  const baseline=await api('/automation/portfolio-close/baseline');
  assert.equal(baseline.sessionDate,'2026-09-25','the baseline is the preceding session');
  assert.equal(baseline.status,'pending');
@@ -1499,7 +1499,7 @@ test('market close and restarted workers keep scheduled captures out of conversa
 
 test('Hermes close capture starts one headless portfolio review after the close, never before, without a chat', async t => {
  const {attachDailyWorkflow}=require('./analystDaily.cjs');
- let observed=new Date('2026-09-28T20:29:00Z');
+ let observed=new Date('2026-09-28T20:04:00Z');
  const starts=[];
  const run=()=>({runId:`close-run-${starts.length}`,conversationId:'review:portfolio-review',reviewKind:'portfolio-review',createdAt:observed.toISOString()});
  const external=async(url,options={})=>{
@@ -1514,7 +1514,7 @@ test('Hermes close capture starts one headless portfolio review after the close,
  const early=await post();
  assert.equal(early.status,'scheduled');
  assert.equal(early.reason,'before_capture_time');
- observed=new Date('2026-09-28T20:30:00Z');
+ observed=new Date('2026-09-28T20:05:00Z');
  const started=await post();
  assert.equal(started.status,'running',JSON.stringify(started));
  assert.equal(started.runId,'close-run-1');

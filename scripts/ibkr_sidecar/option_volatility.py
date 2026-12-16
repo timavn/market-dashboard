@@ -17,10 +17,10 @@ CALENDAR_DAYS = 365
 # Thirty calendar days of trading.
 STANDARD_WINDOW = 21
 MIN_WINDOW = 10
-WEEK, MONTH = 5, 21
+WEEK, MONTH, QUARTER = 5, 21, 63
 # A z-score over fewer readings than this says little.
 MIN_HISTORY = 60
-HISTORY_TIMEOUT_SEC = 15.0
+HISTORY_TIMEOUT_SEC = 30.0
 CACHE_SEC = 900.0
 
 _cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
@@ -65,7 +65,7 @@ def _bars(rows: Iterable[Any]) -> List[Tuple[str, float]]:
 
 
 def volatility_reading(price_bars: Iterable[Any], implied_bars: Iterable[Any]) -> Optional[Dict[str, Any]]:
-    """Today's 30-day premium, where it stood a week and a month ago, and its z-score over the history read."""
+    """Today's 30-day premium, where it stood a week, a month and three months ago, and its z-score over the history read."""
     prices = _bars(price_bars)
     implied = dict(_bars(implied_bars))
     if len(prices) <= STANDARD_WINDOW:
@@ -88,8 +88,8 @@ def volatility_reading(price_bars: Iterable[Any], implied_bars: Iterable[Any]) -
         z_score = (premium - mean) / spread if spread > 0 else None
     ago = lambda back: values[-1 - back] if len(values) > back else None
     return {"asOf": day, "impliedVol": iv, "realizedVol": realized, "windowDays": STANDARD_WINDOW,
-            "premiumPct": premium, "weekAgoPct": ago(WEEK), "monthAgoPct": ago(MONTH),
-            "zScore": z_score, "observations": len(values), "returns": returns}
+            "premiumPct": premium, "weekAgoPct": ago(WEEK), "monthAgoPct": ago(MONTH), "quarterAgoPct": ago(QUARTER),
+            "zScore": z_score, "observations": len(values), "lastClose": prices[-1][1], "returns": returns}
 
 
 def term_realized(reading: Optional[Dict[str, Any]], calendar_days: Any) -> Dict[str, Any]:

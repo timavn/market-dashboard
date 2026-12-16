@@ -18,7 +18,7 @@ const {
   createInterestValidationStore,
 } = require('./ibkrInterestValidationStore.cjs');
 
-const ACCOUNT = 'U25779973';
+const ACCOUNT = 'U11112222';
 
 function flexSnapshot(overrides = {}) {
   return {
@@ -830,7 +830,7 @@ describe('IBKR interest validation service', () => {
       config: {
         timeZone: 'America/New_York',
         accountFingerprint: 'fingerprint',
-        accountMasked: '••••9973',
+        accountMasked: '••••2222',
         guardMode: 'graduated',
       },
       store: {
@@ -872,7 +872,7 @@ describe('IBKR interest validation service', () => {
       config: {
         timeZone: 'America/New_York',
         accountFingerprint: 'fingerprint',
-        accountMasked: '••••9973',
+        accountMasked: '••••2222',
         guardMode: 'graduated',
       },
       store: {
@@ -1181,7 +1181,7 @@ describe('IBKR interest validation service', () => {
       config: {
         timeZone: 'America/New_York',
         accountFingerprint: 'fingerprint',
-        accountMasked: '••••9973',
+        accountMasked: '••••2222',
         guardMode: 'graduated',
       },
       store,
@@ -1217,7 +1217,7 @@ describe('IBKR interest validation service', () => {
       config: {
         timeZone: 'America/New_York',
         accountFingerprint: 'fingerprint',
-        accountMasked: '••••9973',
+        accountMasked: '••••2222',
         guardMode: 'graduated',
       },
       store,
@@ -1257,7 +1257,7 @@ describe('IBKR interest validation service', () => {
       config: {
         timeZone: 'America/New_York',
         accountFingerprint: 'fingerprint',
-        accountMasked: '••••9973',
+        accountMasked: '••••2222',
         guardMode: 'graduated',
       },
       store: {

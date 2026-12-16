@@ -21,9 +21,10 @@ const predictionBoardSources = [['risk-ranges', 'Risk Ranges'], ['crypto-quant',
   ['marketPrices', 'Market prices'], ['volatilityIndices', 'Volatility indices'],
   ['usdCorrelations', 'USD correlations'], ['kalshiContracts', 'Kalshi contracts']];
 // Options Review board inputs, in display order (analyst_review_sources.OPTIONS_BOARD_SOURCES).
-const optionsBoardSources = [['risk-ranges', 'Risk Ranges'], ['crypto-quant', 'Crypto Quant'],
-  ['hedgai-signals', 'HedgAI Signals'], ['tradeResearch', 'Trade research'], ['marketPrices', 'Benchmark prices'],
-  ['optionChains', 'IBKR option chains']];
+const optionsBoardSources = [['risk-ranges', 'Risk Ranges'], ['etf-pro', 'ETF Pro'], ['crypto-quant', 'Crypto Quant'],
+  ['hedgai-signals', 'HedgAI Signals'], ['tradeResearch', 'Trade research'],
+  ['optionChains', 'IBKR option chains'], ['optionPositions', 'IBKR option positions'],
+  ['shareVolume', 'Share volume']];
 // Registered products Portfolio Review leaves out, while loading and once loaded (user-specified 2026-11-18;
 // mirrors analyst_review_sources.RETIRED_REVIEW_SOURCES): Crypto Quant is the daily Bitcoin email, listed as Bitcoin
 // Tracker, and Signal Strength Shorts was a trial that ended.

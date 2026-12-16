@@ -237,11 +237,14 @@ PREDICTION_BOARD_SOURCES = (
 # Options Review board inputs, in display order (analystReviewSourceCatalog.cjs), in the same four-part form.
 OPTIONS_BOARD_SOURCES = (
     ("risk-ranges", "Risk Ranges", "riskRanges", "riskRanges"),
+    ("etf-pro", "ETF Pro", "etfPro", "etfPro"),
     ("crypto-quant", "Crypto Quant", "cryptoQuant", "cryptoQuant"),
     ("hedgai-signals", "HedgAI Signals", "hedgai", "hedgai"),
     ("tradeResearch", "Trade research", "securityIntelligence", None),
     ("marketPrices", "Benchmark prices", "quotes", None),
     ("optionChains", "IBKR option chains", "optionChains", "optionChains"),
+    ("optionPositions", "IBKR option positions", "optionPositions", None),
+    ("shareVolume", "Share volume", "volume", None),
 )
 
 
@@ -624,7 +627,11 @@ def _review_sources(run, store, research_products, prediction_universe):
         dates = _object(board.get("sources"))
         captured = board.get("asOf") or checkpoint.get("updatedAt")
         items = []
+        # A saved board lists the inputs it was built from; one still loading lists today's, without benchmark prices.
+        used = set(statuses) or {row[2] for row in OPTIONS_BOARD_SOURCES} - {"quotes"}
         for source_id, label, status_key, date_key in OPTIONS_BOARD_SOURCES:
+            if status_key not in used:
+                continue
             if not checkpoint:
                 item = _item(source_id, label, pending)
                 if not active:

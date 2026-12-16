@@ -3231,7 +3231,8 @@ async def _prediction_review_v2_handler(
 
 
 async def _read_options_review_board() -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=75) as client:
+    # Some 55 names, each with six option quotes: about three minutes when the market is shut and every quote times out.
+    async with httpx.AsyncClient(timeout=330) as client:
         response = await client.get(f"{API_BASE_URL}/api/options-review/board")
         response.raise_for_status()
         return response.json()
@@ -3242,7 +3243,7 @@ async def _options_review_v2_handler(
     *,
     board_reader: Optional[Callable[[], Awaitable[dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
-    """Options board: Hedgeye Risk Range, Tick, Trade and Trend beside one IBKR call and put per watchlist ETF."""
+    """Options board: Hedgeye Risk Range, Tick, Trade and Trend beside IBKR calls and puts, with the account's open options."""
     board_reader = board_reader or _read_options_review_board
     try:
         board = await board_reader()

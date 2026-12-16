@@ -134,7 +134,8 @@ test('a later hourly run retries a failed or blocked capture once its throttle h
 });
 
 test('does not POST before the scheduled time or wait beyond the bounded deadline', async () => {
-  const early = await runAnalystPortfolioClose({ now: () => NOW - 60_000,
+  const early = await runAnalystPortfolioClose({ now: () => Date.parse('2026-09-18T20:04:30Z'),
+    sleep: async () => { throw new Error('An early check must not wait.'); },
     fetchImpl: async (_url, options) => { assert.equal(options.method, 'GET'); return response({ ...base, status: 'pending' }); } });
   assert.equal(early.reason, 'capture_not_due');
   let clock = NOW;

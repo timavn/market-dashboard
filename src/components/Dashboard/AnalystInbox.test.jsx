@@ -745,7 +745,8 @@ test('a notification leads with its Signal in the bold first line; an Action sti
   const action = attention('action', { kind: 'market', presentation: { subject: 'IDX', date: '2026-11-09', rows: [{ label: 'Action', text: 'Reduce to MIN' }, { label: 'Signal', text: 'Trend broke.' }] } });
   render(<AnalystInbox findings={[action]} />);
   expect(screen.getByText('Action:').closest('.analyst-inbox-lead')).toBeInTheDocument();
-  expect(screen.getByText('Signal:').closest('.analyst-inbox-lead')).toBeNull();
+  const signalLabel = screen.getByText('Signal:');
+  expect(signalLabel.closest('.analyst-inbox-lead')).toBeNull();
 });
 
 test('past the end of the range only the third and its percentage are blue', () => {

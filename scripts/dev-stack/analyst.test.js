@@ -127,7 +127,7 @@ test('retains the bounded ReviewRunV2 engines and legacy compatibility routes; B
   assert.doesNotMatch(conversationPanel, /id: 'balance-review'/);
   assert.doesNotMatch(sidecar, /ANALYST_BALANCE_REVIEW_ENABLED/);
   assert.doesNotMatch(conversationPanel, /aria-label="GM"/);
-  assert.doesNotMatch(conversationPanel, /label: 'Options Review'/);
+  assert.match(conversationPanel, /label: 'Options Review'/);
   assert.doesNotMatch(conversationPanel, /'portfolio-review': 'review:portfolio-review'/);
   assert.match(conversationPanel, /analystApi\.createReviewConversation\(reviewKind, \{ requestId: launchRequestId \}\)/);
   assert.match(conversationPanel, /className="analyst-running-dots"/);

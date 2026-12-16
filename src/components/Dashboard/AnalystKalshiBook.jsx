@@ -44,12 +44,12 @@ const lineLabel = line => [line.subtitle || [ABOVE[line.strikeType], isNum(line.
  * The weeks from this one (the next, on a quiet weekend) to the last settlement date (six at most; later dates are listed under the grid). Saturday
  * and Sunday get a column only when something shown settles on one.
  */
-export function settlementCalendar(dates, now = today()) {
+export function settlementCalendar(dates, now = today(), maxWeeks = WEEKS) {
   // On a weekend with nothing settling before Monday, the week that is over is not drawn.
   const weekday = (utc(now).getUTCDay() + 6) % 7;
   const monday = addDays(now, -weekday);
   const start = weekday > 4 && !dates.some(date => date.day >= now && date.day < addDays(monday, 7)) ? addDays(monday, 7) : monday;
-  const end = addDays(start, WEEKS * 7 - 1);
+  const end = addDays(start, maxWeeks * 7 - 1);
   const shown = dates.filter(date => date.day >= start && date.day <= end);
   const last = shown.length ? shown[shown.length - 1].day : now;
   const weeks = Math.floor((utc(last) - utc(start)) / (7 * 86_400_000)) + 1;
@@ -64,7 +64,7 @@ export function settlementCalendar(dates, now = today()) {
     later: dates.filter(date => date.day > end), earlier: dates.filter(date => date.day < start) };
 }
 
-const WAY_TONE = { LONG: 'is-positive', SHORT: 'is-negative' };
+export const SIDE_TONE = { LONG: 'is-positive', SHORT: 'is-negative' };
 /** A day's net share of the roll; a report saved before the net limit carries only the gross. */
 const netOf = entry => (isNum(entry?.netPct) ? entry.netPct : entry?.pct ?? null);
 const sideFirst = side => (left, right) => (left.side === side ? 0 : 1) - (right.side === side ? 0 : 1) || (right.pct || 0) - (left.pct || 0);
@@ -114,7 +114,7 @@ function Square({ cell, first, limits, roll, groups, selected, onSelect }) {
   const net = netOf(entry);
   // Past days read grey; a day still to settle takes its net side's colour, and a tint when the net is over the limit.
   const over = !past && isNum(entry?.netPct) && net > perDatePct + 0.05;
-  const toneOf = side => (past ? 'is-muted' : WAY_TONE[side] || 'is-muted');
+  const toneOf = side => (past ? 'is-muted' : SIDE_TONE[side] || 'is-muted');
   const apart = entry?.separate > 0 && roll ? (entry.separate / roll) * 100 : null;
   // A day with more lines than its square holds gets an arrow in its top right corner: opened, the square runs down
   // over the days beneath it, on top of them (user-specified 2026-12-07).
@@ -153,16 +153,16 @@ function Square({ cell, first, limits, roll, groups, selected, onSelect }) {
 }
 
 /** The selected day in full: the net, each category with what was bought, then its markets; share of the roll and cost. */
-function DayDetail({ day, entry, limits, roll, groups, past }) {
+function DayDetail({ day, entry, limits, roll, groups, past, emptyDay }) {
   if (!day) return null;
   if (!entry) {
     return <table className="analyst-book__detail" aria-label={`${fullDay(day)} bets`}>
       <thead><tr><th scope="col">{fullDay(day)}</th><th /><th scope="col" className="is-muted">{share(0)}</th><th /></tr></thead>
-      <tbody><tr className="is-muted"><td>No bets settle this day</td><td /><td /><td /></tr></tbody>
+      <tbody><tr className="is-muted"><td>{emptyDay}</td><td /><td /><td /></tr></tbody>
     </table>;
   }
   const dollars = pct => (roll && isNum(pct) ? money((roll * pct) / 100) : 'N/A');
-  const toneOf = side => (past ? 'is-muted' : WAY_TONE[side] || 'is-muted');
+  const toneOf = side => (past ? 'is-muted' : SIDE_TONE[side] || 'is-muted');
   const apart = entry.separate > 0 && roll ? (entry.separate / roll) * 100 : null;
   return <table className="analyst-book__detail" aria-label={`${fullDay(entry.day)} bets`}>
     <thead><tr><th scope="col">{fullDay(entry.day)}</th><th /><th scope="col" className={toneOf(entry.side)}>{share(netOf(entry))}</th><th /></tr></thead>
@@ -197,6 +197,12 @@ const MARGIN = 8;
 const books = [];
 const watchers = new Set();
 const announce = () => watchers.forEach(watch => watch());
+
+/** A book's anchor in the report and where its two panels dock. */
+export function useBookRails() {
+  const anchor = useRef(null);
+  return { anchor, rails: useRails(anchor) };
+}
 
 /** Where the two panels go, or null when the book reads inside the report: no window, no room, or a newer report's book. */
 function useRails(anchor) {
@@ -254,18 +260,56 @@ function useRails(anchor) {
   return rails;
 }
 
-export default function AnalystKalshiBook({ book }) {
-  const { limits, groups, dates } = book;
-  // Past days come from the days remembered after they settled; a held line awaiting settlement stays with the dates.
+/** The calendar of what each day holds, the days outside it, and the picked day in full. */
+export function BookCalendar({ label, dates, past = [], groups, limits = {}, roll, weeks, emptyDay }) {
   const held = new Set(dates.map(date => date.day));
-  const calendar = settlementCalendar([...(Array.isArray(book.past) ? book.past.filter(date => !held.has(date.day)) : []), ...dates]
-    .sort((left, right) => left.day.localeCompare(right.day)));
+  const calendar = settlementCalendar([...past.filter(date => !held.has(date.day)), ...dates]
+    .sort((left, right) => left.day.localeCompare(right.day)), undefined, weeks);
   const outside = [...calendar.earlier.filter(date => held.has(date.day)), ...calendar.later];
   const cells = calendar.rows.flat();
   const [picked, setPicked] = useState(null);
   // Until a day is picked the detail shows today's bets, or the next day with any.
   const chosen = cells.find(cell => cell.day === picked) || cells.find(cell => cell.entry && !cell.past) || null;
-  const todayNet = netOf(cells.find(cell => cell.today)?.entry) ?? 0;
+  return <>
+    <div className="analyst-book__months"><table className="analyst-book__calendar" aria-label={label}>
+      <thead><tr>{calendar.columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
+      <tbody>{calendar.rows.map((week, index) => <tr key={week[0].day}>
+        {week.map((cell, column) => <Square key={cell.day} cell={cell} first={index === 0 && column === 0} limits={limits} roll={roll} groups={groups}
+          selected={chosen?.day === cell.day} onSelect={setPicked} />)}</tr>)}</tbody>
+    </table></div>
+    {outside.length > 0 && <p className="analyst-book__foot">
+      {outside.map(date => `${dayText(date.day, { month: 'short', day: 'numeric', year: 'numeric' })} ${share(netOf(date))}${isNum(limits.perDatePct) ? ` of ${limit(limits.perDatePct)}` : ''}`).join(' · ')}</p>}
+    {/* A fixed box: picking a busier day scrolls the detail and never shrinks the calendar's weeks. */}
+    <div className="analyst-book__detail-box">
+      <DayDetail day={chosen?.day} entry={chosen?.entry} limits={limits} roll={roll} groups={groups} past={chosen?.past} emptyDay={emptyDay} />
+    </div>
+  </>;
+}
+
+/** The two panels beside the Analyst window, or one section inside the report without the room. Every book uses these. */
+export function BookPanels({ anchor, rails, figures, calendar, ledger, rightLabel }) {
+  if (!rails) return <section ref={anchor} className="analyst-book" aria-label="Account">{figures}{calendar}{ledger}</section>;
+  const rail = (side, left) => ({ className: `analyst-book-rail analyst-book-rail--${side}`,
+    style: { left, top: rails.top, width: side === 'account' ? rails.accountWidth : rails.betsWidth, maxHeight: rails.height, ...(side === 'account' ? { height: rails.height } : {}) } });
+  // The anchor holds the book's place in the report and hides the Bankroll heading above it.
+  return <>
+    <span ref={anchor} className="analyst-book-anchor" hidden />
+    {createPortal(<>
+      <aside {...rail('account', rails.left - GAP - rails.accountWidth)} aria-label="Account">
+        <div className="analyst-prediction-report analyst-book">{figures}{calendar}</div>
+      </aside>
+      <aside {...rail('bets', rails.right + GAP)} aria-label={rightLabel}>
+        <div className="analyst-prediction-report analyst-book">{ledger}</div>
+      </aside>
+    </>, rails.host)}
+  </>;
+}
+
+export default function AnalystKalshiBook({ book }) {
+  const { limits, groups, dates } = book;
+  // Past days come from the days remembered after they settled; a held line awaiting settlement stays with the dates.
+  const past = Array.isArray(book.past) ? book.past : [];
+  const todayNet = netOf([...dates, ...past].find(date => date.day === today())) ?? 0;
   // Asset classes start folded to their summary row; an open one lists its settlement dates, each with its bets and lines.
   const [opened, setOpened] = useState(() => new Set());
   const toggle = id => setOpened((current) => {
@@ -308,8 +352,7 @@ export default function AnalystKalshiBook({ book }) {
       }
     }
   }
-  const anchor = useRef(null);
-  const rails = useRails(anchor);
+  const { anchor, rails } = useBookRails();
   const figures = <>
     <dl className="analyst-book__figures" aria-label="Account limits">
       {[['Avail', money(book.inPlay.room)],
@@ -322,20 +365,8 @@ export default function AnalystKalshiBook({ book }) {
     </dl>
     {limits.halved && <p className="analyst-book__foot is-negative">{money(book.roll - limits.high)} from high · limits halved</p>}
   </>;
-  const settling = <>
-    <div className="analyst-book__months"><table className="analyst-book__calendar" aria-label="Settlement calendar">
-      <thead><tr>{calendar.columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
-      <tbody>{calendar.rows.map((week, index) => <tr key={week[0].day}>
-        {week.map((cell, column) => <Square key={cell.day} cell={cell} first={index === 0 && column === 0} limits={limits} roll={book.roll} groups={groups}
-          selected={chosen?.day === cell.day} onSelect={setPicked} />)}</tr>)}</tbody>
-    </table></div>
-    {outside.length > 0 && <p className="analyst-book__foot">
-      {outside.map(date => `${dayText(date.day, { month: 'short', day: 'numeric', year: 'numeric' })} ${share(netOf(date))} of ${limit(limits.perDatePct)}`).join(' · ')}</p>}
-    {/* A fixed box: picking a busier day scrolls the detail and never shrinks the calendar's weeks. */}
-    <div className="analyst-book__detail-box">
-      <DayDetail day={chosen?.day} entry={chosen?.entry} limits={limits} roll={book.roll} groups={groups} past={chosen?.past} />
-    </div>
-  </>;
+  const settling = <BookCalendar label="Settlement calendar" dates={dates} past={past} groups={groups} limits={limits} roll={book.roll}
+    emptyDay="No bets settle this day" />;
   // Beside the window the Contracts column reads Qty, so all eight columns fit the panel.
   const ledger = groups.length ? <div className="analyst-book__scroll"><table className="analyst-drivers__table analyst-book__ledger" aria-label="Bets">
     <thead><tr><th>Bet</th><th>Buy</th><th title="Contracts">{rails ? 'Qty' : 'Contracts'}</th><th>Cost</th><th>Market</th><th>Size</th><th>P&amp;L</th><th>Pays</th></tr></thead>
@@ -343,19 +374,5 @@ export default function AnalystKalshiBook({ book }) {
       <Row className="analyst-book__total" label="All bets" roll={book.roll} pnl={book.total.pnl} pays={book.total.pays} size={book.total.pct} />
     </tbody>
   </table></div> : <p className="analyst-book__foot analyst-book__empty">No open bets.</p>;
-  if (!rails) return <section ref={anchor} className="analyst-book" aria-label="Account">{figures}{settling}{ledger}</section>;
-  const rail = (side, left) => ({ className: `analyst-book-rail analyst-book-rail--${side}`,
-    style: { left, top: rails.top, width: side === 'account' ? rails.accountWidth : rails.betsWidth, maxHeight: rails.height, ...(side === 'account' ? { height: rails.height } : {}) } });
-  // The anchor holds the book's place in the report and hides the Bankroll heading above it.
-  return <>
-    <span ref={anchor} className="analyst-book-anchor" hidden />
-    {createPortal(<>
-      <aside {...rail('account', rails.left - GAP - rails.accountWidth)} aria-label="Account">
-        <div className="analyst-prediction-report analyst-book">{figures}{settling}</div>
-      </aside>
-      <aside {...rail('bets', rails.right + GAP)} aria-label="Open bets">
-        <div className="analyst-prediction-report analyst-book">{ledger}</div>
-      </aside>
-    </>, rails.host)}
-  </>;
+  return <BookPanels anchor={anchor} rails={rails} rightLabel="Open bets" figures={figures} calendar={settling} ledger={ledger} />;
 }

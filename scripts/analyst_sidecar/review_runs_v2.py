@@ -70,7 +70,7 @@ DEADLINE_SECONDS = {
     "prediction-markets-review": 90,
     "daily-review": 90,
     "portfolio-audit": 90,
-    "options-review": 90,
+    "options-review": 360,
     "balance-review": 20,
 }
 ACTIVE_STATES = frozenset({"queued", "running"})

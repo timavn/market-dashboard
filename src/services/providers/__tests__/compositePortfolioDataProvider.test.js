@@ -246,7 +246,7 @@ describe('compositePortfolioDataProvider', () => {
         totalCashValue: 30852.65,
         currency: 'USD',
       },
-      accountId: 'U25779973',
+      accountId: 'U11112222',
       summary: { totalValue: 197478.25, positionCount: 0, longCount: 0, shortCount: 0 },
       fetchedAt: new Date().toISOString(),
       dataSource: 'ibkr_api',
@@ -254,7 +254,7 @@ describe('compositePortfolioDataProvider', () => {
     });
 
     const composite = createCompositePortfolioDataProvider(uploadProvider);
-    const snap = await composite.getPortfolioSnapshot('U25779973');
+    const snap = await composite.getPortfolioSnapshot('U11112222');
     expect(snap.dataSource).toBe('ibkr_api');
     expect(snap.empty).toBe(false);
     expect(snap.accountSummary.netLiquidation).toBe(197478.25);

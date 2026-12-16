@@ -4,14 +4,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { threadId } = require('node:worker_threads');
 const { retainMarketDailyReference, validateMarketDailyReference } = require('../utils/marketDailyReference.cjs');
-const DEFAULT_REFERENCE_PATH = path.join(process.cwd(), 'data', 'market-daily', 'last-verified-v1.json');
+// Runtime state lives in a folder git has never tracked, so switching branches cannot overwrite it.
+const DEFAULT_REFERENCE_PATH = path.join(process.cwd(), 'data', 'runtime-reference', 'market-daily-v1.json');
+const LEGACY_REFERENCE_PATH = path.join(process.cwd(), 'data', 'market-daily', 'last-verified-v1.json');
 
-function createMarketDailyReferenceStore({ referencePath = DEFAULT_REFERENCE_PATH, now = Date.now } = {}) {
+function createMarketDailyReferenceStore({ referencePath = DEFAULT_REFERENCE_PATH, legacyReferencePath = referencePath === DEFAULT_REFERENCE_PATH ? LEGACY_REFERENCE_PATH : null, now = Date.now } = {}) {
   return {
     read() {
       if (!referencePath) return null;
       try {
-        const stored = JSON.parse(fs.readFileSync(referencePath, 'utf8'));
+        // The first start after the move carries the retained reference forward from the old tracked file.
+        const source = legacyReferencePath && !fs.existsSync(referencePath) ? legacyReferencePath : referencePath;
+        const stored = JSON.parse(fs.readFileSync(source, 'utf8'));
         return stored.schemaVersion === 1 ? retainMarketDailyReference(stored.snapshot, Number(now())) : null;
       } catch { return null; }
     },

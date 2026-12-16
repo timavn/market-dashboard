@@ -96,9 +96,9 @@ function sidebarElement(componentProps = {}) {
       hedgeyeChangelog={null}
       hedgeyeChangelogLoading={false}
       hedgeyeChangelogLastSuccessAt="2026-06-18T13:00:00Z"
-      accounts={['U25779973']}
+      accounts={['U11112222']}
       connection={{ connected: true }}
-      selectedAccount="U25779973"
+      selectedAccount="U11112222"
       onAccountChange={jest.fn()}
       onRefresh={jest.fn()}
       {...componentProps}
@@ -166,7 +166,7 @@ describe('PortfolioSidebarSnapshot correlation / exposure cleanup', () => {
   test('labels and retains a current verified snapshot only while its refresh is pending', () => {
     const freshPortfolio = {
       ...portfolioData,
-      accountId: 'U25779973',
+      accountId: 'U11112222',
       socketVerifiedAt: new Date().toISOString(),
     };
     const view = renderSidebar({
@@ -345,7 +345,7 @@ describe('PortfolioSidebarSnapshot correlation / exposure cleanup', () => {
 
   test('uses SYS for status details without a duplicate portfolio status button', () => {
     renderSidebar({
-      portfolioData: { ...portfolioData, accountId: 'U25779973' },
+      portfolioData: { ...portfolioData, accountId: 'U11112222' },
       interestValidationLoading: true,
       interestValidation: {
         available: true,
@@ -353,7 +353,7 @@ describe('PortfolioSidebarSnapshot correlation / exposure cleanup', () => {
         modelStatus: 'learning',
         source: 'ibkr_interest_validation',
         accountMatched: true,
-        requestedAccount: 'U25779973',
+        requestedAccount: 'U11112222',
         generatedAt: new Date().toISOString(),
         mtd: {
           verifiedDebit: 326.79,
@@ -382,7 +382,7 @@ describe('PortfolioSidebarSnapshot correlation / exposure cleanup', () => {
 
   test('does not render a duplicate portfolio status control for invalid validation data', () => {
     renderSidebar({
-      portfolioData: { ...portfolioData, accountId: 'U25779973' },
+      portfolioData: { ...portfolioData, accountId: 'U11112222' },
       interestValidation: {
         available: false,
         status: 'unavailable',
@@ -480,7 +480,7 @@ describe('PortfolioSidebarSnapshot correlation / exposure cleanup', () => {
         flex: {
           date: '2026-06-23',
           reportDate: '2026-06-23',
-          accountId: 'U25779973',
+          accountId: 'U11112222',
           currency: 'USD',
           positionCount: 2,
           exposure: {

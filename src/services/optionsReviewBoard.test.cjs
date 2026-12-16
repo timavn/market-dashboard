@@ -1,12 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const UNIVERSE = require('../constants/optionsReviewUniverse.json');
-const { buildOptionsBoard, createOptionsBoardLoader, equalDollarExample, optionLeg, optionSymbols, priceSymbols } = require('./optionsReviewBoard.cjs');
+const { buildOptionsBoard, completedVolumeBars, createOptionsBoardLoader, equalDollarExample, optionLeg, rangedSecurities } = require('./optionsReviewBoard.cjs');
 
 const chain = (symbol, price, strike, call, put, changes = {}) => ({ symbol, status: 'ready', reason: null,
   underlying: { value: price, basis: 'last', asOf: '2026-12-10T18:53:00Z', dataType: 'live' },
   volatility: { asOf: '2026-12-10', impliedVol: 0.105, realizedVol: 0.131, windowDays: 21, premiumPct: -19.847, weekAgoPct: -16.21,
-    monthAgoPct: 3.3, zScore: -1.8349, observations: 230 },
+    monthAgoPct: 3.3, quarterAgoPct: 41.26, zScore: -1.8349, observations: 230 },
   terms: [
     { id: 'short', status: 'ready', reason: null, expiry: '2027-01-15', daysToExpiry: 36, monthly: true, strike, realizedVol: 0.129, realizedDays: 25,
       call: { bid: call[0], ask: call[1], impliedVol: call[2], asOf: '2026-12-10T18:54:00Z', dataType: 'live' },
@@ -19,48 +19,69 @@ const chain = (symbol, price, strike, call, put, changes = {}) => ({ symbol, sta
 const inputs = (changes = {}) => ({
   marketDate: '2026-12-10', asOf: '2026-12-10T18:55:00.000Z',
   riskRanges: { publishedAt: '2026-12-10T12:23:00.000Z', ranges: {
-    UST30Y: { lrr: 5.26, hrr: 5.46, trend: 'BEARISH', date: '2026-12-10' },
-    'USD/YEN': { lrr: 159.56, hrr: 162, trend: 'BULLISH', date: '2026-12-10' },
-    SPX: { lrr: 7157, hrr: 7457, trend: 'BEARISH', date: '2026-12-10' } } },
-  cryptoQuant: { date: '2026-12-10', data: { cryptos: { SOL: { buyTrade: 55, sellTrade: 66, trend: 'BEARISH' } } } },
+    HYG: { lrr: 75.7, hrr: 76.29, trend: 'BEARISH', date: '2026-12-10' }, LQD: { lrr: 102.9, hrr: 104.3, trend: 'BULLISH', date: '2026-12-10' } } },
+  cryptoQuant: { date: '2026-12-10', data: { cryptos: { BTC: { buyTrade: 44007, sellTrade: 50123, trend: 'BEARISH' } },
+    stocks: { IBIT: { buyTrade: 23.15, sellTrade: 29.06, trend: 'BEARISH' } } } },
+  etfPro: new Map([['TLT', { lrr: 79.8, hrr: 82.28, asOf: '2026-12-06', side: 'Long' }], ['FXE', { lrr: 98, hrr: 101, asOf: '2026-12-06', side: 'Short' }]]),
+  securityIntelligence: null,
+  volumeHistory: { TLT: [['2026-12-08', 300], ['2026-12-09', 100], ['2026-12-10', 120]].map(([date, volume]) => ({ date, volume, rawClose: 81 })) },
   hedgai: { book: { rows: [{ ticker: 'PFIX', position: 'Short', publicationDate: '2026-12-09', status: 'current' },
     { ticker: 'YCS', position: 'Buy', publicationDate: '2026-12-08' }, { ticker: 'UUP', position: 'Wait', publicationDate: '2026-12-08' }] } },
-  quotes: { UST30Y: { price: 5.301, timestamp: '2026-12-10T18:40:00Z' }, 'JPY=X': { price: 161.2 }, '^GSPC': { price: 81 },
-    'SOL-USD': { price: 58.98 } },
   chains: { ok: true, asOf: '2026-12-10T18:54:30Z', rows: [chain('TLT', 81.45, 81, [1.38, 1.4, 0.1095], [0.89, 0.91, 0.1095]),
-    chain('FXY', 56.71, 57, [0.5, 0.85, 0.0807], [0.4, 0.65, 0.0807]),
-    { symbol: 'BSOL', status: 'no-options', reason: 'No IBKR option chain', underlying: { value: 8.2, basis: 'last' }, terms: [] }] },
+    chain('FXE', 99.35, 99, [0.5, 0.85, 0.0807], [0.4, 0.65, 0.0807]),
+    { symbol: 'COIN', status: 'no-options', reason: 'No IBKR option chain', underlying: { value: 8.2, basis: 'last' }, terms: [] }] },
   ...changes });
 const rowOf = (board, symbol) => board.rows.find((row) => row.symbol === symbol);
 
-test('the watchlist keeps its asset-class order, three to start and never more than five a class', () => {
-  assert.deepEqual(UNIVERSE.sections.map((section) => section.label), ['Currencies', 'Fixed Income', 'Equities', 'Commodities', 'Crypto']);
-  assert.deepEqual(optionSymbols(), ['UUP', 'FXE', 'FXY', 'IEF', 'TLT', 'HYG', 'SPY', 'QQQ', 'IWM', 'GLD', 'SLV', 'USO', 'IBIT', 'ETHA', 'BSOL']);
-  for (const section of UNIVERSE.sections) {
-    assert.ok(UNIVERSE.underlyings.filter((item) => item.section === section.id).length <= UNIVERSE.maxPerSection);
-  }
-  assert.deepEqual(UNIVERSE.underlyings.filter((item) => item.inverse).map((item) => item.symbol), ['FXY', 'IEF', 'TLT']);
-  assert.ok(priceSymbols().includes('DX-Y.NYB'));
+test('every security with a published range is listed, and nothing else', () => {
+  const base = inputs();
+  const found = rangedSecurities({ riskRanges: { ranges: { ...base.riskRanges.ranges, NVDA: {}, SPX: {}, GLD: {}, UST10Y: {}, 'EUR/USD': {}, BTAL: {} } },
+    cryptoQuant: base.cryptoQuant, etfPro: new Map([['TLT', { assetClass: 'Domestic Fixed Income' }], ['FXE', { assetClass: 'Foreign Currencies' }],
+      ['XLK', { assetClass: 'Domestic Equities' }], ['EWJ', { assetClass: 'International Equities' }], ['SLV', { assetClass: 'Commodities' }],
+      ['IBIT', { assetClass: 'Global Equities' }]]) });
+  // An index, a currency pair, a yield and a range quoted on futures are not securities with that ticker's options.
+  assert.deepEqual(found.map((item) => [item.symbol, item.section, item.hedgeye.own.product]), [
+    ['HYG', 'fixed-income', 'risk-ranges'], ['LQD', 'fixed-income', 'risk-ranges'], ['NVDA', 'stocks', 'risk-ranges'], ['BTAL', 'us-equities', 'risk-ranges'],
+    ['IBIT', 'crypto', 'crypto-quant'], ['TLT', 'fixed-income', 'etf-pro'], ['FXE', 'currencies', 'etf-pro'], ['XLK', 'us-equities', 'etf-pro'],
+    ['EWJ', 'global-equities', 'etf-pro'], ['SLV', 'commodities', 'etf-pro']]);
+  const named = Object.fromEntries(found.map((item) => [item.symbol, item]));
+  assert.deepEqual([named.TLT.inverse, named.TLT.hedgeye.trade.ticker, named.TLT.hedgeye.tick.ticker], [true, 'UST30Y', 'PFIX']);
+  assert.deepEqual([named.XLK.inverse, named.XLK.hedgeye.trade.ticker, named.XLK.hedgeye.tick.ticker], [false, 'XLK', 'XLK']);
+  const sections = new Set(UNIVERSE.sections.map((section) => section.id));
+  assert.ok(found.every((item) => sections.has(item.section)));
 });
 
-test('an inverse ETF shows the published reading and the opposite read for the ETF; Tick names its HedgAI instrument', () => {
-  const tlt = rowOf(buildOptionsBoard(inputs()), 'TLT');
-  assert.equal(tlt.inverse, true);
-  assert.deepEqual(tlt.benchmark, { label: 'UST 30Y Yield', code: 'UST30Y', decimals: 2, unit: '%', price: 5.301,
-    priceAsOf: '2026-12-10T18:40:00Z', priceSymbol: 'UST30Y' });
-  assert.deepEqual(tlt.trend, { direction: 'BEARISH', date: '2026-12-10', product: 'risk-ranges' });
-  assert.equal(tlt.proxy.trend, 'BULLISH');
+test('a name with no listed options is left out and named; the cheapest premium comes first', () => {
+  const given = inputs();
+  given.cryptoQuant.data.stocks.COIN = { buyTrade: 7, sellTrade: 9, trend: 'BEARISH' };
+  given.chains.rows[1].volatility.premiumPct = -30;
+  const board = buildOptionsBoard(given);
+  assert.deepEqual(board.noOptions, ['COIN']);
+  assert.deepEqual(board.rows.map((row) => row.symbol), ['FXE', 'TLT', 'HYG', 'IBIT', 'LQD']);
+});
+
+test('the range and Trend are the ones Hedgeye prints on the security, from whichever product prints them', () => {
+  const board = buildOptionsBoard(inputs());
+  assert.equal(board.version, 3);
+  // ETF Pro prints a position: Long is a bullish Trend, Short a bearish one.
+  assert.deepEqual(rowOf(board, 'TLT').own, { low: 79.8, high: 82.28, trend: 'BULLISH', date: '2026-12-06', product: 'etf-pro', ticker: 'TLT', position: 'Long' });
+  assert.equal(rowOf(board, 'FXE').own.trend, 'BEARISH');
+  assert.deepEqual(rowOf(board, 'HYG').own, { low: 75.7, high: 76.29, trend: 'BEARISH', date: '2026-12-10', product: 'risk-ranges', ticker: 'HYG' });
+  assert.deepEqual([rowOf(board, 'IBIT').own.low, rowOf(board, 'IBIT').own.product], [23.15, 'crypto-quant']);
+  assert.equal(board.sources.etfPro, '2026-12-06');
+});
+
+test('a name its product stopped listing leaves the board, and so does a range from another instrument', () => {
+  assert.equal(rowOf(buildOptionsBoard(inputs({ etfPro: new Map() })), 'TLT'), undefined);
+  const far = new Map([['TLT', { lrr: 798, hrr: 822, asOf: '2026-12-06', side: 'Long' }]]);
+  assert.equal(rowOf(buildOptionsBoard(inputs({ etfPro: far })), 'TLT'), undefined);
+});
+
+test('Tick names its HedgAI instrument, read opposite where that fund moves the other way', () => {
+  const board = buildOptionsBoard(inputs());
   // PFIX rises with yields: HedgAI's Short on it reads Bullish for TLT, with the published word kept beside it.
-  assert.deepEqual(tlt.tick, { direction: 'BULLISH', published: 'BEARISH', date: '2026-12-09', ticker: 'PFIX', status: 'current', inverse: true });
-  assert.deepEqual(tlt.range, { low: 5.26, high: 5.46, date: '2026-12-10', product: 'risk-ranges', ticker: 'UST30Y' });
-  assert.equal(tlt.position, 0.205);
-  const fxy = rowOf(buildOptionsBoard(inputs()), 'FXY');
-  assert.equal(fxy.trend.direction, 'BULLISH');
-  assert.equal(fxy.proxy.trend, 'BEARISH');
-  // A reciprocal-currency Tick is never inferred, even with HedgAI's yen instrument in the book.
-  assert.equal(fxy.tick, null);
-  const uup = rowOf(buildOptionsBoard(inputs()), 'UUP');
-  assert.deepEqual([uup.tick.direction, uup.tick.published, uup.tick.ticker, uup.tick.inverse], ['NEUTRAL', 'NEUTRAL', 'UUP', undefined]);
+  assert.deepEqual(rowOf(board, 'TLT').tick, { direction: 'BULLISH', published: 'BEARISH', date: '2026-12-09', ticker: 'PFIX', status: 'current', inverse: true });
+  assert.equal(rowOf(board, 'LQD').tick, null);
 });
 
 test('break-even and premium at risk come from the ask; a missing side stays empty', () => {
@@ -86,15 +107,14 @@ test('IVOL premium is implied over realized: cheap at -10% or lower, expensive a
   assert.deepEqual(board.premium.cheapAtOrBelow, -10);
   const tlt = rowOf(board, 'TLT');
   assert.deepEqual(tlt.volatility, { asOf: '2026-12-10', impliedVol: 0.105, realizedVol: 0.131, windowDays: 21, premiumPct: -19.8, read: 'cheap',
-    weekAgoPct: -16.2, monthAgoPct: 3.3, zScore: -1.83, observations: 230 });
+    weekAgoPct: -16.2, monthAgoPct: 3.3, quarterAgoPct: 41.3, zScore: -1.83, observations: 230 });
   // Each expiry sets its own implied volatility against realized over the trading days it has left.
   const [short, mid, long] = tlt.option.terms;
   assert.deepEqual([short.impliedVol, short.realizedVol, short.realizedDays, short.premiumPct, short.read], [0.1095, 0.129, 25, -15.1, 'cheap']);
   assert.deepEqual([long.premiumPct, long.read], [9.5, 'neutral']);
   assert.deepEqual([mid.impliedVol, mid.realizedVol, mid.premiumPct, mid.read], [null, null, null, null]);
   // No history, no reading: never a zero.
-  assert.equal(rowOf(board, 'BSOL').volatility, null);
-  assert.equal(rowOf(board, 'SPY').volatility, null);
+  assert.equal(rowOf(board, 'HYG').volatility, null);
   const rich = inputs();
   rich.chains.rows[0].volatility.premiumPct = 10;
   assert.equal(rowOf(buildOptionsBoard(rich), 'TLT').volatility.read, 'expensive');
@@ -102,20 +122,24 @@ test('IVOL premium is implied over realized: cheap at -10% or lower, expensive a
   assert.equal(rowOf(buildOptionsBoard(rich), 'TLT').volatility.read, 'neutral');
 });
 
-test('a benchmark price far from its own range is withheld, and a row without a chain reads unavailable', () => {
+test('volume sets the latest completed session against the prior one and its averages', () => {
   const board = buildOptionsBoard(inputs());
-  const spy = rowOf(board, 'SPY');
-  assert.equal(spy.benchmark.price, null);
-  assert.equal(spy.benchmark.priceRejected, true);
-  assert.equal(spy.position, null);
-  assert.deepEqual([spy.option.status, spy.option.reason], ['unavailable', 'IBKR option chains unavailable']);
-  assert.deepEqual(spy.option.terms.map((term) => [term.id, term.status, term.call]), [['short', 'unavailable', null], ['mid', 'unavailable', null], ['long', 'unavailable', null]]);
-  const bsol = rowOf(board, 'BSOL');
-  assert.equal(bsol.option.status, 'no-options');
-  assert.equal(bsol.option.terms.length, 3);
-  assert.equal(bsol.option.terms[0].call, null);
-  assert.deepEqual(bsol.range, { low: 55, high: 66, date: '2026-12-10', product: 'crypto-quant', ticker: 'SOL' });
-  assert.equal(bsol.tick, null);
+  assert.deepEqual(rowOf(board, 'TLT').volume, { date: '2026-12-10', volume: 120, d1: 20, d15: -40, d30: -40, d90: -40 });
+  assert.equal(rowOf(board, 'HYG').volume, null);
+  // After the bell the session counts though its close is not printed yet; during it, it does not.
+  const bars = [{ date: '2026-12-09', volume: 100, rawClose: 81 }, { date: '2026-12-10', volume: 100, rawClose: 82 }, { date: '2026-12-11', volume: 50, rawClose: null }];
+  const regularSession = { end: Date.parse('2026-12-11T21:00:00Z') / 1000 };
+  const read = (fetchedAt) => rowOf(buildOptionsBoard(inputs({ volumeHistory: { TLT: completedVolumeBars({ bars, fetchedAt, regularSession }) } })), 'TLT').volume;
+  assert.deepEqual([read('2026-12-11T22:00:00Z').date, read('2026-12-11T22:00:00Z').d1], ['2026-12-11', -50]);
+  assert.equal(read('2026-12-11T20:00:00Z').date, '2026-12-10');
+});
+
+test('a row without a chain reads unavailable and keeps its research', () => {
+  const board = buildOptionsBoard(inputs());
+  const hyg = rowOf(board, 'HYG');
+  assert.deepEqual([hyg.option.status, hyg.option.reason], ['unavailable', 'IBKR option chains unavailable']);
+  assert.deepEqual(hyg.option.terms.map((term) => [term.id, term.status, term.call]), [['short', 'unavailable', null], ['mid', 'unavailable', null], ['long', 'unavailable', null]]);
+  assert.equal(hyg.own.trend, 'BEARISH');
 });
 
 test('the TLT example spends the same dollars on shares and on calls', () => {
@@ -150,19 +174,40 @@ test('the loader reports each input and marks option chains failed when IBKR quo
   const base = inputs();
   const loaders = { loadRiskRanges: async () => base.riskRanges, loadCryptoQuant: async () => base.cryptoQuant,
     loadHedgai: async () => base.hedgai, loadSecurityIntelligence: async () => { throw new Error('down'); },
-    loadPublishedStatements: async () => null, loadQuotes: async () => base.quotes, marketDateFor: () => '2026-12-10' };
+    loadPublishedStatements: async () => null, loadEtfPro: async () => base.etfPro, loadVolumeHistory: async () => base.volumeHistory,
+    loadPortfolio: async () => ({ holdings: [], accountSummary: { netLiquidation: 200000 } }), marketDateFor: () => '2026-12-10' };
   const now = new Date('2026-12-10T18:55:00Z');
   const ready = await createOptionsBoardLoader({ ...loaders, loadOptionChains: async ({ symbols }) => {
-    assert.equal(symbols.length, 15);
+    assert.deepEqual(symbols, ['HYG', 'LQD', 'IBIT', 'TLT', 'FXE']);
     return base.chains;
   } })({ now });
-  assert.deepEqual(ready.sourceStatus, { riskRanges: 'ready', cryptoQuant: 'ready', hedgai: 'ready', securityIntelligence: 'failed',
-    quotes: 'ready', optionChains: 'ready' });
+  assert.deepEqual(ready.sourceStatus, { riskRanges: 'ready', cryptoQuant: 'ready', etfPro: 'ready', hedgai: 'ready', securityIntelligence: 'failed',
+    optionPositions: 'ready', volume: 'ready', optionChains: 'ready' });
+  assert.deepEqual([ready.book.netLiquidation, ready.book.lines], [200000, []]);
   assert.equal(ready.sources.optionChains, '2026-12-10T18:54:30Z');
-  const down = await createOptionsBoardLoader({ ...loaders,
+  const down = await createOptionsBoardLoader({ ...loaders, loadEtfPro: async () => new Map(), loadPortfolio: async () => ({ empty: true }),
     loadOptionChains: async () => ({ ok: false, status: 'disconnected', message: 'IB Gateway is not connected', rows: [] }) })({ now });
   assert.equal(down.sourceStatus.optionChains, 'failed');
   assert.equal(down.optionsReason, 'IB Gateway is not connected');
   assert.equal(down.example, null);
-  assert.equal(rowOf(down, 'TLT').trend.direction, 'BEARISH');
+  assert.deepEqual([down.sourceStatus.etfPro, down.sourceStatus.optionPositions, down.book], ['failed', 'failed', null]);
+  assert.equal(rowOf(down, 'HYG').own.trend, 'BEARISH');
+});
+
+test('a long list is read twenty names at a time, and a failed batch costs only its own names', async () => {
+  const base = inputs();
+  const tickers = Array.from({ length: 45 }, (_, index) => `A${String.fromCharCode(65 + Math.floor(index / 26), 65 + (index % 26))}`);
+  const asked = [];
+  const board = await createOptionsBoardLoader({ loadRiskRanges: async () => base.riskRanges, loadCryptoQuant: async () => null, loadHedgai: async () => null,
+    loadSecurityIntelligence: async () => null, loadPublishedStatements: async () => null, loadPortfolio: async () => null, marketDateFor: () => '2026-12-10',
+    loadEtfPro: async () => new Map(tickers.map((ticker) => [ticker, { lrr: 80, hrr: 90, asOf: '2026-12-06', side: 'Long' }])),
+    loadOptionChains: async ({ symbols }) => {
+      asked.push(symbols.length);
+      if (asked.length === 2) throw new Error('timed out');
+      return { ok: true, asOf: '2026-12-10T18:54:30Z', rows: symbols.map((symbol) => chain(symbol, symbol.length === 3 && symbol.startsWith('A') ? 85 : 76, 85, [1, 1.1, 0.2], [1, 1.1, 0.2])) };
+    } })({ now: new Date('2026-12-10T18:55:00Z') });
+  assert.deepEqual(asked, [20, 20, 7]);
+  assert.equal(board.rows.filter((row) => row.option.status === 'ready').length >= 25, true);
+  assert.equal(board.rows.filter((row) => row.option.reason === 'IBKR option chains unavailable').length, 20);
+  assert.equal(board.sourceStatus.optionChains, 'ready');
 });

@@ -9,7 +9,7 @@ const {
 const sampleStatementXml = `
 <FlexQueryResponse>
   <FlexStatements>
-    <FlexStatement accountId="U25779973" fromDate="2026-06-23" toDate="2026-06-23" currency="USD">
+    <FlexStatement accountId="U11112222" fromDate="2026-06-23" toDate="2026-06-23" currency="USD">
       <NetAssetValueByCurrency currency="USD" total="100000" />
       <CashReport currency="USD" endingCash="35000" />
       <OpenPositions>
@@ -72,7 +72,7 @@ describe('IBKR Flex exposure parser', () => {
   test('parses positions, cash, NLV, and exposure metrics from an Activity Flex statement', () => {
     const parsed = parseFlexStatement(sampleStatementXml);
 
-    expect(parsed.accountId).toBe('U25779973');
+    expect(parsed.accountId).toBe('U11112222');
     expect(parsed.reportDate).toBe('2026-06-23');
     expect(parsed.positionCount).toBe(2);
     expect(parsed.exposure.hasData).toBe(true);
@@ -120,13 +120,13 @@ describe('IBKR Flex exposure parser', () => {
 
   test('normalizes prediction-market trades with broker IDs, fees, cash, and timestamps', () => {
     const trade = normalizeFlexTrade({
-      accountId: 'U25779973', assetCategory: 'FOP', symbol: 'ES', localSymbol: 'FES_082126_7700_YES',
+      accountId: 'U11112222', assetCategory: 'FOP', symbol: 'ES', localSymbol: 'FES_082126_7700_YES',
       conid: '913869765', putCall: 'C', buySell: 'BUY', quantity: '500', tradePrice: '0.28',
       ibCommission: '-5.00', netCash: '-145.00', proceeds: '-140.00', tradeDate: '20260821',
       dateTime: '20260821;143000', execID: 'FLEX-EXEC-1', transactionID: 'TX-1', orderID: '42',
     });
     expect(trade).toMatchObject({
-      accountId: 'U25779973', execId: 'FLEX-EXEC-1', transactionId: 'TX-1', orderId: 42,
+      accountId: 'U11112222', execId: 'FLEX-EXEC-1', transactionId: 'TX-1', orderId: 42,
       conId: 913869765, contractSide: 'YES', direction: 'BUY', shares: 500, price: 0.28,
       commission: 5, netCash: -145, proceeds: -140, executionTime: '2026-08-21T18:30:00.000Z',
       source: 'ibkr_flex_import', brokerIdentifierStatus: 'reported',
@@ -135,7 +135,7 @@ describe('IBKR Flex exposure parser', () => {
 
   test('normalizes ISO-date Flex timestamps emitted by yyyy-MM-dd activity queries', () => {
     const trade = normalizeFlexTrade({
-      accountId: 'U25779973', assetCategory: 'FOP', symbol: 'CPIY', localSymbol: 'CPIY_0626_3.6_NO',
+      accountId: 'U11112222', assetCategory: 'FOP', symbol: 'CPIY', localSymbol: 'CPIY_0626_3.6_NO',
       conid: '999000001', putCall: 'P', buySell: 'BUY', quantity: '16000', tradePrice: '0.061607',
       ibCommission: '0', ibCommissionCurrency: 'USD', netCash: '-985.71', proceeds: '-985.71', cost: '985.71',
       tradeDate: '2026-06-03', dateTime: '2026-06-03;163805', ibExecID: 'FLEX-ISO-1',

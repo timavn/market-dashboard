@@ -89,7 +89,8 @@ function hermesWebRoutes(calls, requestHandler) {
     const answer = async (request) => {
       calls.push(request);
       try {
-        return { ok: true, status: 200, json: async () => await requestHandler(request) };
+        const result = await requestHandler(request);
+        return { ok: true, status: 200, json: async () => result };
       } catch (error) {
         return { ok: false, status: 400, json: async () => ({ detail: error.message }) };
       }

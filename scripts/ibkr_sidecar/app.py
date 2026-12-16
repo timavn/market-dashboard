@@ -27,10 +27,11 @@ from gateway_connection_governor import (
     GATEWAY_NOT_AUTHENTICATED,
     GatewayConnectionGovernor,
 )
+from account_summary import fresh_account_summary
 from stream_manager import PERSISTENT_CONNECT, QUOTE_WAIT_SEC, StreamManager
 from numeric_values import strict_finite_float, strict_market_data_type
 from open_order_snapshot import fresh_open_orders
-from option_chain import MAX_SYMBOLS as OPTION_BOARD_MAX_SYMBOLS, read_option_board
+from option_chain import MAX_SYMBOLS as OPTION_BOARD_MAX_SYMBOLS, options_session, read_option_board
 
 APP_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = APP_DIR.parent.parent.resolve()
@@ -46,6 +47,9 @@ REFERENCE_MARKS_CLIENT_ID = int(
 )
 BALANCE_CLIENT_ID = int(
     os.environ.get("IBKR_BALANCE_CLIENT_ID", str(IB_CLIENT_ID + 102))
+)
+OPTION_CLOSING_CLIENT_ID = int(
+    os.environ.get("IBKR_OPTION_CLOSING_CLIENT_ID", str(IB_CLIENT_ID + 103))
 )
 CONNECT_TIMEOUT = float(os.environ.get("IB_GATEWAY_CONNECT_TIMEOUT_SEC", "2.5"))
 STATUS_TIMEOUT = float(os.environ.get("IBKR_STATUS_TIMEOUT_SEC", str(CONNECT_TIMEOUT + 2.0)))
@@ -224,6 +228,9 @@ funding_ib = IB()
 balance_ib = IB()
 reference_marks_ib = IB()
 positions_ib = IB()
+# Opened only while US options are shut, for their closing quotes: frozen market data is a setting of a whole connection.
+option_closing_ib = IB()
+option_closing_lock = asyncio.Lock()
 positions_snapshot_lock = asyncio.Lock()
 positions_broker_request_lock = asyncio.Lock()
 historical_request_lock = asyncio.Lock()
@@ -826,6 +833,7 @@ async def lifespan(_app: FastAPI):
             "balance": BALANCE_CLIENT_ID,
             "reference_marks": REFERENCE_MARKS_CLIENT_ID,
             "positions": POSITIONS_SNAPSHOT_CLIENT_ID,
+            "option_closing": OPTION_CLOSING_CLIENT_ID,
         }
     )
     gateway_governor.reset()
@@ -5879,7 +5887,7 @@ async def portfolio_live_account_summary(account: Optional[str] = Query(None)) -
         if acct not in accounts:
             raise RuntimeError(f"Account {acct} is not managed by the verified IB session.")
         rows = await asyncio.wait_for(
-            ib.accountSummaryAsync(acct),
+            fresh_account_summary(ib, acct),
             timeout=POSITIONS_REQUEST_TIMEOUT_SEC,
         )
         summary: Dict[str, Any] = {"account": acct, "currency": "USD"}
@@ -7699,7 +7707,22 @@ async def options_board(body: OptionBoardRequest) -> JSONResponse:
             status_code=200,
         )
     symbols = [symbol for symbol in body.symbols if re.fullmatch(r"[A-Za-z][A-Za-z0-9.]{0,9}", symbol or "")]
-    return JSONResponse(await read_option_board(stream_manager, symbols))
+    if options_session():
+        return JSONResponse(await read_option_board(stream_manager, symbols))
+    async with option_closing_lock:
+        closing_session = None
+        try:
+            await gateway_governor.connect_session(
+                "option_closing", option_closing_ib, client_id=OPTION_CLOSING_CLIENT_ID
+            )
+            option_closing_ib.reqMarketDataType(2)
+            closing_session = option_closing_ib
+        except Exception as exc:  # the board still reads, without closing quotes
+            print(f"Option closing quotes unavailable ({type(exc).__name__})")
+        try:
+            return JSONResponse(await read_option_board(stream_manager, symbols, closing_session=closing_session))
+        finally:
+            gateway_governor.invalidate_session("option_closing", option_closing_ib)
 
 
 @app.post("/historical")
@@ -8124,7 +8147,7 @@ async def portfolio_account_summary(account: Optional[str] = Query(None)) -> JSO
             )
         return JSONResponse(cached)
 
-    rows = await ib.accountSummaryAsync(acct)
+    rows = await fresh_account_summary(ib, acct)
     summary: Dict[str, Any] = {"account": acct, "currency": "USD"}
     for row in rows:
         tag = row.tag

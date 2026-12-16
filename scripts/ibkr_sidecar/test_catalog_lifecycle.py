@@ -716,25 +716,29 @@ class CatalogLifecycleTests(unittest.TestCase):
             def managedAccounts(self):
                 return ["U1", "U2"]
 
-            async def accountSummaryAsync(self, account):
-                self.requested_account = account
-                return [
-                    SimpleNamespace(tag="NetLiquidation", value="190539.25", currency="USD"),
-                    SimpleNamespace(tag="BuyingPower", value="250000", currency="USD"),
-                ]
-
         fake_ib = FakeIb()
+
+        async def summary_rows(session, account):
+            self.assertIs(session, fake_ib)
+            fake_ib.requested_account = account
+            return [
+                SimpleNamespace(tag="NetLiquidation", value="190539.25", currency="USD"),
+                SimpleNamespace(tag="BuyingPower", value="250000", currency="USD"),
+            ]
 
         async def connected():
             return {"ok": True, "status": "connected"}
 
         original_ib = app.ib
         original_ensure_connected = app.ensure_connected
+        original_summary = app.fresh_account_summary
         try:
             app.ib = fake_ib
             app.ensure_connected = connected
+            app.fresh_account_summary = summary_rows
             response = asyncio.run(app.portfolio_live_account_summary("U2"))
         finally:
+            app.fresh_account_summary = original_summary
             app.ib = original_ib
             app.ensure_connected = original_ensure_connected
 

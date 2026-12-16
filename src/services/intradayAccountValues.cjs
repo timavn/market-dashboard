@@ -6,33 +6,29 @@
 // account summary (the sidecar refreshes that itself, so this adds no Gateway requests) and keeps it with its time.
 // A reading older than ten minutes, or none while the Gateway is down, is skipped, never filled in. Kept 100 days.
 
-const fs = require('fs');
 const path = require('path');
+const { readAccountFile, readAccountFileForUpdate, writeAccountFile } = require('./accountStoreFile.cjs');
+const { isTradingDateKey, usEquityCloseMinutes } = require('../utils/usEquityMarketCalendar.cjs');
 
 const FILE_NAME = 'intraday-values.json';
 const STEP_MINUTES = 5;
 const OPEN_MINUTE = 9 * 60 + 30;
-const CLOSE_MINUTE = 16 * 60;
 const FRESH_MS = 10 * 60 * 1000;
 const KEEP_DAYS = 100;
+// An hour of identical values, to the cent, is a reading that stopped updating (2026-12-14: a whole session at one
+// value after a Gateway reconnect), not an account that did not move.
+const FROZEN_MARKS = 12;
 
 const storePath = (dataDir) => path.join(dataDir || path.join(process.cwd(), 'data', 'ibkr-flex'), FILE_NAME);
 
+const asStore = (parsed) => ({ version: 1, accounts: parsed?.accounts || {} });
+
 function readStore(dataDir) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(storePath(dataDir), 'utf8'));
-    return { version: 1, accounts: parsed.accounts || {} };
+    return asStore(readAccountFile(storePath(dataDir)));
   } catch {
-    return { version: 1, accounts: {} };
+    return asStore(null);
   }
-}
-
-function writeStore(dataDir, store) {
-  const file = storePath(dataDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(temporary, `${JSON.stringify(store)}\n`, { mode: 0o600 });
-  fs.renameSync(temporary, file);
 }
 
 /** Eastern date, minute of day and weekday for an instant. */
@@ -46,10 +42,23 @@ function eastern(ms) {
 
 const hhmm = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
-/** Whether an instant falls in a weekday regular session (holidays are dropped later: they have no statement day). */
+/** Whether an instant falls in a regular session: no weekends or holidays, and early closes end at 1pm. */
 function inSession(ms) {
-  const { minute, weekday } = eastern(ms);
-  return !['Sat', 'Sun'].includes(weekday) && minute >= OPEN_MINUTE && minute <= CLOSE_MINUTE;
+  const { date, minute } = eastern(ms);
+  return isTradingDateKey(date) && minute >= OPEN_MINUTE && minute <= usEquityCloseMinutes(date);
+}
+
+/** Drop the repeats of a frozen stretch, and the whole day when nothing in it ever moved. The file keeps them all. */
+function withoutFrozen(marks) {
+  const kept = [];
+  for (let start = 0; start < marks.length;) {
+    let end = start;
+    while (end < marks.length && marks[end].value === marks[start].value) end += 1;
+    const frozen = end - start >= FROZEN_MARKS;
+    if (!(frozen && end - start === marks.length)) kept.push(...marks.slice(start, frozen ? start + 1 : end));
+    start = end;
+  }
+  return kept;
 }
 
 /** Store one reading, on the five-minute mark it belongs to. */
@@ -57,20 +66,21 @@ function record(accountId, value, { at = Date.now(), dataDir } = {}) {
   if (!accountId || !Number.isFinite(value) || value <= 0 || !inSession(at)) return false;
   const { date, minute } = eastern(at);
   const mark = hhmm(Math.floor(minute / STEP_MINUTES) * STEP_MINUTES);
-  const store = readStore(dataDir);
+  const store = asStore(readAccountFileForUpdate(storePath(dataDir)));
   const days = store.accounts[accountId] || {};
   days[date] = { ...(days[date] || {}), [mark]: Math.round(value * 100) / 100 };
   const kept = Object.keys(days).sort().slice(-KEEP_DAYS);
   store.accounts[accountId] = Object.fromEntries(kept.map((day) => [day, days[day]]));
-  writeStore(dataDir, store);
+  writeAccountFile(storePath(dataDir), `${JSON.stringify(store)}\n`);
   return true;
 }
 
-/** Readings by day from `from` on: { 'YYYY-MM-DD': [{ time: 'HH:MM', value }] }, times ascending. */
+/** Readings by day from `from` on: { 'YYYY-MM-DD': [{ time: 'HH:MM', value }] }, times ascending, frozen stretches left out. */
 function readings(accountId, { from = '', dataDir } = {}) {
   const days = readStore(dataDir).accounts[accountId] || {};
-  return Object.fromEntries(Object.keys(days).filter((day) => day >= from).sort().map((day) => [day,
-    Object.entries(days[day]).sort(([a], [b]) => a.localeCompare(b)).map(([time, value]) => ({ time, value }))]));
+  return Object.fromEntries(Object.keys(days).filter((day) => day >= from && isTradingDateKey(day)).sort().map((day) => [day,
+    withoutFrozen(Object.entries(days[day]).sort(([a], [b]) => a.localeCompare(b)).map(([time, value]) => ({ time, value })))])
+    .filter(([, marks]) => marks.length));
 }
 
 /** Read the sidecar's cached summary for the account and store it when it is fresh. */

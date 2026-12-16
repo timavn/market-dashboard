@@ -78,6 +78,16 @@ class OptionsReviewSourcesTests(unittest.TestCase):
         self.assertEqual(items["risk-ranges"]["publishedAt"], "2026-12-10T12:23:00.000Z")
         self.assertEqual(items["optionChains"]["publishedAt"], "2026-12-10T18:54:30Z")
 
+    def test_a_current_board_lists_etf_pro_and_positions_without_benchmark_prices(self):
+        data = board(version=3)
+        data["sourceStatus"].pop("quotes")
+        data["sourceStatus"].update(etfPro="ready", optionPositions="ready")
+        data["sources"]["etfPro"] = "2026-12-06"
+        items = self.project({"optionsBoard": {"status": "ready", "updatedAt": AT}}, {"optionsBoard": data})
+        self.assertEqual(list(items), ["risk-ranges", "etf-pro", "crypto-quant", "hedgai-signals", "tradeResearch",
+                                       "optionChains", "optionPositions"])
+        self.assertTrue(all(item["status"] == "ready" for item in items.values()))
+
     def test_a_failed_chain_read_shows_unavailable_beside_the_research(self):
         data = board()
         data["sourceStatus"]["optionChains"] = "failed"
@@ -87,7 +97,7 @@ class OptionsReviewSourcesTests(unittest.TestCase):
 
     def test_running_review_shows_board_inputs_checking(self):
         items = self.project({}, {}, state="running")
-        self.assertEqual(len(items), 6)
+        self.assertEqual(len(items), 8)
         self.assertTrue(all(item["status"] == "checking" for item in items.values()))
 
 

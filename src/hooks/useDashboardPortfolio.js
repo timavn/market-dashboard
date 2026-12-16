@@ -213,7 +213,13 @@ export function useDashboardPortfolio({ surfaceActive }) {
           'Provider status',
         );
         if (isConnectedProviderStatus(status)) {
-          lastGoodProviderStatusRef.current = status;
+          lastGoodProviderStatusRef.current = { status, at: Date.now() };
+        } else {
+          // IBKR answered that it is offline: an earlier connected reading no
+          // longer stands, and the book is re-read now instead of at its next poll.
+          const wasConnected = Boolean(lastGoodProviderStatusRef.current);
+          lastGoodProviderStatusRef.current = null;
+          if (wasConnected && selectedAccountRef.current) void Promise.resolve(refreshPortfolioResource()).catch(() => {});
         }
         setProviderStatus(status);
         const list = status?.ibkr?.accounts || status?.portfolio?.ibkr?.accounts || [];
@@ -224,7 +230,10 @@ export function useDashboardPortfolio({ surfaceActive }) {
         setIbkrConnection(getIbkrConnectionDisplay({ status, error: null }));
         return status;
       } catch (err) {
-        const lastGoodStatus = lastGoodProviderStatusRef.current;
+        // A late answer keeps the last connected status only while the book
+        // read beside it could still be live.
+        const lastGood = lastGoodProviderStatusRef.current;
+        const lastGoodStatus = lastGood && Date.now() - lastGood.at <= PORTFOLIO_LIVE_MAX_AGE_MS ? lastGood.status : null;
         if (lastGoodStatus && (err?.code === 'ETIMEDOUT' || /timed out/i.test(err?.message || ''))) {
           const delayedStatus = {
             ...lastGoodStatus,
@@ -236,6 +245,8 @@ export function useDashboardPortfolio({ surfaceActive }) {
           const delayedConnection = getIbkrConnectionDisplay({ status: delayedStatus, error: null });
           setIbkrConnection({
             ...delayedConnection,
+            label: 'Status delayed',
+            title: 'The last IBKR status check timed out; showing the last connected status',
             statusRefreshDelayed: true,
             statusRefreshError: err.message,
             statusRefreshDelayedAt: delayedStatus.statusRefreshDelayedAt,
@@ -256,7 +267,7 @@ export function useDashboardPortfolio({ surfaceActive }) {
     });
     providerStatusInFlightRef.current = request;
     return request;
-  }, [setIbkrConnection, setProviderStatus]);
+  }, [refreshPortfolioResource, setIbkrConnection, setProviderStatus]);
 
   const resolvePortfolioAccount = useCallback((status = null) => {
     const explicit = selectedAccountRef.current || selectedAccount || '';

@@ -2871,6 +2871,15 @@ class HermesGmailIngestorTests(unittest.TestCase):
         )
         self.assertIsNone(ambiguous)
 
+    def test_crypto_quant_headline_naming_a_risk_range_stays_crypto_quant(self):
+        for subject in (
+            "CRYPTO QUANT | \u20bfTC (+0.3%), ETF Flow=-$1.3B WTD, Realized Loss\u2192~$1.2B/Day, Risk Range\u2192Lower-Lows",
+            "Crypto Quant | Bitcoin",
+        ):
+            self.assertEqual(ingestor.infer_report_type("message-body.html", subject), "crypto-quant")
+        self.assertEqual(
+            ingestor.infer_report_type("message-body.html", "RISK RANGE\u2122 SIGNALS | Crypto Quant note inside"), "risk-ranges")
+
     def test_market_situation_report_is_classified_and_materialized_as_structured_signals(self):
         subject = (
             "MARKET SITUATION REPORT: July 30th 2026 | "

@@ -40,9 +40,9 @@ test('completed answers reuse parsed Markdown while citations and transcript rec
 });
 
 test('streaming review text uses the same Pacific date and priority fact presentation', () => {
-  const message = { id: 'stream', role: 'assistant', streaming: true, text: 'Account U25779973 · 71 positions · engine scan of 1,829 publications · Oct 5, 2026 at 14:17 UTC.' };
+  const message = { id: 'stream', role: 'assistant', streaming: true, text: 'Account U11112222 · 71 positions · engine scan of 1,829 publications · Oct 5, 2026 at 14:17 UTC.' };
   render(<Message message={message} reviewKind="balance-review" />);
-  for (const value of ['U25779973', '71', '1,829', 'Oct 5, 2026 07:17 PDT']) {
+  for (const value of ['U11112222', '71', '1,829', 'Oct 5, 2026 07:17 PDT']) {
     expect(screen.getByText(value, { exact: true })).toHaveClass('analyst-process--key');
   }
   expect(message.text).toContain('14:17 UTC');

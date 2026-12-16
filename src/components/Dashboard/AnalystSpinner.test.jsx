@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import AnalystSpinner from './AnalystSpinner';
 
@@ -19,8 +19,8 @@ test('the indicator is a ring at the requested size, hidden from screen readers,
 });
 
 test('a label alone makes the ring announce itself as a status', () => {
-  const { getByRole } = render(<AnalystSpinner label="Loading" />);
-  expect(getByRole('status', { name: 'Loading' })).toHaveClass('analyst-spinner');
+  render(<AnalystSpinner label="Loading" />);
+  expect(screen.getByRole('status', { name: 'Loading' })).toHaveClass('analyst-spinner');
 });
 
 test('with elapsed the blue seconds still follow the ring', () => {
