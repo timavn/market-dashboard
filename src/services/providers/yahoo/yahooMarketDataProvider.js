@@ -39,24 +39,23 @@ async function fetchYahooQuote(yahooTicker) {
 
     if (meta.regularMarketPrice != null) {
       currentPrice = meta.regularMarketPrice;
-      previousClose = meta.previousClose || meta.chartPreviousClose || currentPrice;
+      previousClose = meta.previousClose || meta.chartPreviousClose || null;
     } else if (meta.chartPreviousClose != null) {
       currentPrice = meta.chartPreviousClose;
-      previousClose = meta.previousClose || currentPrice;
+      previousClose = meta.previousClose || null;
     } else if (meta.previousClose != null) {
       currentPrice = meta.previousClose;
-      previousClose = currentPrice;
     } else if (result.indicators?.quote?.[0]?.close?.length) {
       const closes = result.indicators.quote[0].close;
       currentPrice = closes[closes.length - 1];
-      previousClose = closes.length > 1 ? closes[closes.length - 2] : currentPrice;
+      previousClose = closes.length > 1 ? closes[closes.length - 2] : null;
     }
 
     if (currentPrice == null) return null;
 
     if (isRateProxyTicker) {
       currentPrice = normalizeCboeTreasuryYield(currentPrice);
-      previousClose = normalizeCboeTreasuryYield(previousClose ?? currentPrice);
+      previousClose = previousClose == null ? null : normalizeCboeTreasuryYield(previousClose);
     }
 
     return {
@@ -65,9 +64,10 @@ async function fetchYahooQuote(yahooTicker) {
       currency: meta.currency || null,
       exchange: meta.exchangeName || null,
       price: String(currentPrice),
-      change: String(currentPrice - previousClose),
-      changePercent: previousClose > 0 ? (((currentPrice - previousClose) / previousClose) * 100).toFixed(2) : '0.00',
-      previousClose: String(previousClose),
+      // Without a prior close there is no change to report; 0.00% would claim an unchanged day.
+      change: previousClose == null ? null : String(currentPrice - previousClose),
+      changePercent: previousClose > 0 ? (((currentPrice - previousClose) / previousClose) * 100).toFixed(2) : null,
+      previousClose: previousClose == null ? null : String(previousClose),
       timestamp: Number.isFinite(meta.regularMarketTime)
         ? new Date(meta.regularMarketTime * 1000).toISOString()
         : null,

@@ -35,4 +35,12 @@ function latestObservationChange(closes, nowMs = Date.now()) {
   };
 }
 
-module.exports = { percentageChange, latestObservationChange };
+/** The move from the observation before, as served text; both null when there is none to compare with. */
+function changeFromPrevious(latest, previous) {
+  const end = number(latest);
+  const start = number(previous);
+  if (end == null || start == null) return { change: null, changePercent: null };
+  return { change: (end - start).toFixed(2), changePercent: percentageChange(end, start)?.toFixed(2) ?? null };
+}
+
+module.exports = { percentageChange, latestObservationChange, changeFromPrevious };

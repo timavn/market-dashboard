@@ -56,7 +56,7 @@ describe('marketQuoteReferenceStore', () => {
     expect(fs.existsSync(first.filePath)).toBe(true);
   });
 
-  test('a stored quote priced off a wide, untraded book gives way to an older verified close', () => {
+  test('a stored quote priced off its bid and ask gives way to an older verified close', () => {
     const now = () => Date.parse('2026-11-24T03:50:00.000Z');
     const store = createMarketQuoteReferenceStore({ dataDir, now });
     const book = verifiedRow({ symbol: 'UUP', source: 'ibkr', dataType: 'live', availability: 'current', secType: 'STK',
@@ -67,9 +67,11 @@ describe('marketQuoteReferenceStore', () => {
       timestamp: '2026-11-23T21:00:00.000Z', quoteAsOf: '2026-11-23T21:00:00.000Z' });
     expect(store.reconcileRows({ scope: 'currencies', incomingRows: [close], expectedSymbols: ['UUP'] })[0])
       .toEqual(expect.objectContaining({ price: 29.94, changePercent: 0.54, availability: 'delayed' }));
-    // A tight book with no last trade is still a price.
+    // A tight book with no last trade is still not a price, and a trade is one whatever the book.
     const tight = { ...book, bid: 29.93, ask: 29.95, price: 29.94, mark: 29.94, mid: 29.94, changePercent: 0.54 };
-    expect(store.reconcileRows({ scope: 'currencies', incomingRows: [tight], expectedSymbols: ['UUP'] })[0])
+    expect(store.reconcileRows({ scope: 'currencies', incomingRows: [tight], expectedSymbols: ['UUP'] })[0].source).not.toBe('ibkr');
+    const traded = { ...book, last: 29.94, price: 29.94, mark: 29.94, changePercent: 0.54 };
+    expect(store.reconcileRows({ scope: 'currencies', incomingRows: [traded], expectedSymbols: ['UUP'] })[0])
       .toEqual(expect.objectContaining({ source: 'ibkr', price: 29.94 }));
   });
 

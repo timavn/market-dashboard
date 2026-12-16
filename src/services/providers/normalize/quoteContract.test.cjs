@@ -225,12 +225,42 @@ test('raw normalization cannot launder coercible price values into verified numb
   }
 });
 
-test('a stock or ETF with no last trade is priced by its book only when the book is tight', () => {
+test('anything that trades needs a last trade; only spot currencies and metals are priced by their quotes', () => {
   const { ibkrObservationFailure } = require('./quoteObservation.cjs');
   const base = { secType: 'STK', timestamp: new Date(observed).toISOString(), dataType: 'live', entitlementStatus: 'live' };
+  const failure = (fields) => ibkrObservationFailure({ ...base, ...fields }, { now: receipt });
   // UUP after the close on 2026-11-23: its midpoint read as a 7.47% gain on the day.
-  assert.equal(ibkrObservationFailure({ ...base, bid: 29.6, ask: 34.41, last: null }, { now: receipt }), 'wide_book');
-  assert.equal(ibkrObservationFailure({ ...base, bid: 29.93, ask: 29.95, last: null }, { now: receipt }), null);
-  assert.equal(ibkrObservationFailure({ ...base, bid: 29.6, ask: 34.41, last: 29.94 }, { now: receipt }), null);
-  assert.equal(ibkrObservationFailure({ ...base, secType: 'OPT', bid: 1.0, ask: 1.4, last: null }, { now: receipt }), null);
+  assert.equal(failure({ bid: 29.6, ask: 34.41, last: null }), 'no_last_trade');
+  assert.equal(failure({ bid: 29.93, ask: 29.95, last: null }), 'no_last_trade');
+  assert.equal(failure({ bid: 29.6, ask: 34.41, last: 29.94 }), null);
+  for (const secType of ['OPT', 'FUT', 'IND', 'CRYPTO', undefined]) {
+    assert.equal(failure({ secType, bid: 1.0, ask: 1.01, last: null }), 'no_last_trade', String(secType));
+  }
+  for (const secType of ['CMDTY', 'CASH']) assert.equal(failure({ secType, bid: 4010.1, ask: 4010.5, last: null }), null);
+});
+
+test('a wide after-hours book never moves a price away from its last trade', () => {
+  const raw = { symbol: 'UUP', secType: 'STK', exchange: 'SMART', currency: 'USD', timestamp: new Date().toISOString(),
+    dataType: 'live', entitlementStatus: 'live', bid: 29.6, ask: 34.41, last: 29.94, close: 29.94 };
+  const traded = normalizeIbkrRaw(raw);
+  assert.equal(traded.valid, true);
+  assert.equal(traded.mark, 29.94);
+  const served = toLegacyQuote(traded);
+  assert.deepEqual([served.price, served.changePercent], ['29.94', '0.00']); // was 32.00 and 6.90
+
+  const untraded = normalizeIbkrRaw({ ...raw, bid: 29.93, ask: 29.95, last: null });
+  assert.equal(untraded.valid, false);
+  assert.match(untraded.warning, /no_last_trade/);
+  assert.equal(toLegacyQuote(untraded), null);
+
+  const gold = normalizeIbkrRaw({ ...raw, symbol: 'XAUUSD', secType: 'CMDTY', bid: 4010, ask: 4011, last: null, close: 4000 });
+  assert.equal(gold.valid, true);
+  assert.equal(gold.mark, 4010.5);
+});
+
+test('a currency pair keeps the decimals its daily move lives in', () => {
+  const served = toLegacyQuote({ symbol: 'EURUSD', secType: 'CASH', valid: true, mark: 1.0688, close: 1.0767 });
+  assert.deepEqual([served.price, served.change, served.previousClose, served.changePercent], ['1.0688', '-0.0079', '1.0767', '-0.73']);
+  const plain = toLegacyQuote({ symbol: 'EURUSD', providerSymbol: 'EURUSD=X', secType: 'STK', valid: true, mark: 1.0688, close: 1.0767 });
+  assert.equal(plain.price, '1.0688');
 });

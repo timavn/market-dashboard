@@ -87,6 +87,11 @@ ACCOUNT_SUMMARY_TAG_SET = {
 }
 
 
+# No trade prints at IBKR: the quoted market is the price. The API applies the
+# same rule (src/utils/marketQuoteReference.cjs).
+QUOTE_ONLY_SEC_TYPES = {"CASH", "CMDTY"}
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -115,9 +120,12 @@ def raw_quote_is_ready(raw: Optional[Dict[str, Any]], max_age_sec: float = 60.0)
     if any(raw.get(key) is not None and strict_finite_float(raw[key]) is None
            for key in ("bid", "ask", "last", "close")):
         return False
+    # The bid and ask often arrive before the last trade. Only spot currencies
+    # and metals, which print no trades, are complete without one.
+    quote_only = str(raw.get("secType") or "").upper() in QUOTE_ONLY_SEC_TYPES
     if not (
         positive(raw.get("last"))
-        or (positive(raw.get("bid")) and positive(raw.get("ask")))
+        or (quote_only and positive(raw.get("bid")) and positive(raw.get("ask")))
     ):
         return False
     if str(raw.get("dataType") or "").lower() not in {"live", "delayed"}:
