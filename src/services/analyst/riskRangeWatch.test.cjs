@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { foldRiskRangeWatch, rangeHistory, rangeZone, sizeNotesFromEvents } = require('./riskRangeWatch.cjs');
+const { currentSessionWatch, foldRiskRangeWatch, rangeHistory, rangesFromRecords, rangeZone, sizeNotesFromEvents } = require('./riskRangeWatch.cjs');
 
 const NOW = new Date('2026-11-09T16:00:00Z');
 const range = { symbol: 'DRAM', low: 35.12, high: 46.65, source: 'ETF Pro', sourceId: 'etf-pro', asOf: '2026-11-08', cadence: 'weekly' };
@@ -115,4 +115,34 @@ test('a new session\'s range starts fresh and its first reading counts as enteri
   assert.deepEqual(nextDay.lines.DRAM.entries.map(entry => [entry.from, entry.to]), [[null, 'top']]);
   const gone = foldRiskRangeWatch(nextDay, { marketDate: '2026-11-11', ranges: [], now: NOW }).watch;
   assert.deepEqual(gone.lines, {});
+});
+
+test('a stored watch reads only the ranges printed for the current session', () => {
+  const lines = { OLD: { symbol: 'OLD', asOf: '2026-11-06' }, NEW: { symbol: 'NEW', asOf: '2026-11-09' }, NONE: { symbol: 'NONE' } };
+  const read = now => Object.keys(currentSessionWatch({ marketDate: '2026-11-06', lines, sizeNotes: [1] }, new Date(now)).lines);
+  assert.deepEqual(read('2026-11-09T16:00:00Z'), ['NEW']);
+  // Over the weekend Friday is still the latest session.
+  assert.deepEqual(read('2026-11-08T16:00:00Z'), ['OLD']);
+  assert.deepEqual(currentSessionWatch({ lines, sizeNotes: [1] }, NOW).sizeNotes, [1]);
+  assert.equal(currentSessionWatch(null, NOW), null);
+});
+
+test('a failed research read is incomplete, so it cannot restart the zones or raise the cards again', () => {
+  const field = { status: 'available', match: 'direct', value: { lrr: 35.12, hrr: 46.65 }, asOf: '2026-11-09', source: 'Risk Ranges' };
+  const record = riskRange => ({ rows: { DRAM: { symbol: 'DRAM', research: { riskRange } } } });
+  const good = rangesFromRecords([record(field)]);
+  assert.deepEqual([good.complete, good.ranges.length], [true, 1]);
+  const none = rangesFromRecords([record({ status: 'unavailable', reason: 'range-not-from-current-session' })]);
+  assert.deepEqual([none.complete, none.ranges.length], [true, 0]);
+  const failed = rangesFromRecords([record({ status: 'unavailable', reason: 'piece-unavailable' })]);
+  assert.deepEqual([failed.complete, failed.ranges.length], [false, 0]);
+  assert.equal(rangesFromRecords([record(field), null]).complete, false);
+  assert.equal(rangesFromRecords([record({ ...field, match: 'proxy' })]).ranges.length, 0);
+
+  const prices = { DRAM: { price: 43, asOf: NOW.toISOString() } };
+  const start = foldRiskRangeWatch(null, { marketDate: '2026-11-09', ...good, prices, now: NOW }).watch;
+  const blind = foldRiskRangeWatch(start, { marketDate: '2026-11-09', ...failed, now: NOW }).watch;
+  const back = foldRiskRangeWatch(blind, { marketDate: '2026-11-09', ...good, prices, now: NOW }).watch;
+  assert.equal(back.lines.DRAM.zone, 'top');
+  assert.deepEqual(back.lines.DRAM.entries, []);
 });

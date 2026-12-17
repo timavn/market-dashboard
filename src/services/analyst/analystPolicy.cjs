@@ -1,5 +1,6 @@
 const { createHash } = require('crypto');
-const { isTradingDateKey, previousTradingDateKey, usEquityCloseMinutes } = require('../../utils/usEquityMarketCalendar.cjs');
+const { US_EQUITY_PRE_MARKET_OPEN_MINUTES, US_EQUITY_TRADE_DATE_ROLL_MINUTES, addCalendarDays, hasUsEquityOvernightSession,
+  isTradingDateKey, previousTradingDateKey, usEquityCloseMinutes, usEquityHoldingsFrozenUntil } = require('../../utils/usEquityMarketCalendar.cjs');
 const { evaluatePortfolioRule } = require('../../utils/portfolioReviewRules.js');
 const { describeAnalystFinding, typedAnalystSignal: typedSignalEvent } = require('../../utils/analystFindingPresentation.cjs');
 const { automatedSourceReadiness, sourceLibraryRows } = require('./analystSourceReadiness.cjs');
@@ -37,19 +38,39 @@ function portfolioCaptureWindow(now = new Date()) {
     scheduledTime: `${String(Math.floor(captureMinute / 60)).padStart(2, '0')}:${String(captureMinute % 60).padStart(2, '0')}`,
     timeZone: 'America/New_York' };
 }
-// Holdings cannot change between a session's close and the next session's
-// 4:00am ET pre-market open. A capture anywhere in that span is that close's
-// holdings, so a missed 4:05pm capture can still be taken that night, over the
-// weekend, or across a holiday.
-const PREMARKET_OPEN_MINUTE = 240;
+// A close's holdings hold until 8:00pm ET on the evening before the next trading
+// day, when IBKR starts filling overnight orders under that day's date. A capture
+// anywhere in that span is that close's holdings, so a missed 4:05pm capture can
+// still be taken that evening, over the weekend, or across a holiday. From 8:00pm
+// the next session's capture is the one scheduled.
 function portfolioCaptureSession(now = new Date()) {
   const today = easternDate(now);
+  const tomorrow = addCalendarDays(today, 1);
   const minutes = easternMinutes(now);
-  const date = isTradingDateKey(today) && minutes >= PREMARKET_OPEN_MINUTE ? today : previousTradingDateKey(today);
+  const date = minutes >= US_EQUITY_TRADE_DATE_ROLL_MINUTES && hasUsEquityOvernightSession(tomorrow) ? tomorrow
+    : hasUsEquityOvernightSession(today) || isTradingDateKey(today) && minutes >= US_EQUITY_PRE_MARKET_OPEN_MINUTES ? today
+      : previousTradingDateKey(today);
   const captureMinute = marketCloseMinutes(date) + CAPTURE_DELAY_MINUTES;
-  return { date, marketDay: true, due: date !== today || minutes >= captureMinute, captureMinute,
+  return { date, marketDay: true, due: date < today || date === today && minutes >= captureMinute, captureMinute,
     scheduledTime: `${String(Math.floor(captureMinute / 60)).padStart(2, '0')}:${String(captureMinute % 60).padStart(2, '0')}`,
     timeZone: 'America/New_York' };
+}
+// The instant a close's capture span ends, in summer and winter time alike.
+function portfolioCaptureEnd(sessionDate) {
+  const { date, minutes } = usEquityHoldingsFrozenUntil(sessionDate);
+  const clock = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  return ['-05:00', '-04:00'].map(offset => new Date(`${date}T${clock}:00${offset}`))
+    .find(instant => easternMinutes(instant) === minutes && easternDate(instant) === date);
+}
+// The session whose official close still values a holding the market is not
+// quoting: from the close to the next 4:00am ET pre-market open, or null while
+// that session trades. Overnight trading sets no official close, so this span
+// is longer than the one in which holdings are fixed.
+function officialCloseSession(now = new Date()) {
+  const today = easternDate(now);
+  const minutes = easternMinutes(now);
+  if (!isTradingDateKey(today) || minutes < US_EQUITY_PRE_MARKET_OPEN_MINUTES) return previousTradingDateKey(today);
+  return minutes >= marketCloseMinutes(today) ? today : null;
 }
 function dailyReadiness(evidence, now = new Date()) {
   const { products = [], indexed = [], errors = [] } = evidence;
@@ -161,4 +182,4 @@ function costDecision({ projectedMonthly, monthToDate, complete }) {
   const safe = complete === true && Number.isFinite(projectedMonthly) && Number.isFinite(monthToDate) && projectedMonthly < 15 && monthToDate < 15;
   return { cadenceMinutes: safe ? 1 : 15, safe, threshold: 15, budget: 20, reason: safe ? 'Conservative incremental AWS projection is below $15/month.' : 'Cost evidence is incomplete or the $15 guard threshold was reached.' };
 }
-module.exports = { REQUIRED_PRODUCTS, dailyReadiness, marketSession, easternDate, easternMinutes, pacificDate, portfolioCaptureWindow, portfolioCaptureSession, setupCapacity, actionFor, evaluateFinding, costDecision, fingerprint };
+module.exports = { REQUIRED_PRODUCTS, dailyReadiness, marketSession, easternDate, easternMinutes, pacificDate, portfolioCaptureWindow, portfolioCaptureSession, portfolioCaptureEnd, officialCloseSession, setupCapacity, actionFor, evaluateFinding, costDecision, fingerprint };

@@ -44,6 +44,32 @@ describe('market-hours status', () => {
     expect(getMarketStatus(market('hkg'), at(2027, 2, 10, 10))).toBe('open');
   });
 
+  test('U.S. rows trade overnight from the evening before each trading day, at their own local hours', () => {
+    const nyc = market('nyc');
+    expect(getMarketStatus(nyc, at(2026, 12, 15, 20, 30))).toBe('closed'); // the 20:00-21:00 pause
+    expect(getMarketStatus(nyc, at(2026, 12, 15, 21, 0))).toBe('overnight');
+    expect(getMarketStatus(nyc, at(2026, 12, 16, 3, 59))).toBe('overnight');
+    expect(getMarketStatus(nyc, at(2026, 12, 16, 4, 0))).toBe('pre-market');
+    expect(getMarketStatus(market('chi'), at(2026, 12, 15, 20, 0))).toBe('overnight');
+    expect(getMarketStatus(market('lax'), at(2026, 12, 15, 17, 59))).toBe('closed');
+    expect(getMarketStatus(market('lax'), at(2026, 12, 15, 18, 0))).toBe('overnight');
+    expect(getMarketStatus(market('lax'), at(2026, 12, 16, 0, 59))).toBe('overnight');
+    expect(getMarketStatus(market('lon'), at(2026, 12, 15, 22, 0))).toBe('closed');
+  });
+
+  test('the overnight session opens on Sunday and holiday evenings, and not before a holiday or weekend', () => {
+    const nyc = market('nyc');
+    expect(getMarketStatus(nyc, at(2026, 12, 18, 21, 30))).toBe('closed'); // Friday
+    expect(getMarketStatus(nyc, at(2026, 12, 20, 20, 59))).toBe('closed'); // Sunday
+    expect(getMarketStatus(nyc, at(2026, 12, 20, 21, 0))).toBe('overnight');
+    expect(getMarketStatus(nyc, at(2026, 12, 24, 21, 30))).toBe('closed'); // Christmas Eve
+    expect(getMarketStatus(nyc, at(2027, 1, 18, 2, 0))).toBe('holiday'); // Martin Luther King Jr. Day
+    expect(getMarketStatus(nyc, at(2027, 1, 18, 21, 0))).toBe('overnight');
+    // There was no exchange overnight session before 6 December 2026.
+    expect(getMarketStatus(nyc, at(2026, 12, 1, 22, 0))).toBe('closed');
+    expect(getMarketStatus(nyc, at(2026, 12, 6, 21, 0))).toBe('overnight');
+  });
+
   test('weekends are closed everywhere', () => {
     for (const entry of GLOBAL_MARKETS) {
       expect(getMarketStatus(entry, at(2026, 11, 14, 10))).toBe('closed');

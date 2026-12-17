@@ -31,6 +31,7 @@ from account_summary import fresh_account_summary
 from stream_manager import PERSISTENT_CONNECT, QUOTE_WAIT_SEC, StreamManager
 from numeric_values import strict_finite_float, strict_market_data_type
 from open_order_snapshot import fresh_open_orders
+from option_volatility import keep_histories_current, use_cache_file as use_option_history_file
 from option_chain import MAX_SYMBOLS as OPTION_BOARD_MAX_SYMBOLS, options_session, read_option_board
 
 APP_DIR = Path(__file__).resolve().parent
@@ -869,6 +870,8 @@ async def lifespan(_app: FastAPI):
         )
         load_reference_close_cache()
         await stream_manager.start()
+        use_option_history_file(WORKSPACE_ROOT / "data" / "runtime-reference" / "option-volatility-history.json")
+        option_history_task = asyncio.create_task(keep_histories_current(stream_manager))
         reference_marks_startup_task = asyncio.create_task(
             reference_marks_background_scan()
         )
@@ -884,6 +887,7 @@ async def lifespan(_app: FastAPI):
                 task
                 for task in (
                     reference_marks_startup_task,
+                    option_history_task,
                     reference_marks_worker_task,
                 )
                 if task and not task.done()

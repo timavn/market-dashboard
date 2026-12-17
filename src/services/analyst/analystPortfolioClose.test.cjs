@@ -72,7 +72,27 @@ test('before the close-plus-5-minute window and after the next pre-market open n
   }
 });
 
-test('holdings are frozen until the next 4:00am ET open, so a missed close is captured over a weekend or holiday', async () => {
+test('a missed close is retried until overnight fills can begin, then never taken from a later book', async () => {
+  const evening = fixture({ date: '2026-12-16T00:55:00Z' }); // Tue 19:55 ET
+  assert.equal((await evening.service.start()).date, '2026-12-15');
+  evening.complete();
+  evening.advance(14 * 60 * 60_000);
+  const baseline = await evening.make().baseline();
+  assert.equal(baseline.sessionDate, '2026-12-15');
+  assert.equal(baseline.status, 'ready');
+  for (const [date, next] of [['2026-12-16T01:00:00Z', '2026-12-16'], ['2026-12-16T03:42:00Z', '2026-12-16'],
+    ['2026-12-21T01:00:00Z', '2026-12-21']]) {
+    const f = fixture({ date });
+    const result = await f.service.start();
+    assert.equal(result.status, 'scheduled', date);
+    assert.equal(result.date, next);
+    assert.equal(f.starts(), 0);
+  }
+  const sunday = fixture({ date: '2026-12-21T00:55:00Z' }); // Sun 19:55 ET
+  assert.equal((await sunday.service.start()).date, '2026-12-18');
+});
+
+test('before overnight trading began, holdings were frozen until the next 4:00am ET open, so a missed close is captured over a weekend or holiday', async () => {
   for (const [date, session] of [
     ['2026-09-19T20:30:00Z', '2026-09-18'], ['2026-09-07T20:30:00Z', '2026-09-04'], ['2026-09-21T07:59:00Z', '2026-09-18'],
   ]) {

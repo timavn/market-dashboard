@@ -562,7 +562,7 @@ test('each scan reads the latest list state: removal, then a flip to Short', () 
   assert.equal(after.id, before.id);
   assert.deepEqual([durations(after).Trade, durations(after).Trend], ['Bearish (inferred)', 'Bearish (inferred)']);
 });
-test('a newer explicit reading overrides the listing; an older one loses to it', () => {
+test('a published Trade or Trend is never replaced by a listing, newer or older', () => {
   const ctx = context(); ctx.holdings.positions = [{ symbol: 'XLU', quantity: -10 }];
   ctx.events = [changeEvent('XLU', 'ADD', 'LONG', etfPro)];
   // Listed Long at 12:00; Trade restated Bearish at 15:00, Trend last stated at 11:00.
@@ -570,7 +570,16 @@ test('a newer explicit reading overrides the listing; an older one loses to it',
     signalContext: { trade: { status: 'published' }, trend: { status: 'published' } },
     sources: { trade: { publishedAt: '2026-09-22T15:00:00Z', citation: cite('trade') }, trend: { publishedAt: '2026-09-22T11:00:00Z', citation: cite('trend') } } });
   const finding = evaluateResearchAttention(ctx, NOW).findings.find(item => item.symbol === 'XLU' && item.presentation.stance);
-  assert.deepEqual([durations(finding).Trade, durations(finding).Trend], ['Bearish', 'Bullish (inferred)']);
+  assert.deepEqual([durations(finding).Trade, durations(finding).Trend], ['Bearish', 'Bearish']);
+  const noteOf = label => finding.presentation.rows.find(item => item.label === label).note;
+  assert.equal(noteOf('Trade'), undefined);
+  assert.equal(noteOf('Trend'), 'Published Sep 22; since then ETF Pro LONG Sep 22, which states no Trend');
+  // A newer removal says the line broke, so the older reading no longer stands.
+  ctx.events = [changeEvent('XLU', 'ADD', 'LONG', { ...etfPro, marketDate: '2026-09-21', publishedAt: '2026-09-21T12:00:00Z' }), changeEvent('XLU', 'REMOVE', 'LONG', etfPro)];
+  ctx.holdings.positions = [{ symbol: 'XLU', quantity: 10 }];
+  Object.assign(ctx.holdings.ruleHoldings.at(-1), { quantity: 10, heldSide: 'LONG', trend: 'BULLISH' });
+  const removed = evaluateResearchAttention(ctx, NOW).findings.find(item => item.symbol === 'XLU' && item.presentation.stance);
+  assert.deepEqual([durations(removed).Trade, durations(removed).Trend], ['Bearish', 'N/A (removed)']);
 });
 
 const alphaLine = (symbol, label, duration, level, side, breaks = [], extra = {}) => ({ id: `${symbol}|${duration}`, symbol, label, market: 'wti', duration, level,
@@ -792,7 +801,7 @@ test('Risk Off is a blue notification that stands against a net long book until 
 });
 
 
-const rangeLine = (extra = {}) => ({ symbol: 'DRAM', low: 35.12, high: 46.65, source: 'ETF Pro', sourceId: 'etf-pro', asOf: '2026-09-20', cadence: 'weekly', price: 36, pct: 7.6, zone: 'bottom',
+const rangeLine = (extra = {}) => ({ symbol: 'DRAM', low: 35.12, high: 46.65, source: 'ETF Pro', sourceId: 'etf-pro', asOf: '2026-09-22', cadence: 'weekly', price: 36, pct: 7.6, zone: 'bottom',
   entries: [{ from: 'middle', to: 'bottom', price: 36, pct: 7.6, at: NOW.toISOString() }], adds: [], ...extra });
 function rangeContext(quantity, line, sizeNotes = []) {
   const ctx = context();
@@ -913,4 +922,15 @@ test('two products adding the same name the same way make one card', () => {
   assert.deepEqual(findings[0].presentation.rows.slice(0, 3), [{ label: 'Action', text: 'Investing Ideas added HD (Long), not held → buy' },
     { label: 'Also', text: 'Real-Time Alert Buy signal on HD' }, { label: 'Current position', text: 'Not held' }]);
   assert.deepEqual(findings[0].presentation.sourceLinks.map(link => link.label), ['Investing Ideas', 'Real-Time Alert']);
+});
+
+test('an earlier session\'s range raises no card and names no funding sale', () => {
+  // Friday's watch, still stored because Monday's read failed.
+  const ctx = context(); addHolding(ctx, 'DRAM', 'LONG');
+  ctx.account = { verified: true, historyVerified: true, asOf: NOW.toISOString(), netLiquidation: 100000, issues: ['Cash-floor shortfall: $1,000.00.'] };
+  const at = asOf => { ctx.riskRangeWatch = { marketDate: asOf, sizeNotes: [], lines: { DRAM: rangeLine({ asOf, price: 45, pct: 86, zone: 'top', entries: [{ to: 'top', at: NOW.toISOString() }] }) } };
+    const { findings } = evaluateResearchAttention(ctx, NOW);
+    return [findings.some(item => item.presentation.rows.some(line => line.range)), findings.some(item => item.kind === 'account' && /1\/3 RR/.test(JSON.stringify(item.presentation.rows)))]; };
+  assert.deepEqual(at('2026-09-22'), [true, true]);
+  assert.deepEqual(at('2026-09-21'), [false, false]);
 });

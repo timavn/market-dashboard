@@ -89,6 +89,12 @@ test('Natural Gas sits under Energy with its own Risk Range, futures price, UNG 
   assert.equal(natgas.volatility, null);
 });
 
+test('the board works from the unrounded mark, not the price rounded for display', () => {
+  const priced = (quote) => buildSetupBoard({ quotes: { 'NG=F': quote } }).rows.find((row) => row.id === 'natgas').price.value;
+  assert.equal(priced({ price: '3.92', mark: 3.924 }), 3.924);
+  assert.equal(priced({ price: '3.92' }), 3.92);
+});
+
 test('a Risk Range still on the expiring contract month is not compared with the month that is trading', () => {
   const inputs = (price) => ({
     asOf: '2026-11-23T20:00:00Z',

@@ -1,5 +1,5 @@
-const { portfolioCaptureSession, easternDate, easternMinutes } = require('./analystPolicy.cjs');
-const { nextTradingDateKey, previousTradingDateKey } = require('../../utils/usEquityMarketCalendar.cjs');
+const { portfolioCaptureEnd, portfolioCaptureSession, easternDate } = require('./analystPolicy.cjs');
+const { previousTradingDateKey } = require('../../utils/usEquityMarketCalendar.cjs');
 
 const REVIEW_KIND = 'portfolio-review';
 // A failed attempt against an unresponsive Gateway returns in milliseconds.
@@ -12,8 +12,9 @@ const badEvidence = value => value && (
 
 /**
  * One verified post-close capture per exchange session, scheduled by Hermes.
- * Holdings are frozen until the next pre-market open, so a missed capture can
- * be retried any time before then and still describes that close.
+ * Holdings are frozen until 8:00pm ET on the evening before the next trading
+ * day, when overnight fills can begin, so a missed capture can be retried any
+ * time before then and still describes that close.
  * The run is headless: it stores the next session's "Since previous close"
  * baseline without creating or reopening an Analyst conversation.
  */
@@ -101,15 +102,11 @@ function createPortfolioCloseReview({ workspace, request, now = () => new Date()
 
   // The capture today's "Since previous close" compares against: the
   // preceding exchange session (Friday on a Monday; holidays skipped). It is
-  // evaluated as of 03:59 New York time before the next session, the end of
-  // that close's capture span, in summer and winter alike: a fixed -04:00 made
-  // it 02:59 in winter, so a 3am retry read as starting in the future.
+  // evaluated as of the last second of that close's capture span, so a late
+  // retry never reads as starting in the future.
   async function baseline() {
     const sessionDate = previousTradingDateKey(easternDate(now()));
-    const next = nextTradingDateKey(sessionDate);
-    const at = ['-05:00', '-04:00'].map(offset => new Date(`${next}T03:59:00${offset}`))
-      .find(instant => easternMinutes(instant) === 239 && easternDate(instant) === next);
-    const result = await status({ at });
+    const result = await status({ at: new Date(portfolioCaptureEnd(sessionDate).getTime() - 1000) });
     return { ...result, sessionDate };
   }
 

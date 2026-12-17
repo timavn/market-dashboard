@@ -1,4 +1,5 @@
 const { strictQuoteNumber, ibkrObservationFailure } = require('./quoteObservation.cjs');
+const { isQuoteOnlyInstrument } = require('../../../utils/marketQuoteReference.cjs');
 const {
   isValidPositiveNumber,
   isStaleTimestamp,
@@ -24,7 +25,8 @@ function normalizeQuote(raw, source, opts = {}) {
         : null;
 
   const mid = computeMid(bid, ask);
-  const mark = computeMark({ mid, last, close });
+  const quotedPrice = isQuoteOnlyInstrument(raw) ? mid : null;
+  const mark = computeMark({ last, mid: quotedPrice, close });
   // A sidecar fetch time proves only when we asked for a quote, not when IBKR
   // observed the price. Never promote that receipt time into market evidence.
   const timestamp = raw.timestamp || (source === 'ibkr' ? null : raw.fetched_at || null);
@@ -33,7 +35,7 @@ function normalizeQuote(raw, source, opts = {}) {
   const dataType = raw.dataType || (source === 'yahoo' ? 'delayed' : 'unknown');
   const normalizedDataType = String(dataType).toLowerCase();
   const closeOnlyReference = source === 'ibkr'
-    && !isValidPositiveNumber(mid)
+    && !isValidPositiveNumber(quotedPrice)
     && !isValidPositiveNumber(last)
     && isValidPositiveNumber(close);
   const frozen = source === 'ibkr'
@@ -96,7 +98,7 @@ function normalizeYahooLegacy(yahooResult, symbol) {
     return normalizeQuote({}, 'yahoo', { symbol, warnings: ['missing_yahoo_price'] });
   }
   const price = strictQuoteNumber(yahooResult.price);
-  const previousClose = strictQuoteNumber(yahooResult.previousClose ?? yahooResult.price);
+  const previousClose = strictQuoteNumber(yahooResult.previousClose);
   return normalizeQuote(
     {
       symbol,

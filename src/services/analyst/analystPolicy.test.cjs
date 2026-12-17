@@ -136,3 +136,34 @@ test('chat filing uses the Pacific calendar day while market sessions keep the E
     assert.equal(portfolioCaptureWindow(observed).date, eastern);
   }
 });
+test('closing holdings hold until 8:00pm ET on the evening before the next trading day', () => {
+  const { portfolioCaptureSession, portfolioCaptureEnd } = require('./analystPolicy.cjs');
+  for (const [instant, date, due] of [
+    ['2026-12-15T21:04:59Z', '2026-12-15', false], // Tue 16:04 ET
+    ['2026-12-15T21:05:00Z', '2026-12-15', true],
+    ['2026-12-16T00:59:59Z', '2026-12-15', true], // Tue 19:59 ET
+    ['2026-12-16T01:00:00Z', '2026-12-16', false], // Tue 20:00 ET: Wednesday's trade date
+    ['2026-12-16T06:00:00Z', '2026-12-16', false], // Wed 01:00 ET
+    ['2026-12-19T05:00:00Z', '2026-12-18', true], // Fri midnight ET
+    ['2026-12-21T00:59:59Z', '2026-12-18', true], // Sun 19:59 ET
+    ['2026-12-21T01:00:00Z', '2026-12-21', false], // Sun 20:00 ET
+    ['2026-12-25T02:00:00Z', '2026-12-24', true], // Christmas Eve 21:00 ET
+    ['2026-12-28T01:00:00Z', '2026-12-28', false], // Sun 20:00 ET
+    ['2026-12-01T08:59:00Z', '2026-11-30', true], // before overnight trading began: 03:59 ET still counts
+    ['2026-12-01T09:00:00Z', '2026-12-01', false],
+  ]) {
+    const session = portfolioCaptureSession(new Date(instant));
+    assert.deepEqual([session.date, session.due], [date, due], instant);
+  }
+  for (const [date, end] of [['2026-12-15', '2026-12-16T01:00:00.000Z'], ['2026-12-18', '2026-12-21T01:00:00.000Z'],
+    ['2026-12-04', '2026-12-07T01:00:00.000Z'], ['2026-12-03', '2026-12-04T09:00:00.000Z'], ['2027-07-06', '2027-07-07T00:00:00.000Z']]) {
+    assert.equal(portfolioCaptureEnd(date).toISOString(), end, date);
+  }
+});
+test('the last official close values an unquoted holding through the overnight session', () => {
+  const { officialCloseSession } = require('./analystPolicy.cjs');
+  for (const [instant, session] of [
+    ['2026-12-15T20:59:00Z', null], ['2026-12-15T21:00:00Z', '2026-12-15'], ['2026-12-16T03:00:00Z', '2026-12-15'],
+    ['2026-12-16T08:59:00Z', '2026-12-15'], ['2026-12-16T09:00:00Z', null], ['2026-12-21T02:00:00Z', '2026-12-18'],
+  ]) assert.equal(officialCloseSession(new Date(instant)), session, instant);
+});

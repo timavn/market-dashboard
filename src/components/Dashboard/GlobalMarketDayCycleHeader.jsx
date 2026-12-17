@@ -11,7 +11,7 @@ const REGION_GROUPS = [
 
 const HOME_TIMEZONE_CODE = 'LA';
 
-const isActiveStatus = (status) => ['open', 'pre-market', 'post-market'].includes(status);
+const isActiveStatus = (status) => ['open', 'pre-market', 'post-market', 'overnight'].includes(status);
 
 const formatLocalTime = (now, timezone) => format(utcToZonedTime(now, timezone), 'HH:mm');
 

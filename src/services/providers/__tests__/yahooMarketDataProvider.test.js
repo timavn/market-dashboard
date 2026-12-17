@@ -134,6 +134,15 @@ describe('yahooMarketDataProvider explicit descriptors', () => {
     expect(toLegacyQuote(result.canonical)).toBeNull();
   });
 
+  it('reports no change, never 0.00%, when Yahoo supplies no prior close', async () => {
+    const response = yahooResponse('^RUT', 3000);
+    delete response.data.chart.result[0].meta.previousClose;
+    delete response.data.chart.result[0].meta.chartPreviousClose;
+    axios.get.mockResolvedValue(response);
+    const legacy = toLegacyQuote((await yahoo.getQuote({ symbol: 'RUT', provider: 'yahoo', yahooSymbol: '^RUT' })).canonical);
+    expect(legacy).toMatchObject({ price: '3000.00', change: null, changePercent: null, previousClose: null });
+  });
+
   it('does not fabricate an observation time when Yahoo omits market time', async () => {
     const response = yahooResponse('^RUT', 3000);
     delete response.data.chart.result[0].meta.regularMarketTime;

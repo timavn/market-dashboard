@@ -627,8 +627,8 @@ def _review_sources(run, store, research_products, prediction_universe):
         dates = _object(board.get("sources"))
         captured = board.get("asOf") or checkpoint.get("updatedAt")
         items = []
-        # A saved board lists the inputs it was built from; one still loading lists today's, without benchmark prices.
-        used = set(statuses) or {row[2] for row in OPTIONS_BOARD_SOURCES} - {"quotes"}
+        # A saved board lists the inputs it was built from; one still loading lists today's.
+        used = set(statuses) or {row[2] for row in OPTIONS_BOARD_SOURCES}
         for source_id, label, status_key, date_key in OPTIONS_BOARD_SOURCES:
             if status_key not in used:
                 continue

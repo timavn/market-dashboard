@@ -32,11 +32,12 @@ function computeMid(bid, ask) {
 }
 
 /**
- * @param {{ mid?: number|null, last?: number|null, close?: number|null }} fields
+ * The last trade. `mid` is passed only for an instrument that never prints trades.
+ * @param {{ last?: number|null, mid?: number|null, close?: number|null }} fields
  */
 function computeMark(fields) {
-  if (isValidPositiveNumber(fields.mid)) return Number(fields.mid);
   if (isValidPositiveNumber(fields.last)) return Number(fields.last);
+  if (isValidPositiveNumber(fields.mid)) return Number(fields.mid);
   if (isValidPositiveNumber(fields.close)) return Number(fields.close);
   return null;
 }

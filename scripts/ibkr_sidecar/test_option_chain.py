@@ -94,7 +94,6 @@ class FakeManager:
     """The broker boundary read_symbol uses, with a chain whose nearest strike belongs to a weekly only."""
 
     def __init__(self, *, listed_strikes=(81.0,), chains=None):
-        self._forced_quote_snapshot_semaphore = asyncio.Semaphore(4)
         self.listed = set(listed_strikes)
         self.qualified = []
         chain = SimpleNamespace(exchange="SMART", tradingClass="TLT", multiplier="100",
@@ -147,7 +146,8 @@ class FakeManager:
 
 class BoardTests(unittest.TestCase):
     def setUp(self):
-        option_chain.read_volatility.__globals__["_cache"].clear()
+        for name in ("_cache", "_tried", "_loading"):
+            option_chain.read_history.__globals__[name].clear()
 
     def test_board_reads_three_expiries_and_skips_a_strike_an_expiry_does_not_list(self):
         manager = FakeManager()
@@ -171,6 +171,9 @@ class BoardTests(unittest.TestCase):
         self.assertEqual([step[1:] for step in manager.qualified if step[0] == "20270219"], [(81.5, "C"), (81.0, "C"), (81.0, "P")])
         self.assertEqual(len(manager.qualified), 9)
         self.assertEqual(manager.released, 6)
+        # The day's contracts are remembered: a second read asks only for quotes.
+        asyncio.run(read_option_board(manager, ["TLT"], today=TODAY))
+        self.assertEqual((len(manager.qualified), manager.released), (9, 12))
 
     def test_an_expiry_with_no_listed_strike_is_unavailable_beside_the_quoted_ones(self):
         manager = FakeManager()
@@ -225,9 +228,9 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(board["rows"][0]["terms"], [])
 
     def test_board_caps_the_symbol_list(self):
-        self.assertEqual(option_chain.MAX_SYMBOLS, 20)
-        board = asyncio.run(read_option_board(FakeManager(), [f"S{index}" for index in range(30)], today=TODAY))
-        self.assertEqual(len(board["rows"]), 20)
+        self.assertEqual(option_chain.MAX_SYMBOLS, 80)
+        board = asyncio.run(read_option_board(FakeManager(), [f"S{index}" for index in range(90)], today=TODAY))
+        self.assertEqual(len(board["rows"]), 80)
 
 
 if __name__ == "__main__":

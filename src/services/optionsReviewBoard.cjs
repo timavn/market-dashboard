@@ -121,6 +121,60 @@ function ownReading(item, { riskRanges, cryptoQuant, etfPro, price }) {
 }
 
 /**
+ * ETF Pro is a Sunday sheet; Portfolio Solutions lists some of the same funds every day. The newer print on the security
+ * itself gives the Trend, under its own name and date. The range keeps the date it was printed.
+ */
+function withNewestTrend(own, securityIntelligence, symbol, marketDate) {
+  const product = securityIntelligence?.bySymbol?.[symbol]?.products?.['portfolio-solutions'];
+  const field = product?.status === 'available' ? product.fields?.trend : null;
+  const date = String(field?.marketDate || '');
+  if (!own || field?.matchType !== 'direct' || !OPPOSITE[field.value] || date <= String(own.date || '') || (marketDate && date > marketDate)) return own;
+  return { ...own, trend: field.value, trendDate: date, trendProduct: 'portfolio-solutions' };
+}
+
+const etParts = (value) => {
+  const at = new Date(value);
+  if (!value || Number.isNaN(at.getTime())) return null;
+  return { day: at.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }),
+    time: at.toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' }) };
+};
+/** An earlier day's price stands only until the session has opened; after that it is old. */
+function pricedToday(quote, marketDate, asOf) {
+  const quoted = etParts(quote?.timestamp || quote?.asOf);
+  const now = etParts(asOf);
+  if (!quoted || !now) return false;
+  return quoted.day >= marketDate || now.day < marketDate || (now.day === marketDate && now.time < '09:45');
+}
+
+/** The dashboard's own quote beside a range. Withheld when it is old, or so far from the range that it is another instrument's or unit's. */
+function quotedPrice(quote, { low, high }, { marketDate, asOf }) {
+  const value = positive(quote?.mark) ?? positive(quote?.price);
+  const usable = value !== null && pricedToday(quote, marketDate, asOf) && value >= (low + high) / 4 && value <= low + high;
+  return usable ? { price: value, asOf: quote.timestamp || quote.asOf, source: quote.source || null } : { price: null, asOf: null, source: null };
+}
+
+/**
+ * Today's range on what the security follows (silver for SLV), for a security with no range of its own today. It stays
+ * in the underlying's own prices, beside the underlying's own price: never restated for the security.
+ */
+function underlyingReading(item, own, { riskRanges, quotes, marketDate, asOf }) {
+  const spec = item.hedgeye.range;
+  if (!spec || own?.date === marketDate) return null;
+  const read = riskRangeReading({ hedgeye: { riskRange: { product: 'risk-ranges', ticker: spec.ticker } } }, { riskRanges });
+  if (!read || read.date !== marketDate) return null;
+  const { price, asOf: priceAsOf } = quotedPrice(quotes?.[spec.priceSymbol], read, { marketDate, asOf });
+  return { ticker: spec.ticker, label: spec.label, low: read.low, high: read.high, trend: read.trend, date: read.date, product: read.product,
+    price, priceAsOf, decimals: spec.decimals, unit: spec.unit || '', inverse: spec.inverse === true };
+}
+
+/** The underlying's Trend, read for the security, when it was printed after the newest one on the security itself. */
+function withUnderlyingTrend(own, underlying) {
+  const trend = proxyDirection(underlying?.trend, underlying?.inverse);
+  if (!own || !trend || underlying.date <= String(own.trendDate || own.date || '')) return own;
+  return { ...own, trend, trendDate: underlying.date, trendProduct: underlying.product, trendVia: underlying.label };
+}
+
+/**
  * One call (or put) against shares for the same dollars, at expiry. Prices step by the option's own implied move
  * (price × IV × √(days/365)), so the comparison is in the terms the premium was priced in.
  */
@@ -172,7 +226,7 @@ const ETF_PRO_SECTIONS = [[/currenc/i, 'currencies'], [/fixed income/i, 'fixed-i
   [/crypto/i, 'crypto'], [/domestic equit/i, 'us-equities'], [/./, 'global-equities']];
 const etfProSection = (assetClass) => ETF_PRO_SECTIONS.find(([pattern]) => pattern.test(assetClass || 'Global Equities'))[1];
 
-/** Every security with a published range today. A name in two products takes the daily one; ETF Pro is weekly. */
+/** Every security with a published range, whatever its date. A name in two products takes the daily one; ETF Pro is weekly. */
 function rangedSecurities({ riskRanges, cryptoQuant, etfPro } = {}) {
   const found = new Map();
   const add = (ticker, product, section) => {
@@ -181,7 +235,7 @@ function rangedSecurities({ riskRanges, cryptoQuant, etfPro } = {}) {
     const named = UNIVERSE.published[symbol] || {};
     found.set(symbol, { symbol, section, inverse: named.inverse === true, benchmark: named.benchmark || { label: symbol },
       hedgeye: { own: { product, ticker }, trade: named.trade || { source: 'published-trade', ticker: symbol },
-        tick: named.tick || { product: 'hedgai-signals', ticker: symbol, inverse: false } } });
+        tick: named.tick || { product: 'hedgai-signals', ticker: symbol, inverse: false }, range: named.range || null } });
   };
   const { sections, notSecurities } = UNIVERSE.riskRanges;
   for (const ticker of Object.keys(riskRanges?.ranges || {})) {
@@ -195,7 +249,7 @@ function rangedSecurities({ riskRanges, cryptoQuant, etfPro } = {}) {
 // The cheapest options against how much the name has been moving come first; a name with no reading comes last.
 const byPremium = (a, b) => (a.volatility?.premiumPct ?? Infinity) - (b.volatility?.premiumPct ?? Infinity) || a.symbol.localeCompare(b.symbol);
 
-function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, publishedStatements, chains, portfolio, volumeHistory, marketDate, asOf = new Date().toISOString() } = {}) {
+function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, publishedStatements, chains, portfolio, volumeHistory, quotes, marketDate, asOf = new Date().toISOString() } = {}) {
   const chainBySymbol = new Map((chains?.rows || []).map((row) => [row.symbol, row]));
   const noOptions = [];
   const rows = rangedSecurities({ riskRanges, cryptoQuant, etfPro }).map((item) => {
@@ -208,13 +262,19 @@ function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIn
       return null;
     }
     const price = positive(chain?.underlying?.value);
-    const own = ownReading(item, { riskRanges, cryptoQuant, etfPro, price });
+    const printed = withNewestTrend(ownReading(item, { riskRanges, cryptoQuant, etfPro, price }), securityIntelligence, item.symbol, marketDate);
     // No usable range, or one that is another instrument's: not a name Hedgeye backs.
-    if (!own) return null;
+    if (!printed) return null;
+    const underlying = underlyingReading(item, printed, { riskRanges, quotes, marketDate, asOf });
+    // Only a range printed for this session can be traded on (user-specified 2026-12-16): without one there is no card.
+    if (printed.date !== marketDate && !underlying) return null;
+    const own = withUnderlyingTrend(printed, underlying);
+    // IBKR prices the card; while it sends nothing, the dashboard's quote does. The option figures stay IBKR's alone.
+    const backup = price === null ? quotedPrice(quotes?.[item.symbol], printed, { marketDate, asOf }) : null;
     return { symbol: item.symbol, section: item.section, inverse,
-      tradable: { symbol: item.symbol, price, basis: chain?.underlying?.basis || null,
-        asOf: chain?.underlying?.asOf || null, dataType: chain?.underlying?.dataType || null },
-      benchmark: { ...item.benchmark }, own,
+      tradable: { symbol: item.symbol, ...(backup?.price ? { price: backup.price, basis: 'quote', asOf: backup.asOf, dataType: null, source: backup.source }
+        : { price, basis: chain?.underlying?.basis || null, asOf: chain?.underlying?.asOf || null, dataType: chain?.underlying?.dataType || null }) },
+      benchmark: { ...item.benchmark }, own, ...(underlying ? { underlying } : {}),
       // direction is the ETF's read; published is HedgAI's own word on the instrument named in ticker.
       tick: tick ? { direction: tick.direction, published: tick.inverse ? OPPOSITE[tick.direction] : tick.direction,
         date: tick.date, ticker: tick.ticker, status: tick.status, ...(tick.inverse ? { inverse: true } : {}) } : null,
@@ -233,11 +293,17 @@ function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIn
       optionChains: chains?.asOf || null } };
 }
 
+/** Whether the security, or what it follows, has a range printed for this session; only those names are asked about. */
+function hasRangeToday(item, { riskRanges, cryptoQuant, etfPro, marketDate }) {
+  const own = ownReading(item, { riskRanges, cryptoQuant, etfPro, price: null });
+  return Boolean(own) && (own.date === marketDate || underlyingReading(item, own, { riskRanges, marketDate }) !== null);
+}
+
 const tradeTickers = (securities) => [...new Set(securities.flatMap((item) => [item.hedgeye.trade?.ticker, item.hedgeye.trade?.proxy])
   .filter(Boolean))];
 
 // The IBKR sidecar reads at most this many names a request (option_chain.py MAX_SYMBOLS).
-const CHAIN_BATCH = 20;
+const CHAIN_BATCH = 80;
 
 /** One batch at a time, so the read never crowds out the dashboard's own quotes. A failed batch costs only its names. */
 async function loadChains(loadOptionChains, symbols) {
@@ -264,7 +330,7 @@ async function loadChains(loadOptionChains, symbols) {
 }
 
 function createOptionsBoardLoader({ loadRiskRanges, loadCryptoQuant, loadEtfPro, loadHedgai, loadSecurityIntelligence,
-  loadPublishedStatements, loadOptionChains, loadPortfolio, loadVolumeHistory, marketDateFor }) {
+  loadPublishedStatements, loadOptionChains, loadPortfolio, loadVolumeHistory, loadQuotes, marketDateFor }) {
   return async function loadOptionsBoard({ now = new Date() } = {}) {
     const marketDate = marketDateFor(now);
     const settle = (load) => Promise.resolve().then(load).then((value) => ({ value }), (error) => ({ error }));
@@ -280,21 +346,29 @@ function createOptionsBoardLoader({ loadRiskRanges, loadCryptoQuant, loadEtfPro,
       settle(() => loadCryptoQuant()),
       filled(() => loadEtfPro(), (value) => value?.size > 0),
     ]);
-    const securities = rangedSecurities({ riskRanges: riskRanges.value, cryptoQuant: cryptoQuant.value, etfPro: etfPro.value });
-    const [hedgai, securityIntelligence, publishedStatements, chains, optionPositions, volume] = await Promise.all([
+    const published = { riskRanges: riskRanges.value, cryptoQuant: cryptoQuant.value, etfPro: etfPro.value };
+    const securities = rangedSecurities(published).filter((item) => hasRangeToday(item, { ...published, marketDate }));
+    const chainsRead = settle(() => loadChains(loadOptionChains, securities.map((item) => item.symbol)));
+    const [hedgai, securityIntelligence, publishedStatements, chains, optionPositions, volume, quotes] = await Promise.all([
       settle(() => loadHedgai({ now })),
-      settle(() => loadSecurityIntelligence({ symbols: tradeTickers(securities), now })),
+      settle(() => loadSecurityIntelligence({
+        symbols: [...new Set([...tradeTickers(securities), ...securities.map((item) => item.symbol)])], now })),
       settle(() => loadPublishedStatements({ date: marketDate })),
-      settle(() => loadChains(loadOptionChains, securities.map((item) => item.symbol))),
+      chainsRead,
       filled(() => loadPortfolio(), (value) => buildOptionsBook(value) !== null),
       filled(() => loadVolumeHistory(securities.map((item) => item.symbol)), (value) => Object.values(value || {}).some((bars) => bars?.length)),
+      // Prices for the underlyings whose range stands in, and for any name IBKR did not price.
+      filled(async () => {
+        const priced = new Set(((await chainsRead).value?.rows || []).filter((row) => positive(row.underlying?.value) !== null).map((row) => row.symbol));
+        return loadQuotes([...new Set(securities.flatMap((item) => [item.hedgeye.range?.priceSymbol, priced.has(item.symbol) ? null : item.symbol]).filter(Boolean))]);
+      }, (value) => Object.keys(value || {}).length > 0),
     ]);
     const board = buildOptionsBoard({ riskRanges: riskRanges.value, cryptoQuant: cryptoQuant.value, etfPro: etfPro.value,
       hedgai: hedgai.value, securityIntelligence: securityIntelligence.value, publishedStatements: publishedStatements.value,
-      chains: chains.value, portfolio: optionPositions.value, volumeHistory: volume.value, marketDate, asOf: now.toISOString() });
+      chains: chains.value, portfolio: optionPositions.value, volumeHistory: volume.value, quotes: quotes.value, marketDate, asOf: now.toISOString() });
     const chainsReady = !chains.error && chains.value?.ok === true
       && board.rows.some((row) => row.option.terms.some((term) => term.status === 'ready'));
-    board.sourceStatus = { ...Object.fromEntries(Object.entries({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, optionPositions, volume })
+    board.sourceStatus = { ...Object.fromEntries(Object.entries({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, optionPositions, volume, quotes })
       .map(([key, result]) => [key, result.error ? 'failed' : 'ready'])), optionChains: chainsReady ? 'ready' : 'failed' };
     if (!chainsReady) board.optionsReason = chains.value?.message || chains.value?.status || 'IBKR option chains unavailable';
     return board;

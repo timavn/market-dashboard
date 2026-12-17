@@ -12,6 +12,7 @@ previews an order; every broker message is a contract lookup or a snapshot.
 from __future__ import annotations
 
 import asyncio
+import copy
 import math
 from datetime import date, datetime, time, timezone
 from typing import Any, Dict, Iterable, List, Optional
@@ -19,23 +20,28 @@ from zoneinfo import ZoneInfo
 
 from ib_insync import Option, Stock
 
-from option_volatility import public as public_volatility, read_volatility, term_realized
+from option_volatility import (
+    last_close, public as public_volatility, read_history, read_live_implied, reading_now, term_realized,
+)
 
 CHAIN_TIMEOUT_SEC = 10.0
 OPTION_QUOTE_TIMEOUT_SEC = 6.0
 UNDERLYING_QUOTE_TIMEOUT_SEC = 4.0
 # The option's computed volatility usually follows its bid and ask by a moment.
 GREEKS_GRACE_SEC = 1.5
+# Many thin options have no bid: once their volatility is in, the missing side is not worth waiting long for.
+ONE_SIDED_GRACE_SEC = 2.0
+# Apart from the dashboard's own quote slots. Messages still leave at the stream's shared pace.
+OPTION_QUOTE_CONCURRENCY = 30
 POLL_SEC = 0.1
 # Far expiries list wider strike steps than the weeklies that fill the chain's strike list.
 STRIKE_ATTEMPTS = 12
 CLOSING_QUOTE_TIMEOUT_SEC = 8.0
 CLOSING_QUOTE_CONCURRENCY = 40
-CLOSING_SYMBOL_CONCURRENCY = 6
-MAX_SYMBOLS = 20
+MAX_SYMBOLS = 80
 # Wider than this share of the price, a bid and ask say nothing about where between them the price is.
 MAX_MID_SPREAD = 0.02
-SYMBOL_CONCURRENCY = 3
+SYMBOL_CONCURRENCY = 10
 
 
 def _finite(value: Any) -> Optional[float]:
@@ -219,19 +225,21 @@ async def _closing_quote(session: Any, contract: Any, gate: asyncio.Semaphore) -
             session.cancelMktData(contract)
 
 
-async def _option_snapshot(manager: Any, contract: Any, timeout_sec: float) -> Dict[str, Any]:
+async def _option_snapshot(manager: Any, contract: Any, timeout_sec: float, gate: asyncio.Semaphore) -> Dict[str, Any]:
     """One broker snapshot of an option, held open briefly for its computed volatility."""
-    async with manager._forced_quote_snapshot_semaphore:
+    async with gate:
         await manager._broker_snapshot_turn()
         ticker, req_id, ended = manager._open_broker_snapshot(contract)
         try:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + timeout_sec
-            quoted_at = None
+            quoted_at = computed_at = None
             trading = options_session()
             quote = option_quote(ticker, contract)
             while loop.time() < deadline:
                 quote = option_quote(ticker, contract)
+                if quote["impliedVol"] is not None:
+                    computed_at = computed_at or loop.time()
                 if quote["bid"] is not None and quote["ask"] is not None:
                     if quote["impliedVol"] is not None:
                         break
@@ -240,6 +248,8 @@ async def _option_snapshot(manager: Any, contract: Any, timeout_sec: float) -> D
                         break
                 elif not trading and quote["impliedVol"] is not None:
                     # Shut: the computed volatility is all that will come.
+                    break
+                elif computed_at is not None and loop.time() - computed_at >= ONE_SIDED_GRACE_SEC:
                     break
                 elif ended is not None and ended.done():
                     # IBKR has sent all it has for this snapshot.
@@ -257,26 +267,48 @@ def _empty_term(term: Dict[str, Any], reason: Optional[str]) -> Dict[str, Any]:
             "status": "no-options" if term.get("expiry") is None else "unavailable", "reason": reason}
 
 
+def _remembered(manager: Any, today: date) -> Dict[Any, Any]:
+    """The day's contract answers: which strikes an expiry lists, and each name's chain, do not change within it."""
+    day, memory = manager.__dict__.get("_option_contracts") or (None, None)
+    if day != today:
+        memory = {}
+        manager.__dict__["_option_contracts"] = (today, memory)
+    return memory
+
+
+async def _listed_pair(manager: Any, symbol: str, chain: Any, expiry: str, strike: float, memory: Dict[Any, Any]) -> Optional[List[Any]]:
+    """The call and the put at one strike, or None when this expiry does not list it."""
+    key = (symbol, expiry, strike)
+    if key not in memory:
+        legs = []
+        for right in ("C", "P"):
+            option = Option(symbol, expiry, strike, right, "SMART", tradingClass=chain.tradingClass, currency="USD")
+            qualified, error = await manager._qualify_contract(option, f"{symbol} {expiry} {strike:g} {right}")
+            if qualified is None:
+                # Only IBKR's own "no such contract" is remembered, never a timeout.
+                if str(error or "").startswith("Could not qualify"):
+                    memory[key] = None
+                return None
+            legs.append(qualified)
+        memory[key] = legs
+    # Copies, so two reads at once never share one broker request.
+    return None if memory[key] is None else [copy.copy(leg) for leg in memory[key]]
+
+
 async def read_term(manager: Any, symbol: str, chain: Any, term: Dict[str, Any], price: float,
-                    closing_session: Any, closing_gate: asyncio.Semaphore) -> Dict[str, Any]:
+                    closing_session: Any, gate: asyncio.Semaphore, memory: Dict[Any, Any]) -> Dict[str, Any]:
     """The call and the put of one expiry at the listed strike nearest the price."""
     expiry = term.get("expiryCode")
     if expiry is None:
         return _empty_term(term, "No listed expiry in reach")
     # The chain lists every strike of every expiry; the nearest one may belong to another expiry only.
     for strike in nearest_strikes(chain.strikes, price):
-        legs = []
-        for right in ("C", "P"):
-            option = Option(symbol, expiry, strike, right, "SMART", tradingClass=chain.tradingClass, currency="USD")
-            qualified, _error = await manager._qualify_contract(option, f"{symbol} {expiry} {strike:g} {right}")
-            if qualified is None:
-                break
-            legs.append(qualified)
-        if len(legs) != 2:
+        legs = await _listed_pair(manager, symbol, chain, expiry, strike, memory)
+        if legs is None:
             continue
         call, put = await asyncio.gather(*(
-            _closing_quote(closing_session, leg, closing_gate) if closing_session is not None
-            else _option_snapshot(manager, leg, OPTION_QUOTE_TIMEOUT_SEC) for leg in legs))
+            _closing_quote(closing_session, leg, gate) if closing_session is not None
+            else _option_snapshot(manager, leg, OPTION_QUOTE_TIMEOUT_SEC, gate) for leg in legs))
         quoted = all(leg["bid"] is not None and leg["ask"] is not None for leg in (call, put))
         return {**_empty_term(term, None), "strike": strike, "call": call, "put": put,
                 "status": "ready" if quoted else "partial",
@@ -289,29 +321,32 @@ def _blank_row(symbol: str, reason: Optional[str] = None) -> Dict[str, Any]:
 
 
 async def read_symbol(manager: Any, symbol: str, *, today: date, closing_session: Any,
-                      closing_gate: asyncio.Semaphore) -> Dict[str, Any]:
+                      gate: asyncio.Semaphore) -> Dict[str, Any]:
     out = _blank_row(symbol)
     stock, error = await manager._identify_contract(Stock(symbol, "SMART", "USD"), symbol)
     if stock is None:
         out["reason"] = error or "No IBKR contract"
         return out
-    raw, volatility = await asyncio.gather(
+    raw, history, implied = await asyncio.gather(
         manager._capture_broker_snapshot(int(stock.conId), stock, UNDERLYING_QUOTE_TIMEOUT_SEC),
-        read_volatility(manager, stock, symbol))
-    price = underlying_price(raw, (volatility or {}).get("lastClose"))
+        read_history(manager, stock, symbol), read_live_implied(manager, stock))
+    price = underlying_price(raw, last_close(history))
+    volatility = reading_now(history, price["value"] if price["basis"] in ("last", "mid") else None, implied)
     out["underlying"] = {**price, "conId": int(stock.conId)}
     out["volatility"] = public_volatility(volatility)
     if price["value"] is None:
         out["reason"] = "No IBKR price for the underlying"
         return out
-    try:
-        chains = await asyncio.wait_for(
-            manager.ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId),
-            timeout=CHAIN_TIMEOUT_SEC)
-    except asyncio.TimeoutError:
-        out["reason"] = "IBKR option chain timed out"
-        return out
-    chain = pick_chain(chains, symbol)
+    memory = _remembered(manager, today)
+    if symbol not in memory:
+        try:
+            memory[symbol] = pick_chain(await asyncio.wait_for(
+                manager.ib.reqSecDefOptParamsAsync(stock.symbol, "", stock.secType, stock.conId),
+                timeout=CHAIN_TIMEOUT_SEC), symbol)
+        except asyncio.TimeoutError:
+            out["reason"] = "IBKR option chain timed out"
+            return out
+    chain = memory[symbol]
     if chain is None:
         out["status"], out["reason"] = "no-options", "No IBKR option chain"
         return out
@@ -322,7 +357,7 @@ async def read_symbol(manager: Any, symbol: str, *, today: date, closing_session
 
     async def one(term: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            return await read_term(manager, symbol, chain, term, price["value"], closing_session, closing_gate)
+            return await read_term(manager, symbol, chain, term, price["value"], closing_session, gate, memory)
         except Exception as exc:  # one expiry never costs the others
             return _empty_term(term, type(exc).__name__)
 
@@ -345,15 +380,13 @@ async def read_option_board(
 ) -> Dict[str, Any]:
     today = today or datetime.now(timezone.utc).astimezone().date()
     wanted = list(dict.fromkeys(str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()))[:MAX_SYMBOLS]
-    # Closing quotes come over their own connection, so more names can be read at once without crowding the live one.
-    gate = asyncio.Semaphore(SYMBOL_CONCURRENCY if closing_session is None else CLOSING_SYMBOL_CONCURRENCY)
-    closing_gate = asyncio.Semaphore(CLOSING_QUOTE_CONCURRENCY)
+    names = asyncio.Semaphore(SYMBOL_CONCURRENCY)
+    quotes = asyncio.Semaphore(OPTION_QUOTE_CONCURRENCY if closing_session is None else CLOSING_QUOTE_CONCURRENCY)
 
     async def one(symbol: str) -> Dict[str, Any]:
-        async with gate:
+        async with names:
             try:
-                return await read_symbol(manager, symbol, today=today, closing_session=closing_session,
-                                         closing_gate=closing_gate)
+                return await read_symbol(manager, symbol, today=today, closing_session=closing_session, gate=quotes)
             except Exception as exc:  # one underlying never costs the others
                 return _blank_row(symbol, type(exc).__name__)
 

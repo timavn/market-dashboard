@@ -1,15 +1,18 @@
 import asyncio
 import math
 import sys
+import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import option_volatility
 from option_volatility import (
-    log_returns, public, read_volatility, realized_volatility, term_realized, trading_window, volatility_reading,
+    last_close, log_returns, public, read_history, reading_now, realized_volatility, term_realized, trading_window, volatility_reading,
 )
 
 
@@ -85,7 +88,8 @@ class ReadingTests(unittest.TestCase):
 
 class ReadTests(unittest.TestCase):
     def setUp(self):
-        option_volatility._cache.clear()
+        for memory in (option_volatility._cache, option_volatility._tried, option_volatility._loading):
+            memory.clear()
 
     def manager(self, fail=False):
         calls = []
@@ -100,18 +104,71 @@ class ReadTests(unittest.TestCase):
 
         return SimpleNamespace(ib=Broker()), calls
 
-    def test_two_daily_history_requests_a_symbol_then_the_cache_answers(self):
-        manager, calls = self.manager()
-        first = asyncio.run(read_volatility(manager, object(), "TLT"))
-        again = asyncio.run(read_volatility(manager, object(), "TLT"))
-        self.assertIs(first, again)
-        self.assertEqual(sorted(calls), [("1 Y", "1 day", "ADJUSTED_LAST", True), ("1 Y", "1 day", "OPTION_IMPLIED_VOLATILITY", True)])
+    def at(self, day, hour, minute=0):
+        return patch.object(option_volatility, "_now", return_value=datetime(2026, 12, day, hour, minute, tzinfo=option_volatility.NEW_YORK))
 
-    def test_failed_history_is_no_reading_and_is_not_cached(self):
+    def test_history_is_asked_for_once_a_session_and_survives_a_restart(self):
+        manager, calls = self.manager()
+        read = lambda: asyncio.run(read_history(manager, object(), "TLT"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "history.json"
+            with patch.object(option_volatility, "_cache_path", path):
+                with self.at(15, 10):
+                    read()
+                    self.assertEqual(sorted(calls), [("1 Y", "1 day", "ADJUSTED_LAST", True), ("1 Y", "1 day", "OPTION_IMPLIED_VOLATILITY", True)])
+                option_volatility._cache.clear()
+                option_volatility.use_cache_file(path)
+                # The evening of that session, the live point supplies it.
+                with self.at(15, 20):
+                    self.assertIsNotNone(read())
+                self.assertEqual(len(calls), 2)
+                # The next morning it is a completed session the copy lacks.
+                with self.at(16, 8):
+                    read()
+                self.assertEqual(len(calls), 4)
+
+    def test_todays_point_is_live_and_never_kept(self):
+        days = [f"2026-11-{day:02d}" for day in range(1, 31)] + [f"2026-12-{day:02d}" for day in range(1, 16)]
+        closes = swinging(len(days), 0.01)
+
+        class Broker:
+            async def reqHistoricalDataAsync(self, _contract, _end, _duration, _bar, what, _rth, formatDate=1):
+                return [SimpleNamespace(date=day, close=close if what == "ADJUSTED_LAST" else 0.2) for day, close in zip(days, closes)]
+
+        with self.at(15, 10):
+            history = asyncio.run(read_history(SimpleNamespace(ib=Broker()), object(), "TLT"))
+            self.assertEqual((history["prices"][-1][0], last_close(history)), ("2026-12-14", closes[-2]))
+            live = reading_now(history, 101.0, 0.3)
+            self.assertEqual((live["asOf"], live["impliedVol"]), ("2026-12-15", 0.3))
+            self.assertEqual(reading_now(history, 101.0, None)["asOf"], "2026-12-14")
+            self.assertEqual(history["prices"][-1][0], "2026-12-14")
+        self.assertIsNone(reading_now(None, 101.0, 0.3))
+
+    def test_failed_history_is_no_reading_and_is_asked_again_later(self):
         manager, calls = self.manager(fail=True)
-        self.assertIsNone(asyncio.run(read_volatility(manager, object(), "TLT")))
-        self.assertIsNone(asyncio.run(read_volatility(manager, object(), "TLT")))
-        self.assertEqual(len(calls), 4)
+        for minute, asked in ((0, 2), (10, 2), (40, 4)):
+            with self.at(15, 10, minute):
+                self.assertIsNone(asyncio.run(read_history(manager, object(), "TLT")))
+            self.assertEqual(len(calls), asked)
+
+    def test_a_slow_history_never_holds_the_review_but_is_kept_when_it_comes(self):
+        manager, _calls = self.manager()
+        answer = manager.ib.reqHistoricalDataAsync
+
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            return await answer(*args, **kwargs)
+
+        async def run():
+            first = await read_history(manager, object(), "TLT")
+            await asyncio.sleep(0.1)
+            return first, await read_history(manager, object(), "TLT")
+
+        manager.ib.reqHistoricalDataAsync = slow
+        with patch.object(option_volatility, "READER_WAIT_SEC", 0.01):
+            first, second = asyncio.run(run())
+        self.assertIsNone(first)
+        self.assertIsNotNone(second)
 
 
 if __name__ == "__main__":

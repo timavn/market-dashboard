@@ -63,15 +63,37 @@ function buildPrompt({ section, groups, asOf, status, methodology }) {
   ].filter(Boolean).join('\n\n');
 }
 
-const numbers = value => (String(value).match(/\d[\d,]*(?:\.\d+)?/g) || []).map(token => token.replace(/,/g, '').replace(/\.$/, ''));
+const FIGURE = /\d[\d,]*(?:\.\d+)?/g;
+const UNITS = [[/^\s*(?:percentage points?|pct pts?|ppts?|pp)\b/i, 'pp'], [/^\s*(?:basis points?|bps?)\b/i, 'bp'], [/^\s*(?:%|percent\b)/i, '%']];
+const ROSE = /\b(?:up|rose|risen|rising|gain(?:ed|s|ing)?|add(?:ed|s|ing)?|climb(?:ed|s|ing)?|advanc(?:ed|es|ing)|rall(?:ied|ies|ying)|jump(?:ed|s|ing)?|higher)(?: by| about| around| roughly| of| a| an| another| nearly| almost)*\s*$/i;
+const FELL = /\b(?:down|fell|fallen|falling|los(?:t|es|ing|s)|drop(?:ped|s|ping)?|declin(?:ed|es|ing|e)|slid|sank|slipp(?:ed|ing)|shed|lower)(?: by| about| around| roughly| of| a| an| another| nearly| almost)*\s*$/i;
+const ROSE_AFTER = /^\s*(?:gain|rise|advance|rally|increase|higher)\b/i;
+const FELL_AFTER = /^\s*(?:loss|fall|decline|drop|decrease|lower)\b/i;
 
-// Every figure in the answer must be one of the figures it was given.
+// Each figure with the unit printed on it and its direction: its own sign, or in a sentence the
+// verb beside it ("fell 1.84%"). A dash between two digits is a range, not a minus.
+function figures(value, { prose = false } = {}) {
+  const source = String(value);
+  return [...source.matchAll(FIGURE)].map(match => {
+    const before = source.slice(0, match.index);
+    const after = source.slice(match.index + match[0].length);
+    const unit = UNITS.find(([pattern]) => pattern.test(after));
+    const rest = unit ? after.replace(unit[0], '') : after;
+    const sign = before.match(/(?:^|[^\w.,)%])([+\-\u2212])\$?$/)?.[1];
+    const said = !prose || sign ? null : ROSE.test(before) || ROSE_AFTER.test(rest) ? '+' : FELL.test(before) || FELL_AFTER.test(rest) ? '-' : null;
+    return { token: match[0].replace(/,/g, ''), unit: unit?.[1] || null, sign: sign ? (sign === '+' ? '+' : '-') : said };
+  });
+}
+
+// Every figure in the answer must be one it was given, in the unit it was given and not turned
+// the other way. A figure written without a unit or a direction makes no claim about either.
 function unsupportedNumbers(answer, request) {
-  const allowed = new Set(['500', ...request.groups.flatMap(group => [
-    ...numbers(request.methodology), ...numbers(group.title), ...numbers(group.note),
-    ...group.rows.flatMap(row => [...numbers(row.label), ...numbers(row.value), ...numbers(row.definition)]),
-  ])]);
-  return numbers(answer).filter(token => !allowed.has(token));
+  const given = [{ token: '500', unit: null, sign: null }, ...request.groups.flatMap(group => [
+    request.methodology, group.title, group.note, ...group.rows.flatMap(row => [row.label, row.value, row.definition]),
+  ]).flatMap(value => figures(value ?? ''))];
+  return figures(answer, { prose: true }).filter(said => !given.some(reading => reading.token === said.token
+    && (!said.unit || said.unit === reading.unit) && (!said.sign || !reading.sign || said.sign === reading.sign)))
+    .map(({ token }) => token);
 }
 
 function parseAnswer(raw, request) {
@@ -181,7 +203,7 @@ function createMarketCardNoteService({
         if (!notes) {
           // One more try, naming what was wrong: usually a figure worked out from the readings.
           const stray = [...new Set(unsupportedNumbers(first, request))].slice(0, 8);
-          notes = parseAnswer(await run({ url, prompt: `${prompt}\n\nYour previous answer was rejected${stray.length ? ` because it cited figures that are not in the readings (${stray.join(', ')})` : ' because it was not the JSON object asked for'}. Do not calculate new figures such as differences, sums, counts or averages. Answer again.` }), request);
+          notes = parseAnswer(await run({ url, prompt: `${prompt}\n\nYour previous answer was rejected${stray.length ? ` because it cited figures that are not in the readings (${stray.join(', ')}), or gave one the wrong sign or unit` : ' because it was not the JSON object asked for'}. Do not calculate new figures such as differences, sums, counts or averages. Answer again.` }), request);
         }
         if (!notes) throw Object.assign(new Error('The Analyst answer did not match the readings.'), { statusCode: 502, code: 'CARD_NOTE_REJECTED' });
         const result = { section: request.section, notes, writtenAt: new Date(now()).toISOString(), elapsedMs: now() - startedAt };

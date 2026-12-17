@@ -120,6 +120,16 @@ class SessionCloseWeightTests(unittest.TestCase):
             with self.subTest(now=now):
                 self.assertEqual(session_close_marks(reference_marks(observed_at=now.isoformat()), ["U1"], now), {})
 
+    def test_the_last_official_close_still_values_an_unquoted_position_overnight(self):
+        for now, session, expected in [
+            (datetime(2026, 12, 16, 3, 42, tzinfo=timezone.utc), "2026-12-15", 1),  # Tuesday 22:42 ET
+            (datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc), "2026-12-15", 1),  # Wednesday 03:00 ET
+            (datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc), "2026-12-15", 0),  # Wednesday 05:00 ET
+        ]:
+            with self.subTest(now=now):
+                marks = reference_marks(observed_at=now.isoformat(), mark={"referenceCloseSessionDate": session})
+                self.assertEqual(len(session_close_marks(marks, ["U1"], now)), expected)
+
     def test_close_from_another_session_source_quantity_or_account_is_refused(self):
         for change in [{"mark": {"referenceCloseSessionDate": "2026-10-29"}}, {"mark": {"referenceCloseSource": "cache"}},
                        {"mark": {"referenceClose": 0}}, {"account": "U2"}, {"connected": False},

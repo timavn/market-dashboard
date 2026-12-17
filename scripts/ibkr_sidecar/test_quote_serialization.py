@@ -96,6 +96,21 @@ class QuoteSerializationTests(unittest.TestCase):
         for value in (True, False, [], [100], {}, "100x", " "):
             self.assertFalse(raw_quote_is_ready({**raw, "bid": value}))
 
+    def test_a_bid_and_ask_wait_for_the_last_trade_unless_nothing_ever_trades(self):
+        quoted = ticker_to_raw_quote(ticker(bid=99, ask=101), contract())
+        for sec_type in ("STK", "OPT", "FUT", "IND", None):
+            self.assertFalse(raw_quote_is_ready({**quoted, "secType": sec_type}), sec_type)
+            self.assertTrue(raw_quote_is_ready({**quoted, "secType": sec_type, "last": 100}), sec_type)
+        for sec_type in ("CASH", "CMDTY"):
+            self.assertTrue(raw_quote_is_ready({**quoted, "secType": sec_type}), sec_type)
+
+    def test_an_option_that_never_traded_keeps_its_quoted_market_once_the_wait_is_over(self):
+        quoted = ticker_to_raw_quote(ticker(bid=99, ask=101), contract())
+        for sec_type, accepted in (("OPT", True), ("FOP", True), ("STK", False), ("FUT", False)):
+            self.assertFalse(raw_quote_is_ready({**quoted, "secType": sec_type}), sec_type)
+            self.assertEqual(raw_quote_is_ready({**quoted, "secType": sec_type}, wait_over=True), accepted, sec_type)
+        self.assertFalse(raw_quote_is_ready({**quoted, "secType": "OPT", "ask": None}, wait_over=True))
+
     def test_close_only_reference_has_no_market_observation_timestamp(self):
         raw = ticker_to_raw_quote(ticker(close=7709.96), contract())
 

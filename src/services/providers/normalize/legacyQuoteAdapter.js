@@ -15,8 +15,15 @@ function toLegacyQuote(canonical) {
   // A coin asked for by its explicit symbol (XRP-USD) carries no secType; under $10 a cent is a
   // large share of its price, so it keeps four places.
   const cheapCoin = /-USD$/.test(String(canonical.providerSymbol || canonical.symbol || '')) && mark != null && Math.abs(mark) < 10;
+  // A currency pair's daily move is mostly in its third and fourth decimals (EUR/USD 1.0688).
+  // Asked for by its plain symbol, only Yahoo's name for it (EURUSD=X) says it is one.
+  const currencyPair = String(canonical.secType || '').toUpperCase() === 'CASH' || /=X$/.test(String(canonical.providerSymbol || ''));
+  // Copper, gas and gasoline futures tick in fractions of a cent, as does anything under a dollar.
+  const future = String(canonical.secType || '').toUpperCase() === 'FUT' || /=F$/.test(String(canonical.providerSymbol || ''));
+  const size = mark == null ? Infinity : Math.abs(mark);
+  const fourPlaces = cheapCoin || currencyPair || (future && size < 10) || size < 1;
   const priceText = (value) => value == null ? null
-    : canonical.secType === 'CRYPTO' ? String(value) : value.toFixed(cheapCoin ? 4 : 2);
+    : canonical.secType === 'CRYPTO' ? String(value) : value.toFixed(fourPlaces ? 4 : 2);
 
   return {
     symbol: canonical.symbol,

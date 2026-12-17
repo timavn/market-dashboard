@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MarketDataService } from '../services/api/marketDataService';
+import { dashboardResearchMarketDate } from '../utils/dashboardResearch';
 
 const BATCH_SIZE = 50;
 const REFRESH_MS = 5 * 60_000;
@@ -34,5 +35,7 @@ export default function useSecurityRiskRanges(symbols = []) {
     const timer = setInterval(load, REFRESH_MS);
     return () => { active = false; controller.abort(); clearInterval(timer); };
   }, [key]);
-  return ranges;
+  // A range kept through failed refreshes ends with the session it was printed for.
+  const session = dashboardResearchMarketDate();
+  return Object.fromEntries(Object.entries(ranges).map(([symbol, range]) => [symbol, range?.asOf === session ? range : null]));
 }

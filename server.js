@@ -206,7 +206,7 @@ const {
   buildPeriodReturnsMetadata,
   isDisplayableQuoteRow,
 } = require('./src/services/providers/multiRegionQuoteIntegrity.cjs');
-const { latestObservationChange } = require('./src/services/providers/observationChange.cjs');
+const { changeFromPrevious, latestObservationChange } = require('./src/services/providers/observationChange.cjs');
 const {
   computePeriodBpsFromCloses,
   computePeriodPercentsFromCloses,
@@ -1401,6 +1401,7 @@ const loadOptionsReviewBoard = createOptionsBoardLoader({
   loadHedgai: predictionBoardInputs.loadHedgai,
   loadSecurityIntelligence: predictionBoardInputs.loadSecurityIntelligence,
   loadPublishedStatements: predictionBoardInputs.loadPublishedStatements,
+  loadQuotes: predictionBoardInputs.loadQuotes,
   loadEtfPro: () => loadEtfProReferenceRanges(),
   // The account's open options, for the review's side panels.
   loadPortfolio: () => portfolioDataProvider.getPortfolioSnapshot(process.env.IBKR_ACCOUNT_ID || undefined),
@@ -1531,20 +1532,14 @@ const RISK_RANGE_MAX_SYMBOLS = 200;
 let riskRangeSizeNotes = null;
 app.get('/api/analyst/risk-range-lines', async (req, res) => {
   try {
-    const { sizeNotesFromEvents } = require('./src/services/analyst/riskRangeWatch.cjs');
+    const { rangesFromRecords, sizeNotesFromEvents } = require('./src/services/analyst/riskRangeWatch.cjs');
     const { loadStanceLedger } = require('./src/services/analyst/stanceBook.cjs');
     const symbols = [...new Set(String(req.query.symbols || '').split(',').map(symbol => symbol.trim().toUpperCase()).filter(Boolean))].slice(0, RISK_RANGE_MAX_SYMBOLS);
     const now = new Date();
     const batches = [];
     for (let offset = 0; offset < symbols.length; offset += securityUniverse.MAX_SYMBOLS) batches.push(symbols.slice(offset, offset + securityUniverse.MAX_SYMBOLS));
     const records = await Promise.all(batches.map(batch => securityUniverse.load(batch, { fields: ['research'] }).catch(() => null)));
-    const ranges = records.flatMap(record => Object.values(record?.rows || {})).map(({ symbol, research }) => {
-      const field = research?.riskRange;
-      const [low, high] = [Number(field?.value?.lrr), Number(field?.value?.hrr)];
-      // A proxy or unmatched reading is another instrument's range; this security has no bar of its own.
-      return field?.status === 'available' && field.match === 'direct' && low > 0 && high > low
-        ? { symbol, low, high, source: field.source || null, sourceId: field.sourceId || null, asOf: field.asOf || null, cadence: field.cadence || 'daily', messageId: field.sourceMessageId || null } : null;
-    }).filter(Boolean);
+    const { ranges, complete } = rangesFromRecords(records);
     // The printing product's own email (daily sheet, Early Look, Investing Ideas, a tracker), named by its stored copy.
     for (const range of ranges.filter(item => item.sourceId && item.asOf && !item.messageId)) range.messageId = await snapshotEmailId(range.sourceId, range.asOf);
     const prices = Object.fromEntries((await Promise.all(ranges.map(async ({ symbol }) => {
@@ -1557,7 +1552,7 @@ app.get('/api/analyst/risk-range-lines', async (req, res) => {
       const ledger = await loadStanceLedger(dynamodb, { days: 7, now }).catch(() => null);
       if (ledger) riskRangeSizeNotes = { at: now.getTime(), notes: sizeNotesFromEvents(ledger.events) };
     }
-    res.json({ marketDate: defaultResearchMarketDate(now), complete: records.every(Boolean), ranges, prices, sizeNotes: riskRangeSizeNotes?.notes || [] });
+    res.json({ marketDate: defaultResearchMarketDate(now), complete, ranges, prices, sizeNotes: riskRangeSizeNotes?.notes || [] });
   } catch (error) {
     console.error('[risk-range-lines]', error.message);
     res.status(503).json({ error: 'Risk range lines unavailable' });
@@ -2202,13 +2197,10 @@ async function fetchTreasuryParQuote(upperSym) {
   const closes = await fetchTreasuryParDailyCloses(upperSym);
   if (!closes) return null;
   const latest = closes[closes.length - 1];
-  const previous = closes[closes.length - 2];
-  const change = latest.close - previous.close;
   return {
     receivedAt: new Date().toISOString(),
     price: latest.close.toFixed(2),
-    change: change.toFixed(2),
-    changePercent: previous.close > 0 ? ((change / previous.close) * 100).toFixed(2) : '0.00',
+    ...changeFromPrevious(latest.close, closes[closes.length - 2]?.close),
     timestamp: new Date(latest.t).toISOString(),
     source: 'us_treasury',
     sourceUrl: TREASURY_PAR_YIELD_URL,
@@ -3055,15 +3047,11 @@ async function fetchFredQuoteFromCsv(seriesId) {
     }
 
     const latest = rows[rows.length - 1];
-    const previous = rows[rows.length - 2] ?? latest;
-    const change = latest.value - previous.value;
-    const changePercent = previous.value > 0 ? (change / previous.value) * 100 : 0;
 
     return {
       receivedAt: new Date().toISOString(),
       price: latest.value.toFixed(2),
-      change: change.toFixed(2),
-      changePercent: changePercent.toFixed(2),
+      ...changeFromPrevious(latest.value, rows[rows.length - 2]?.value),
       timestamp: latest.date ? new Date(`${latest.date}T00:00:00Z`).toISOString() : null
     };
   } catch (error) {
@@ -3086,7 +3074,7 @@ async function fetchFredQuote(seriesId) {
       series_id: seriesId,
       api_key: apiKey,
       file_type: 'json',
-      limit: '2', // Get 2 observations to calculate change
+      limit: '10', // FRED files a holiday as '.', so two rows may not hold two observations
       sort_order: 'desc'
     };
 
@@ -3100,26 +3088,20 @@ async function fetchFredQuote(seriesId) {
     const data = response.data;
 
     if (data.observations && data.observations.length > 0) {
-      const obs = data.observations[0];
-      if (obs.value && obs.value !== '.') {
+      const [obs, previousObs] = data.observations.filter((row) => Number.isFinite(parseFloat(row.value)));
+      if (obs) {
         const price = parseFloat(obs.value);
-        // For yields, we need previous value to calculate change
-        const previousObs = data.observations[1];
-        const previousPrice = previousObs && previousObs.value !== '.' ? parseFloat(previousObs.value) : price;
-        const change = price - previousPrice;
-        const changePercent = previousPrice > 0 ? (change / previousPrice) * 100 : 0;
 
-        console.log(`[FRED] Successfully fetched ${seriesId}: price=${price}, change=${change}`);
+        console.log(`[FRED] Successfully fetched ${seriesId}: price=${price}`);
 
         return {
           receivedAt: new Date().toISOString(),
           price: price.toFixed(2),
-          change: change.toFixed(2),
-          changePercent: changePercent.toFixed(2),
+          ...changeFromPrevious(price, previousObs && parseFloat(previousObs.value)),
           timestamp: obs.date ? new Date(`${obs.date}T00:00:00Z`).toISOString() : null
         };
       } else {
-        console.warn(`[FRED] Invalid value for ${seriesId}:`, obs.value);
+        console.warn(`[FRED] No usable value for ${seriesId}`);
       }
     } else {
       console.warn(`[FRED] No observations returned for ${seriesId}`);
@@ -3179,17 +3161,13 @@ async function fetchStooqBondQuote(stooqSymbol) {
     if (rows.length === 0) return null;
 
     const latest = rows[rows.length - 1];
-    const previous = rows[rows.length - 2] ?? latest;
-    const change = latest.close - previous.close;
-    const changePercent = previous.close !== 0 ? (change / previous.close) * 100 : 0;
 
-    console.log(`[Stooq] ${stooqSymbol}: price=${latest.close}, change=${change.toFixed(3)} (${rows.length} rows)`);
+    console.log(`[Stooq] ${stooqSymbol}: price=${latest.close} (${rows.length} rows)`);
 
     return {
       receivedAt: new Date().toISOString(),
       price: latest.close.toFixed(2),
-      change: change.toFixed(2),
-      changePercent: changePercent.toFixed(2),
+      ...changeFromPrevious(latest.close, rows[rows.length - 2]?.close),
       timestamp: latest.date
         ? new Date(`${latest.date}T00:00:00Z`).toISOString()
         : null
@@ -8321,13 +8299,10 @@ app.get('/api/usd/dxy', async (req, res) => {
     const previous = result.Items[1];
 
     const value = parseFloat(latest.close);
-    const change = previous ? value - parseFloat(previous.close) : 0;
-    const changePercent = previous ? ((change / parseFloat(previous.close)) * 100).toFixed(2) : '0.00';
 
     res.json({
       value: value,
-      change: change.toFixed(2),
-      changePercent: changePercent,
+      ...changeFromPrevious(latest.close, previous?.close),
       timestamp: latest.timestamp
     });
 

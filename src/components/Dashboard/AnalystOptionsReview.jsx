@@ -48,7 +48,7 @@ const day = value => when(String(value || '').slice(0, 10));
 
 const WORD = { BULLISH: 'Bullish', BEARISH: 'Bearish', NEUTRAL: 'Neutral' };
 const TONE = { BULLISH: 'is-positive', BEARISH: 'is-negative', NEUTRAL: 'is-neutral' };
-const PRODUCT = { 'risk-ranges': 'Risk Ranges', 'crypto-quant': 'Crypto Quant', 'etf-pro': 'ETF Pro' };
+const PRODUCT = { 'risk-ranges': 'Risk Ranges', 'crypto-quant': 'Crypto Quant', 'etf-pro': 'ETF Pro', 'portfolio-solutions': 'Portfolio Solutions' };
 const Bias = ({ direction }) => (WORD[direction] ? <span className={TONE[direction]}>{WORD[direction]}</span> : NA);
 const READ = { cheap: 'Options cheap', neutral: 'Options fairly priced', expensive: 'Options expensive' };
 const bySign = value => (value > 0 ? 'is-positive' : value < 0 ? 'is-negative' : 'is-neutral');
@@ -67,18 +67,25 @@ const dated = (...parts) => parts.filter(Boolean).join(' · ');
  * published on its underlying or a related instrument, which the note under them names ("via X"). Each signal is
  * [direction, note, title].
  */
-function ownColumn({ symbol, benchmark, tick, trade, proxy, own, tradable }) {
+function ownColumn({ symbol, benchmark, tick, trade, proxy, own, underlying, tradable }, marketDate) {
+  // A range is good for the session it was printed for (user-specified 2026-12-16): an older one is never drawn against today's price.
+  const current = own && own.date === marketDate;
+  const [trendProduct, trendDate] = own?.trendDate ? [own.trendProduct, own.trendDate] : [own?.product, own?.date];
   const tradeOn = trade?.ticker === symbol ? symbol : benchmark.label;
+  const old = own && !current ? dated(`${fixed(own.low)}–${fixed(own.high)}`, productName(own.product), day(own.date)) : null;
+  // Without its own, today's range on what it follows, in that instrument's name and prices.
+  const followed = !current && underlying?.date === marketDate ? underlying : null;
   return [{ name: symbol, instrument: true,
     signals: [
       [tick?.direction, tick && dated(tick.ticker !== symbol && `via ${tick.ticker}`, day(tick.date)),
         tick && signalTitle(tick.ticker, tick.published || tick.direction, 'HedgAI', tick.date)],
       [proxy?.trade, trade && dated(tradeOn !== symbol && `via ${tradeOn}`, day(trade.date)),
         trade && signalTitle(tradeOn, trade.direction, trade.source, trade.date)],
-      [own?.trend, own && dated(productName(own.product), day(own.date)),
-        own && (own.position ? dated(`ETF Pro: ${symbol} ${own.position}`, day(own.date)) : signalTitle(symbol, own.trend, productName(own.product), own.date))]],
-    range: own && { low: own.low, high: own.high, price: tradable.price, decimals: 2, unit: '' },
-    note: own && dated(productName(own.product), day(own.date)), title: own ? undefined : `Hedgeye lists no range on ${symbol} now` }];
+      [own?.trend, own && dated(own.trendVia ? `via ${own.trendVia}` : productName(trendProduct), day(trendDate)),
+        own && (own.trendVia && underlying ? signalTitle(own.trendVia, underlying.trend, productName(trendProduct), trendDate) : own.trendDate ? signalTitle(symbol, own.trend, productName(trendProduct), trendDate) : own.position ? dated(`ETF Pro: ${symbol} ${own.position}`, day(own.date)) : signalTitle(symbol, own.trend, productName(own.product), own.date))]],
+    range: current ? { low: own.low, high: own.high, price: tradable.price, decimals: 2, unit: '' } : followed,
+    note: followed ? dated(`${followed.label}${followed.inverse ? ' (moves opposite)' : ''}`, day(followed.date)) : own && dated(productName(own.product), day(own.date)),
+    title: followed ? `${productName(followed.product)} on ${followed.label}, in its own prices. No range on ${symbol} itself today; old: ${old}` : own ? undefined : `Hedgeye lists no range on ${symbol} now` }];
 }
 
 /**
@@ -117,8 +124,8 @@ function columns(row) {
  * The top bar's shade (user-specified 2026-12-15): light green when Trade and Trend are bullish, light red when they are
  * bearish, white when they disagree or either is neutral. With one of the two published, that one decides; Tick never does.
  */
-function stance(row, single) {
-  const sides = single ? ownColumn(row) : columns(row);
+function stance(row, single, marketDate) {
+  const sides = single ? ownColumn(row, marketDate) : columns(row);
   const [, [trade], [trend]] = sides.find(side => side.instrument).signals;
   const published = [trade, trend].filter(direction => WORD[direction]);
   if (!published.length || published.some(direction => direction !== published[0])) return '';
@@ -126,8 +133,8 @@ function stance(row, single) {
 }
 
 /** Tick, Trade, Trend and Risk Range. */
-function Research({ row, single }) {
-  const sides = single ? ownColumn(row) : columns(row);
+function Research({ row, single, marketDate }) {
+  const sides = single ? ownColumn(row, marketDate) : columns(row);
   const roles = sides.some(side => side.role);
   const tint = side => (side.instrument ? 'is-instrument' : undefined);
   return <table className="analyst-options__table analyst-options__research" aria-label={`${row.symbol} research`}>
@@ -221,15 +228,15 @@ function Contracts({ row }) {
   </table>;
 }
 
-function Card({ row, single }) {
+function Card({ row, single, marketDate }) {
   const vol = isNum(row.volatility?.premiumPct) ? row.volatility : null;
   const quoted = row.option.terms.map(term => term.call?.asOf || term.put?.asOf).find(Boolean) || row.tradable.asOf;
   return <section className="analyst-options__card" aria-label={row.symbol}>
-    <header className={['analyst-options__part analyst-options__head', stance(row, single)].filter(Boolean).join(' ')}
-      title={[READ[vol?.read] || 'No IVOL reading', row.tradable.basis === 'close' ? 'last close: IBKR sent no trade or usable quote' : null, when(quoted) ? `IBKR ${when(quoted)} PT` : null].filter(Boolean).join(' · ')}>
+    <header className={['analyst-options__part analyst-options__head', stance(row, single, marketDate)].filter(Boolean).join(' ')}
+      title={[READ[vol?.read] || 'No IVOL reading', row.tradable.basis === 'close' ? 'last close: IBKR sent no trade or usable quote' : null, when(quoted) ? `${row.tradable.basis === 'quote' && quoted === row.tradable.asOf ? `Price from ${row.tradable.source || 'the dashboard'}, not IBKR:` : 'IBKR'} ${when(quoted)} PT` : null].filter(Boolean).join(' · ')}>
       <span className="analyst-options__ticker">{row.symbol}</span>
     </header>
-    <Research row={row} single={single} />{!single && <Link row={row} />}<Readings symbol={row.symbol} vol={vol} volume={row.volume} /><Contracts row={row} />
+    <Research row={row} single={single} marketDate={marketDate} />{!single && <Link row={row} />}<Readings symbol={row.symbol} vol={vol} volume={row.volume} /><Contracts row={row} />
   </section>;
 }
 
@@ -272,19 +279,24 @@ function Example({ example, asOf }) {
   </section>;
 }
 
+/** A card needs a range printed for the review's own session (user-specified 2026-12-16), on the security or on what it follows. */
+const hasRange = (row, marketDate) => [row.own, row.underlying].some(read => read && read.date === marketDate);
+
 export default function AnalystOptionsReview({ board, messageId }) {
   // Since version 3 every name carries Hedgeye's own range, and the account's options dock beside the window.
   const single = board.version >= 3;
+  const shown = single ? board.rows.filter(row => hasRange(row, board.marketDate)) : board.rows;
   return <article data-message-id={messageId} className="analyst-options" aria-label="Options Review">
     {board.sections.map((section) => {
-      const rows = board.rows.filter(row => row.section === section.id);
+      const rows = shown.filter(row => row.section === section.id);
       if (!rows.length) return null;
       return <section key={section.id} aria-label={section.label}>
         <h2>{section.label}</h2>
-        <div className="analyst-options__cards">{rows.map(row => <Card key={row.symbol} row={row} single={single} />)}</div>
+        <div className="analyst-options__cards">{rows.map(row => <Card key={row.symbol} row={row} single={single} marketDate={board.marketDate} />)}</div>
         {board.example && rows.some(row => row.symbol === board.example.symbol) && <Example example={board.example} asOf={board.optionsAsOf || board.asOf} />}
       </section>;
     })}
+    {single && !shown.length && <p className="analyst-options__muted">No Risk Ranges for {day(board.marketDate) || 'this session'} yet.</p>}
     {single && <div className="analyst-prediction-report"><AnalystOptionsBook book={board.book} /></div>}
   </article>;
 }

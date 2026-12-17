@@ -19,7 +19,8 @@ const chain = (symbol, price, strike, call, put, changes = {}) => ({ symbol, sta
 const inputs = (changes = {}) => ({
   marketDate: '2026-12-10', asOf: '2026-12-10T18:55:00.000Z',
   riskRanges: { publishedAt: '2026-12-10T12:23:00.000Z', ranges: {
-    HYG: { lrr: 75.7, hrr: 76.29, trend: 'BEARISH', date: '2026-12-10' }, LQD: { lrr: 102.9, hrr: 104.3, trend: 'BULLISH', date: '2026-12-10' } } },
+    HYG: { lrr: 75.7, hrr: 76.29, trend: 'BEARISH', date: '2026-12-10' }, LQD: { lrr: 102.9, hrr: 104.3, trend: 'BULLISH', date: '2026-12-10' },
+    UST30Y: { lrr: 5.18, hrr: 5.34, trend: 'BEARISH', date: '2026-12-10' }, 'EUR/USD': { lrr: 1.07, hrr: 1.088, trend: 'BEARISH', date: '2026-12-10' } } },
   cryptoQuant: { date: '2026-12-10', data: { cryptos: { BTC: { buyTrade: 44007, sellTrade: 50123, trend: 'BEARISH' } },
     stocks: { IBIT: { buyTrade: 23.15, sellTrade: 29.06, trend: 'BEARISH' } } } },
   etfPro: new Map([['TLT', { lrr: 79.8, hrr: 82.28, asOf: '2026-12-06', side: 'Long' }], ['FXE', { lrr: 98, hrr: 101, asOf: '2026-12-06', side: 'Short' }]]),
@@ -64,11 +65,75 @@ test('the range and Trend are the ones Hedgeye prints on the security, from whic
   const board = buildOptionsBoard(inputs());
   assert.equal(board.version, 3);
   // ETF Pro prints a position: Long is a bullish Trend, Short a bearish one.
-  assert.deepEqual(rowOf(board, 'TLT').own, { low: 79.8, high: 82.28, trend: 'BULLISH', date: '2026-12-06', product: 'etf-pro', ticker: 'TLT', position: 'Long' });
+  assert.deepEqual(rowOf(board, 'TLT').own, { low: 79.8, high: 82.28, trend: 'BULLISH', date: '2026-12-06', product: 'etf-pro', ticker: 'TLT', position: 'Long',
+    trendDate: '2026-12-10', trendProduct: 'risk-ranges', trendVia: 'UST 30Y Yield' });
   assert.equal(rowOf(board, 'FXE').own.trend, 'BEARISH');
   assert.deepEqual(rowOf(board, 'HYG').own, { low: 75.7, high: 76.29, trend: 'BEARISH', date: '2026-12-10', product: 'risk-ranges', ticker: 'HYG' });
   assert.deepEqual([rowOf(board, 'IBIT').own.low, rowOf(board, 'IBIT').own.product], [23.15, 'crypto-quant']);
   assert.equal(board.sources.etfPro, '2026-12-06');
+});
+
+test('a newer Portfolio Solutions listing gives the Trend its date; the range keeps its own', () => {
+  const listed = (trend) => ({ bySymbol: { TLT: { products: { 'portfolio-solutions': { status: 'available',
+    fields: { trend: { value: 'BULLISH', marketDate: '2026-12-10', matchType: 'direct', ...trend } } } } } } });
+  const own = (trend) => rowOf(buildOptionsBoard(inputs({ securityIntelligence: listed(trend) })), 'TLT').own;
+  assert.deepEqual([own().trend, own().trendDate, own().trendProduct, own().date], ['BULLISH', '2026-12-10', 'portfolio-solutions', '2026-12-06']);
+  for (const unusable of [{ marketDate: '2026-12-05' }, { marketDate: '2026-12-11' }, { matchType: 'alias' }, { value: null }]) {
+    assert.equal(own(unusable).trendProduct, 'risk-ranges');
+  }
+});
+
+test('without its own range today a security carries today\'s range on what it follows, in that instrument\'s prices', () => {
+  const given = (changes = {}) => {
+    const value = inputs({ quotes: { UST30Y: { price: 5.24, timestamp: '2026-12-10T18:50:00Z' }, 'EURUSD=X': { price: 99, timestamp: '2026-12-10T18:50:00Z' } }, ...changes });
+    value.riskRanges.ranges.UST30Y = { lrr: 5.18, hrr: 5.34, trend: 'BEARISH', date: '2026-12-10' };
+    value.riskRanges.ranges['EUR/USD'] = { lrr: 1.07, hrr: 1.088, trend: 'BEARISH', date: '2026-12-10' };
+    return value;
+  };
+  const board = buildOptionsBoard(given());
+  const tlt = rowOf(board, 'TLT');
+  assert.deepEqual(tlt.underlying, { ticker: 'UST30Y', label: 'UST 30Y Yield', low: 5.18, high: 5.34, trend: 'BEARISH', date: '2026-12-10', product: 'risk-ranges',
+    price: 5.24, priceAsOf: '2026-12-10T18:50:00Z', decimals: 2, unit: '%', inverse: true });
+  // A bearish yield is a bullish Trend for the fund; the fund's own old range is left as printed.
+  assert.deepEqual([tlt.own.trend, tlt.own.trendDate, tlt.own.trendVia, tlt.own.low, tlt.own.date], ['BULLISH', '2026-12-10', 'UST 30Y Yield', 79.8, '2026-12-06']);
+  // A price in another unit is withheld, never placed on the range.
+  assert.equal(rowOf(board, 'FXE').underlying.price, null);
+  assert.equal(rowOf(board, 'HYG').underlying, undefined);
+  // Yesterday's close is a price before the open and an old one after it.
+  const close = { quotes: { UST30Y: { price: 5.24, timestamp: '2026-12-09T21:00:00Z' } } };
+  assert.equal(rowOf(buildOptionsBoard(given(close)), 'TLT').underlying.price, null);
+  assert.equal(rowOf(buildOptionsBoard(given({ ...close, asOf: '2026-12-10T13:00:00Z' })), 'TLT').underlying.price, 5.24);
+  // A Trend printed on the fund the same day stands; yesterday's underlying range does not.
+  const listed = { bySymbol: { TLT: { products: { 'portfolio-solutions': { status: 'available', fields: { trend: { value: 'BULLISH', marketDate: '2026-12-10', matchType: 'direct' } } } } } } };
+  assert.equal(rowOf(buildOptionsBoard(given({ securityIntelligence: listed })), 'TLT').own.trendProduct, 'portfolio-solutions');
+  const old = given();
+  old.riskRanges.ranges.UST30Y.date = '2026-12-09';
+  assert.equal(rowOf(buildOptionsBoard(old), 'TLT'), undefined);
+});
+
+test('a name IBKR did not price takes the dashboard quote for its range, never for its options', () => {
+  const at = '2026-12-10T21:00:00Z';
+  const priced = (quote) => rowOf(buildOptionsBoard(inputs({ chains: null, asOf: '2026-12-10T22:00:00Z', quotes: { HYG: quote } })), 'HYG');
+  assert.deepEqual(priced({ price: '76.08', timestamp: at, source: 'yahoo' }).tradable,
+    { symbol: 'HYG', price: 76.08, basis: 'quote', asOf: at, dataType: null, source: 'yahoo' });
+  assert.equal(priced({ price: 76.08, timestamp: at }).option.terms[0].call, null);
+  // Yesterday's price, or one from another instrument, is withheld and the card stays.
+  assert.equal(priced({ price: 76.08, timestamp: '2026-12-09T21:00:00Z' }).tradable.price, null);
+  assert.equal(priced({ price: 760, timestamp: at }).tradable.price, null);
+  // IBKR's own price comes first.
+  assert.equal(rowOf(buildOptionsBoard(inputs({ quotes: { TLT: { price: 81, timestamp: at } } })), 'TLT').tradable.price, 81.45);
+});
+
+test('a name with no range printed today has no card and is never asked about', async () => {
+  const base = inputs();
+  base.etfPro.set('XLK', { lrr: 148, hrr: 167, asOf: '2026-12-06', side: 'Short' });
+  assert.deepEqual(buildOptionsBoard(base).rows.map((row) => row.symbol).sort(), ['FXE', 'HYG', 'IBIT', 'LQD', 'TLT']);
+  const asked = [];
+  const board = await createOptionsBoardLoader({ loadRiskRanges: async () => base.riskRanges, loadCryptoQuant: async () => base.cryptoQuant,
+    loadEtfPro: async () => base.etfPro, marketDateFor: () => '2026-12-11',
+    loadOptionChains: async ({ symbols }) => { asked.push(...symbols); return base.chains; } })({ now: new Date('2026-12-11T10:00:00Z') });
+  // Before the morning's Risk Ranges arrive, yesterday's do not stand in.
+  assert.deepEqual([board.rows, asked], [[], []]);
 });
 
 test('a name its product stopped listing leaves the board, and so does a range from another instrument', () => {
@@ -175,6 +240,7 @@ test('the loader reports each input and marks option chains failed when IBKR quo
   const loaders = { loadRiskRanges: async () => base.riskRanges, loadCryptoQuant: async () => base.cryptoQuant,
     loadHedgai: async () => base.hedgai, loadSecurityIntelligence: async () => { throw new Error('down'); },
     loadPublishedStatements: async () => null, loadEtfPro: async () => base.etfPro, loadVolumeHistory: async () => base.volumeHistory,
+    loadQuotes: async (symbols) => { assert.deepEqual(symbols.filter((symbol) => !['TLT', 'FXE'].includes(symbol)), ['HYG', 'LQD', 'IBIT', 'UST30Y', 'EURUSD=X']); return { UST30Y: { price: 5.24 } }; },
     loadPortfolio: async () => ({ holdings: [], accountSummary: { netLiquidation: 200000 } }), marketDateFor: () => '2026-12-10' };
   const now = new Date('2026-12-10T18:55:00Z');
   const ready = await createOptionsBoardLoader({ ...loaders, loadOptionChains: async ({ symbols }) => {
@@ -182,7 +248,7 @@ test('the loader reports each input and marks option chains failed when IBKR quo
     return base.chains;
   } })({ now });
   assert.deepEqual(ready.sourceStatus, { riskRanges: 'ready', cryptoQuant: 'ready', etfPro: 'ready', hedgai: 'ready', securityIntelligence: 'failed',
-    optionPositions: 'ready', volume: 'ready', optionChains: 'ready' });
+    optionPositions: 'ready', volume: 'ready', quotes: 'ready', optionChains: 'ready' });
   assert.deepEqual([ready.book.netLiquidation, ready.book.lines], [200000, []]);
   assert.equal(ready.sources.optionChains, '2026-12-10T18:54:30Z');
   const down = await createOptionsBoardLoader({ ...loaders, loadEtfPro: async () => new Map(), loadPortfolio: async () => ({ empty: true }),
@@ -194,20 +260,20 @@ test('the loader reports each input and marks option chains failed when IBKR quo
   assert.equal(rowOf(down, 'HYG').own.trend, 'BEARISH');
 });
 
-test('a long list is read twenty names at a time, and a failed batch costs only its own names', async () => {
+test('the list is read eighty names at a time, and a failed batch costs only its own names', async () => {
   const base = inputs();
-  const tickers = Array.from({ length: 45 }, (_, index) => `A${String.fromCharCode(65 + Math.floor(index / 26), 65 + (index % 26))}`);
+  const tickers = Array.from({ length: 170 }, (_, index) => `A${String.fromCharCode(65 + Math.floor(index / 26), 65 + (index % 26))}`);
   const asked = [];
   const board = await createOptionsBoardLoader({ loadRiskRanges: async () => base.riskRanges, loadCryptoQuant: async () => null, loadHedgai: async () => null,
     loadSecurityIntelligence: async () => null, loadPublishedStatements: async () => null, loadPortfolio: async () => null, marketDateFor: () => '2026-12-10',
-    loadEtfPro: async () => new Map(tickers.map((ticker) => [ticker, { lrr: 80, hrr: 90, asOf: '2026-12-06', side: 'Long' }])),
+    loadEtfPro: async () => new Map(tickers.map((ticker) => [ticker, { lrr: 80, hrr: 90, asOf: '2026-12-10', side: 'Long' }])),
     loadOptionChains: async ({ symbols }) => {
       asked.push(symbols.length);
       if (asked.length === 2) throw new Error('timed out');
       return { ok: true, asOf: '2026-12-10T18:54:30Z', rows: symbols.map((symbol) => chain(symbol, symbol.length === 3 && symbol.startsWith('A') ? 85 : 76, 85, [1, 1.1, 0.2], [1, 1.1, 0.2])) };
     } })({ now: new Date('2026-12-10T18:55:00Z') });
-  assert.deepEqual(asked, [20, 20, 7]);
-  assert.equal(board.rows.filter((row) => row.option.status === 'ready').length >= 25, true);
-  assert.equal(board.rows.filter((row) => row.option.reason === 'IBKR option chains unavailable').length, 20);
+  assert.deepEqual(asked, [80, 80, 12]);
+  assert.equal(board.rows.filter((row) => row.option.status === 'ready').length >= 85, true);
+  assert.equal(board.rows.filter((row) => row.option.reason === 'IBKR option chains unavailable').length, 80);
   assert.equal(board.sourceStatus.optionChains, 'ready');
 });

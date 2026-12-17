@@ -200,9 +200,36 @@ function usEquityCloseMinutes(dateKey) {
   return isUsEquityEarlyCloseDateKey(dateKey) ? US_EQUITY_EARLY_CLOSE_MINUTES : US_EQUITY_REGULAR_CLOSE_MINUTES;
 }
 
+// Exchanges have traded overnight, 21:00-04:00 New York time, since the evening
+// of 6 December 2026. The session belongs to the trading date it runs into, so
+// there is none on the evening before a holiday and there is one on the
+// evening of a holiday (and on Sunday) when the next day trades.
+const US_EQUITY_FIRST_OVERNIGHT_DATE = '2026-12-07';
+const US_EQUITY_PRE_MARKET_OPEN_MINUTES = 4 * 60;
+// IBKR dates fills from 20:00 the evening before as the next trading date, an
+// hour before the exchanges' own overnight open.
+const US_EQUITY_TRADE_DATE_ROLL_MINUTES = 20 * 60;
+
+function hasUsEquityOvernightSession(dateKey) {
+  return isTradingDateKey(dateKey) && dateKey >= US_EQUITY_FIRST_OVERNIGHT_DATE;
+}
+
+// The New York date and minute at which a session's closing holdings can first
+// change. Closes before overnight trading began keep the 04:00 pre-market open,
+// so comparisons already saved against them still hold.
+function usEquityHoldingsFrozenUntil(sessionDateKey) {
+  const next = nextTradingDateKey(sessionDateKey);
+  if (!next) return null;
+  return hasUsEquityOvernightSession(next)
+    ? { date: addCalendarDays(next, -1), minutes: US_EQUITY_TRADE_DATE_ROLL_MINUTES }
+    : { date: next, minutes: US_EQUITY_PRE_MARKET_OPEN_MINUTES };
+}
+
 module.exports = {
   US_EQUITY_EARLY_CLOSE_MINUTES,
+  US_EQUITY_PRE_MARKET_OPEN_MINUTES,
   US_EQUITY_REGULAR_CLOSE_MINUTES,
+  US_EQUITY_TRADE_DATE_ROLL_MINUTES,
   UTC_DAY_MS,
   addCalendarDays,
   classifyUsEquityClosedDateKey,
@@ -210,10 +237,12 @@ module.exports = {
   dateKeyToUtcDate,
   easterSundayDateKey,
   getUsEquityHoliday,
+  hasUsEquityOvernightSession,
   isTradingDateKey,
   isUsEquityEarlyCloseDateKey,
   nextTradingDateKey,
   previousTradingDateKey,
   usEquityCloseMinutes,
+  usEquityHoldingsFrozenUntil,
   usEquityMarketHolidays,
 };

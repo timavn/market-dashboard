@@ -78,7 +78,7 @@ class OptionsReviewSourcesTests(unittest.TestCase):
         self.assertEqual(items["risk-ranges"]["publishedAt"], "2026-12-10T12:23:00.000Z")
         self.assertEqual(items["optionChains"]["publishedAt"], "2026-12-10T18:54:30Z")
 
-    def test_a_current_board_lists_etf_pro_and_positions_without_benchmark_prices(self):
+    def test_a_saved_board_without_benchmark_prices_does_not_list_them(self):
         data = board(version=3)
         data["sourceStatus"].pop("quotes")
         data["sourceStatus"].update(etfPro="ready", optionPositions="ready")
@@ -97,7 +97,7 @@ class OptionsReviewSourcesTests(unittest.TestCase):
 
     def test_running_review_shows_board_inputs_checking(self):
         items = self.project({}, {}, state="running")
-        self.assertEqual(len(items), 8)
+        self.assertEqual(len(items), 9)
         self.assertTrue(all(item["status"] == "checking" for item in items.values()))
 
 

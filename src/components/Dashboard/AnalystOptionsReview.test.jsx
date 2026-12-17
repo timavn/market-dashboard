@@ -170,12 +170,16 @@ test('a board without an example draws the tables alone', () => {
 
 // Version 3: every name carries Hedgeye's own range, and the account's options come with the board.
 const current = () => {
-  const value = board({ version: 3, book: { asOf: '2026-12-15T23:40:09Z', netLiquidation: 200000, availableFunds: 107560, unread: 0,
+  const value = board({ version: 3, marketDate: '2026-12-15', book: { asOf: '2026-12-15T23:40:09Z', netLiquidation: 200000, availableFunds: 107560, unread: 0,
     lines: [{ symbol: 'QQQ', expiry: '2027-01-29', right: 'put', strike: 655, contracts: 3, direction: 'SHORT', avg: 31.47, mark: 33.4, cost: 9439.97, value: 10020, pnl: 580.03, pct: 4.72 }],
     total: { cost: 9439.97, value: 10020, pnl: 580.03, pct: 4.72 } } });
   const [uup, tlt, bsol] = value.rows;
   Object.assign(uup, { trade: { ...uup.trade, ticker: 'USD' }, own: { low: 29.75, high: 30.45, trend: 'BULLISH', date: '2026-12-13', product: 'etf-pro', ticker: 'UUP', position: 'Long' } });
   Object.assign(tlt, { own: { low: 79.8, high: 82.28, trend: 'BULLISH', date: '2026-12-13', product: 'etf-pro', ticker: 'TLT', position: 'Long' } });
+  Object.assign(uup, { underlying: { ticker: 'DXY', label: 'US Dollar Index', low: 105, high: 106, trend: 'BULLISH', date: '2026-12-15', product: 'risk-ranges',
+    price: 105.5, decimals: 2, unit: '', inverse: false } });
+  Object.assign(tlt, { underlying: { ticker: 'UST30Y', label: 'UST 30Y Yield', low: 5.18, high: 5.34, trend: 'BEARISH', date: '2026-12-15', product: 'risk-ranges',
+    price: 5.24, decimals: 2, unit: '%', inverse: true } });
   Object.assign(bsol, { own: null });
   return value;
 };
@@ -187,14 +191,14 @@ test('a current card has one column: Hedgeye\'s own range and Trend, with Tick a
   expect(trade).toHaveTextContent(/^TradeBullishvia US Dollar Index · Dec 07$/);
   expect(trend).toHaveTextContent(/^TrendBullishETF Pro · Dec 13$/);
   expect(within(trend).getByTitle('ETF Pro: UUP Long · Dec 13')).toBeInTheDocument();
-  expect(within(range).getByRole('img')).toHaveAccessibleName('Price 30.19 · Risk Range 29.75–30.45 · 63%');
-  expect(range).toHaveTextContent(/ETF Pro · Dec 13$/);
+  // Sunday's range is not Tuesday's: the bar is today's range on the dollar, and the old one is only on hover.
+  expect(within(range).getByRole('img')).toHaveAccessibleName('Price 105.50 · Risk Range 105.00–106.00 · 50%');
+  expect(range).toHaveTextContent(/US Dollar Index · Dec 15$/);
+  expect(within(card('UUP')).getByTitle(/No range on UUP itself today; old: 29\.75–30\.45 · ETF Pro · Dec 13$/)).toBeInTheDocument();
   const [tltTick, tltTrade] = research('TLT');
   expect(tltTick).toHaveTextContent(/^TickBullishvia PFIX · Dec 09$/);
   expect(tltTrade).toHaveTextContent(/^TradeBearishvia UST 30Y Yield · Nov 16$/);
-  // A name Hedgeye stopped listing reads N/A, and says why on hover.
-  expect(research('BSOL').map(line => line.textContent)).toEqual(['TickN/A', 'TradeN/A', 'TrendN/A', 'Risk RangeN/A']);
-  expect(within(card('BSOL')).getByTitle('Hedgeye lists no range on BSOL now')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'BSOL' })).toBeNull();
   expect(screen.getByRole('article')).not.toHaveTextContent(/implied$|Estimated|Correlation/);
 });
 
@@ -242,7 +246,7 @@ test('Trade and Trend alone shade the top bar', () => {
     const uup = value.rows[0];
     uup.trade = trade && { ...uup.trade, direction: trade };
     uup.proxy = { trade };
-    uup.own = trend && { ...uup.own, trend };
+    uup.own = { ...uup.own, trend };
     uup.volatility = { ...uup.volatility, read: 'expensive' };
     const { unmount } = render(<AnalystOptionsReview board={value} />);
     const { className } = within(card('UUP')).getByTitle(/^Options expensive/);
@@ -252,4 +256,35 @@ test('Trade and Trend alone shade the top bar', () => {
   expect([shade('BULLISH', 'BULLISH'), shade('BEARISH', 'BEARISH'), shade('BULLISH', 'BEARISH'), shade('NEUTRAL', 'BULLISH'),
     shade(null, 'BEARISH'), shade('BULLISH', null), shade(null, null)]).toEqual(
     ['is-bullish', 'is-bearish', 'white', 'white', 'is-bearish', 'is-bullish', 'white']);
+});
+
+test('a range from the review\'s own day is drawn, and a newer Trend names its product and date', () => {
+  const value = current();
+  Object.assign(value.rows[0].own, { date: '2026-12-15', product: 'risk-ranges' });
+  Object.assign(value.rows[1].own, { trendDate: '2026-12-15', trendProduct: 'portfolio-solutions' });
+  render(<AnalystOptionsReview board={value} />);
+  expect(within(research('UUP')[3]).getByRole('img')).toHaveAccessibleName('Price 30.19 · Risk Range 29.75–30.45 · 63%');
+  expect(research('TLT')[2]).toHaveTextContent(/^TrendBullishPortfolio Solutions · Dec 15$/);
+});
+
+test('a Trend from what the security follows names it, with the published word on hover', () => {
+  const value = current();
+  Object.assign(value.rows[1].own, { trendDate: '2026-12-15', trendProduct: 'risk-ranges', trendVia: 'UST 30Y Yield' });
+  render(<AnalystOptionsReview board={value} />);
+  const [, , trend, range] = research('TLT');
+  expect(within(range).getByRole('img')).toHaveAccessibleName('Price 5.24% · Risk Range 5.18%–5.34% · 38%');
+  expect(range).toHaveTextContent(/UST 30Y Yield \(moves opposite\) · Dec 15$/);
+  expect(trend).toHaveTextContent(/^TrendBullishvia UST 30Y Yield · Dec 15$/);
+  expect(within(trend).getByTitle('Risk Ranges: UST 30Y Yield Bearish · Dec 15')).toBeInTheDocument();
+});
+
+test('a name with no range printed for the session has no card, and a board of them says so', () => {
+  const value = current();
+  value.rows[0].underlying.date = '2026-12-14';
+  const { rerender } = render(<AnalystOptionsReview board={value} />);
+  expect(screen.queryByRole('region', { name: 'UUP' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Currencies' })).toBeNull();
+  expect(card('TLT')).toBeInTheDocument();
+  rerender(<AnalystOptionsReview board={{ ...value, marketDate: '2026-12-16' }} />);
+  expect(screen.getByText('No Risk Ranges for Dec 16 yet.')).toBeInTheDocument();
 });

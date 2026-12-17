@@ -74,6 +74,6 @@ test('holdings show longs in green and shorts in red', async () => {
 
 test('a close that failed on the Gateway names the Gateway', () => {
   expect(closeProblem({ status: 'failed', reason: 'review_failed', errorCode: 'IBKR_GATEWAY_API_UNRESPONSIVE' })).toBe(
-    'Live holdings were never read: IB Gateway was not responding at every try from the 4:05pm ET capture until the 4:00am ET pre-market open.');
+    'Live holdings were never read: IB Gateway was not responding at every try from the 4:05pm ET capture until overnight trading opened at 8:00pm ET.');
   expect(closeProblem({ status: 'failed', reason: 'review_failed' })).toMatch(/usually IB Gateway was not responding/);
 });

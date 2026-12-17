@@ -10,8 +10,8 @@ async function runAnalystPortfolioClose({
   apiBase = process.env.MARKET_DASHBOARD_API_BASE || 'http://127.0.0.1:3001',
   fetchImpl = global.fetch, now = Date.now, sleep = pause, timeoutMs = 180_000,
 } = {}) {
-  // Holdings are frozen from a session's close until the next 4:00am ET
-  // pre-market open, so nights, weekends and holidays still capture that close.
+  // Holdings are frozen from a session's close until 8:00pm ET on the evening
+  // before the next trading day, so weekends and holidays still capture that close.
   const session = portfolioCaptureSession(new Date(now()));
   const { date } = session;
   const base = { date, timeZone: TIME_ZONE };

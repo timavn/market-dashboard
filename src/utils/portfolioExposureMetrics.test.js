@@ -89,6 +89,12 @@ describe('isUsEquitySessionActive', () => {
     expect(isUsEquitySessionActive(new Date('2026-06-09T01:30:00.000Z'))).toBe(false);
   });
 
+  it('counts the overnight session, so a moving account value is never kept as the close', () => {
+    expect(isUsEquitySessionActive(new Date('2026-12-16T01:30:00.000Z'))).toBe(false); // 20:30 ET pause
+    expect(isUsEquitySessionActive(new Date('2026-12-16T03:42:00.000Z'))).toBe(true); // 22:42 ET
+    expect(isUsEquitySessionActive(new Date('2026-12-19T03:42:00.000Z'))).toBe(false); // Friday night
+  });
+
   it('returns true during regular market hours', () => {
     expect(isUsEquitySessionActive(new Date('2026-06-09T15:00:00.000Z'))).toBe(true);
   });

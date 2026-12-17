@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "note": "Options Review (user-specified 2026-12-15): every security Hedgeye publishes a range on that has listed IBKR options, read afresh each run from Risk Ranges (daily), Crypto Quant's stocks (daily) and ETF Pro (weekly); a name in more than one takes its daily range. `riskRanges.notSecurities` are the Risk Ranges tickers that are an index, currency, yield or future. `published` names the few whose Trade or Tick Hedgeye states on an underlying or a related fund; every other name is read under its own ticker. `inverse` marks an ETF that moves opposite to that underlying.",
+  "note": "Options Review (user-specified 2026-12-15): every security Hedgeye publishes a range on that has listed IBKR options, read afresh each run from Risk Ranges (daily), Crypto Quant's stocks (daily) and ETF Pro (weekly); a name in more than one takes its daily range. `riskRanges.notSecurities` are the Risk Ranges tickers that are an index, currency, yield or future. `published` names the few whose Trade or Tick Hedgeye states on an underlying or a related fund; every other name is read under its own ticker. `inverse` marks an ETF that moves opposite to that underlying. `published.*.range` is the Risk Ranges instrument a security follows, drawn under that instrument's own name and prices when the security has no range of its own that day; its `inverse` marks a fund that moves opposite to it.",
   "option": {
     "terms": [
       {
@@ -94,6 +94,12 @@
       "trade": {
         "source": "published-trade",
         "ticker": "DXY"
+      },
+      "range": {
+        "ticker": "DXY",
+        "label": "US Dollar Index",
+        "priceSymbol": "DX-Y.NYB",
+        "decimals": 2
       }
     },
     "FXE": {
@@ -108,6 +114,12 @@
         "product": "hedgai-signals",
         "ticker": "ULE",
         "inverse": false
+      },
+      "range": {
+        "ticker": "EUR/USD",
+        "label": "EUR/USD",
+        "priceSymbol": "EURUSD=X",
+        "decimals": 3
       }
     },
     "TLT": {
@@ -122,6 +134,14 @@
       "tick": {
         "product": "hedgai-signals",
         "ticker": "PFIX",
+        "inverse": true
+      },
+      "range": {
+        "ticker": "UST30Y",
+        "label": "UST 30Y Yield",
+        "priceSymbol": "UST30Y",
+        "decimals": 2,
+        "unit": "%",
         "inverse": true
       }
     },
@@ -143,6 +163,12 @@
         "source": "published-trade",
         "ticker": "NDX",
         "proxy": "QQQ"
+      },
+      "range": {
+        "ticker": "COMPQ",
+        "label": "Nasdaq Composite",
+        "priceSymbol": "^IXIC",
+        "decimals": 0
       }
     },
     "IWM": {
@@ -153,6 +179,12 @@
         "source": "published-trade",
         "ticker": "RUT",
         "proxy": "IWM"
+      },
+      "range": {
+        "ticker": "RUT",
+        "label": "Russell 2000",
+        "priceSymbol": "^RUT",
+        "decimals": 0
       }
     },
     "SLV": {
@@ -162,6 +194,12 @@
       "trade": {
         "source": "published-trade",
         "reference": "SILVER"
+      },
+      "range": {
+        "ticker": "SILVER",
+        "label": "Silver",
+        "priceSymbol": "SI=F",
+        "decimals": 2
       }
     },
     "CPER": {
@@ -171,6 +209,12 @@
       "trade": {
         "source": "published-trade",
         "reference": "COPPER"
+      },
+      "range": {
+        "ticker": "COPPER",
+        "label": "Copper",
+        "priceSymbol": "HG=F",
+        "decimals": 2
       }
     },
     "PALL": {
@@ -198,6 +242,33 @@
       "trade": {
         "source": "published-trade",
         "ticker": "ETH"
+      }
+    },
+    "ZROZ": {
+      "range": {
+        "ticker": "UST30Y",
+        "label": "UST 30Y Yield",
+        "priceSymbol": "UST30Y",
+        "decimals": 2,
+        "unit": "%",
+        "inverse": true
+      }
+    },
+    "SPDN": {
+      "range": {
+        "ticker": "SPX",
+        "label": "S&P 500",
+        "priceSymbol": "^GSPC",
+        "decimals": 0,
+        "inverse": true
+      }
+    },
+    "EWJ": {
+      "range": {
+        "ticker": "NIKK",
+        "label": "Nikkei 225",
+        "priceSymbol": "^N225",
+        "decimals": 0
       }
     }
   }
