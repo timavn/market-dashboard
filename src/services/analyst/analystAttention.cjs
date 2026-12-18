@@ -167,8 +167,10 @@ function createAttentionWorkflow({ call: workspaceCall, request, now = () => new
             .map(position => symbolOf(position.symbol)).filter(symbol => SECURITY_SYMBOL.test(symbol)))];
           const records = held.length ? await securities(held).catch(() => ({})) : {};
           const { freshBook } = require('./attentionResearch.cjs');
-          const quantities = freshBook(context?.holdings, at) ? Object.fromEntries(held.map(symbol => [symbol, context.holdings.positions
-            .filter(position => position?.category !== 'event_contract' && symbolOf(position.symbol) === symbol).reduce((sum, position) => sum + position.quantity, 0)])) : null;
+          const { heldPositions } = require('./heldPositions.cjs');
+          // Shares only: buying a put near the top of a range is not adding to a Long.
+          const shares = heldPositions(context?.holdings?.positions);
+          const quantities = freshBook(context?.holdings, at) ? Object.fromEntries(held.map(symbol => [symbol, shares.get(symbol)?.quantity || 0])) : null;
           const riskRanges = await riskRangeWatch(at, held, quantities).catch(() => null);
           const scored = foldStanceEvents(book, context?.events || [], at).book;
           // A book that could not be read is folded from today's journal alone; the

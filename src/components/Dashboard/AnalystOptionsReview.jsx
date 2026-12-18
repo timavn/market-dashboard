@@ -72,7 +72,7 @@ function ownColumn({ symbol, benchmark, tick, trade, proxy, own, underlying, tra
   const current = own && own.date === marketDate;
   const [trendProduct, trendDate] = own?.trendDate ? [own.trendProduct, own.trendDate] : [own?.product, own?.date];
   const tradeOn = trade?.ticker === symbol ? symbol : benchmark.label;
-  const old = own && !current ? dated(`${fixed(own.low)}–${fixed(own.high)}`, productName(own.product), day(own.date)) : null;
+  const old = own?.date && !current ? dated(`${fixed(own.low)}–${fixed(own.high)}`, productName(own.product), day(own.date)) : null;
   // Without its own, today's range on what it follows, in that instrument's name and prices.
   const followed = !current && underlying?.date === marketDate ? underlying : null;
   return [{ name: symbol, instrument: true,
@@ -85,7 +85,7 @@ function ownColumn({ symbol, benchmark, tick, trade, proxy, own, underlying, tra
         own && (own.trendVia && underlying ? signalTitle(own.trendVia, underlying.trend, productName(trendProduct), trendDate) : own.trendDate ? signalTitle(symbol, own.trend, productName(trendProduct), trendDate) : own.position ? dated(`ETF Pro: ${symbol} ${own.position}`, day(own.date)) : signalTitle(symbol, own.trend, productName(own.product), own.date))]],
     range: current ? { low: own.low, high: own.high, price: tradable.price, decimals: 2, unit: '' } : followed,
     note: followed ? dated(`${followed.label}${followed.inverse ? ' (moves opposite)' : ''}`, day(followed.date)) : own && dated(productName(own.product), day(own.date)),
-    title: followed ? `${productName(followed.product)} on ${followed.label}, in its own prices. No range on ${symbol} itself today; old: ${old}` : own ? undefined : `Hedgeye lists no range on ${symbol} now` }];
+    title: followed ? `${productName(followed.product)} on ${followed.label}, in its own prices. No range on ${symbol} itself${old ? ` today; old: ${old}` : ''}` : own ? undefined : `Hedgeye lists no range on ${symbol} now` }];
 }
 
 /**
@@ -130,6 +130,23 @@ function stance(row, single, marketDate) {
   const published = [trade, trend].filter(direction => WORD[direction]);
   if (!published.length || published.some(direction => direction !== published[0])) return '';
   return { BULLISH: 'is-bullish', BEARISH: 'is-bearish' }[published[0]] || '';
+}
+
+/**
+ * A prime setup, ringed in blue (user-specified 2026-12-17): Trade and Trend both published and agreeing, price in that
+ * side's third of today's Risk Range (bottom for bullish, top for bearish), and decelerating volume: the latest session
+ * under its 30-day average, as on the Predictive Markets board. Tick never counts; a price outside the range is not in its
+ * third. Where the range is on something that moves opposite (a yield for TLT), its top is the security's low end.
+ */
+function primeSetup(row, single, marketDate) {
+  if (!single) return null;
+  const [{ range, signals: [, [trade], [trend]] }] = ownColumn(row, marketDate);
+  if (trade !== trend || !['BULLISH', 'BEARISH'].includes(trend) || !(row.volume?.d30 < 0) || !isNum(row.volume.d30)) return null;
+  if (!range || ![range.low, range.high, range.price].every(isNum) || range.high <= range.low) return null;
+  const position = (range.price - range.low) / (range.high - range.low);
+  const own = range.inverse ? 1 - position : position;
+  if (own < 0 || own > 1) return null;
+  return trend === 'BULLISH' ? (own <= 1 / 3 ? 'long' : null) : own >= 2 / 3 ? 'short' : null;
 }
 
 /** Tick, Trade, Trend and Risk Range. */
@@ -231,9 +248,11 @@ function Contracts({ row }) {
 function Card({ row, single, marketDate }) {
   const vol = isNum(row.volatility?.premiumPct) ? row.volatility : null;
   const quoted = row.option.terms.map(term => term.call?.asOf || term.put?.asOf).find(Boolean) || row.tradable.asOf;
-  return <section className="analyst-options__card" aria-label={row.symbol}>
+  const prime = primeSetup(row, single, marketDate);
+  return <section className={`analyst-options__card${prime ? ' is-prime' : ''}`} aria-label={row.symbol}>
     <header className={['analyst-options__part analyst-options__head', stance(row, single, marketDate)].filter(Boolean).join(' ')}
-      title={[READ[vol?.read] || 'No IVOL reading', row.tradable.basis === 'close' ? 'last close: IBKR sent no trade or usable quote' : null, when(quoted) ? `${row.tradable.basis === 'quote' && quoted === row.tradable.asOf ? `Price from ${row.tradable.source || 'the dashboard'}, not IBKR:` : 'IBKR'} ${when(quoted)} PT` : null].filter(Boolean).join(' · ')}>
+      title={[READ[vol?.read] || 'No IVOL reading', row.tradable.basis === 'close' ? 'last close: IBKR sent no trade or usable quote' : null, when(quoted) ? `${row.tradable.basis === 'quote' && quoted === row.tradable.asOf ? `Price from ${row.tradable.source || 'the dashboard'}, not IBKR:` : 'IBKR'} ${when(quoted)} PT` : null,
+        prime ? `Prime ${prime}: Trade and Trend ${prime === 'long' ? 'bullish, bottom' : 'bearish, top'} third of the range, volume under its 30-day average` : null].filter(Boolean).join(' · ')}>
       <span className="analyst-options__ticker">{row.symbol}</span>
     </header>
     <Research row={row} single={single} marketDate={marketDate} />{!single && <Link row={row} />}<Readings symbol={row.symbol} vol={vol} volume={row.volume} /><Contracts row={row} />

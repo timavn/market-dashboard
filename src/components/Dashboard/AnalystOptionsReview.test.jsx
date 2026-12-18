@@ -288,3 +288,27 @@ test('a name with no range printed for the session has no card, and a board of t
   rerender(<AnalystOptionsReview board={{ ...value, marketDate: '2026-12-16' }} />);
   expect(screen.getByText('No Risk Ranges for Dec 16 yet.')).toBeInTheDocument();
 });
+
+test('a blue border marks agreeing Trade and Trend at the right end of the range on decelerating volume', () => {
+  const prime = (trade, trend, price, d30, changes = {}, tick = 'BULLISH') => {
+    const value = current();
+    const uup = value.rows[0];
+    Object.assign(uup, { trade: { ...uup.trade, direction: trade }, proxy: { trade }, tick: { ...uup.tick, direction: tick },
+      own: { ...uup.own, trend, date: '2026-12-14' }, underlying: { ...uup.underlying, low: 100, high: 130, price, inverse: false, ...changes },
+      volume: { date: '2026-12-15', volume: 1200000, d1: 5, d15: 5, d30, d90: 5 } });
+    const { unmount } = render(<AnalystOptionsReview board={value} />);
+    const ringed = card('UUP').classList.contains('is-prime');
+    unmount();
+    return ringed;
+  };
+  expect(prime('BULLISH', 'BULLISH', 109, -5)).toBe(true);
+  expect(prime('BEARISH', 'BEARISH', 121, -5)).toBe(true);
+  // Tick never counts.
+  expect(prime('BULLISH', 'BULLISH', 109, -5, {}, 'BEARISH')).toBe(true);
+  expect([prime('BULLISH', 'BULLISH', 111, -5), prime('BEARISH', 'BEARISH', 119, -5), prime('BULLISH', 'BULLISH', 121, -5),
+    prime('BULLISH', 'BULLISH', 99, -5), prime('BULLISH', 'BULLISH', 109, 5), prime('BULLISH', 'BULLISH', 109, null),
+    prime('BEARISH', 'BULLISH', 109, -5), prime('NEUTRAL', 'NEUTRAL', 109, -5), prime(null, 'BULLISH', 109, -5),
+    prime('BULLISH', 'BULLISH', null, -5)]).toEqual(Array(10).fill(false));
+  // A yield's top is the bond fund's low end.
+  expect([prime('BULLISH', 'BULLISH', 128, -5, { inverse: true }), prime('BULLISH', 'BULLISH', 102, -5, { inverse: true })]).toEqual([true, false]);
+});

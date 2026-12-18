@@ -259,3 +259,80 @@ test('an RTA "Sell Signal" whose own headline says SHORTING is a Short, whicheve
     assert.deepEqual([book.tickers.ODFL['real-time-alert'].action, book.history.ODFL.map(call => call.stance)], ['SHORT', ['SHORT']]);
   }
 });
+
+// The NVDA card of 2026-12-17: a Signal Strength removal from Oct 13 stood as the whole reason while that morning's
+// Risk Ranges sheet printed NVDA Bearish.
+const DEC17 = new Date('2026-12-17T16:30:00Z');
+const NVDA_LEDGER = [['2026-09-14', 'removed'], ['2026-09-24', 'added'], ['2026-10-13', 'removed']]
+  .map(([date, kind]) => ledger('NVDA', 'signal-strength', `signal_strength_${kind}`, `data.${kind}[0]`, 'NVDA', date));
+const riskRange = (value, date = '2026-12-17') => ({
+  decision: { trend: { status: 'available', value, sourceId: 'risk-ranges', sourceLabel: 'Risk Ranges', sourceDate: date, publishedAt: `${date}T12:45:52Z` }, trade: { status: 'unavailable', value: null } },
+  directReferences: [{ productId: 'risk-ranges', productLabel: 'Risk Ranges', kind: 'primary_risk_range', matchType: 'direct', qualityStatus: 'indexed', marketDate: date, publishedAt: `${date}T12:45:52Z`,
+    sourceUrl: `/api/hedgeye/screenshot/${date}/content?type=risk-ranges`, sourceMessageId: '1a2840ab5734414e', excerpt: `Trend ${value}` }],
+});
+function nvda(position, security, now = DEC17) {
+  const { book } = foldStanceEvents(undefined, NVDA_LEDGER, now);
+  const context = { ...verified([{ symbol: 'NVDA', ...position }], book), marketDate: now.toISOString().slice(0, 10) };
+  context.research = { scanComplete: true, bySymbol: security ? { NVDA: security } : {} };
+  context.holdings.asOf = new Date(now.getTime() - 5000).toISOString();
+  return evaluateResearchAttention(context, now).findings.filter(item => item.symbol === 'NVDA');
+}
+const PUT = { quantity: 1, category: 'other', secType: 'OPT', right: 'P', contract: 'NVDA  270319P00120000' };
+
+test('a newer bearish Risk Range leads an old Signal Strength removal, dates the card and is its first source', () => {
+  const [card, ...others] = nvda({ quantity: 10 }, riskRange('BEARISH'));
+  assert.equal(others.length, 0);
+  assert.equal(card.severity, 'action-required');
+  assert.deepEqual(card.presentation.stance.calls.map(call => [call.product, call.action, call.date, call.bias]), [
+    ['Risk Ranges', 'TREND', '2026-12-17', 'BEARISH'], ['Signal Strength', 'REMOVE', '2026-10-13', 'NEUTRAL'], ['Signal Strength', 'LONG', '2026-09-24', 'BULLISH']]);
+  assert.equal(card.publicationTime, '2026-12-17T12:45:52.000Z');
+  assert.deepEqual([card.presentation.sourceLinks[0].label, card.presentation.sourceLinks[0].citation.sourceMessageId], ['Risk Ranges', '1a2840ab5734414e']);
+  // The same reading printed again the next morning is not a new alert; a changed one is.
+  const next = new Date('2026-12-18T16:30:00Z');
+  assert.equal(nvda({ quantity: 10 }, riskRange('BEARISH', '2026-12-18'), next)[0].fingerprint, card.fingerprint);
+  assert.notEqual(nvda({ quantity: 10 }, riskRange('NEUTRAL'))[0].fingerprint, card.fingerprint);
+});
+
+test('a newer reading that backs the held side outranks an old removal; an older one does not', () => {
+  assert.deepEqual(nvda({ quantity: 10 }, riskRange('BULLISH')), []);
+  const [card] = nvda({ quantity: 10 }, riskRange('BULLISH', '2026-10-01'));
+  assert.equal(card.presentation.stance.calls[0].action, 'REMOVE');
+  // With no reading at all the removal still stands by itself.
+  assert.equal(nvda({ quantity: 10 }, null)[0].severity, 'action-required');
+});
+
+test('a dated reading no longer decision-grade is shown but never clears or drives an alert', () => {
+  const early = { decision: {}, directReferences: [], lastVerifiedDecision: { trade: { status: 'historical', value: 'BULLISH', sourceId: 'early-look', sourceLabel: 'Early Look', sourceDate: '2026-12-02', publishedAt: '2026-12-02T12:49:00Z' } } };
+  const [card] = nvda({ quantity: 10 }, early);
+  assert.deepEqual(card.presentation.stance.calls[0], { product: 'Early Look', action: 'TRADE', date: '2026-12-02', bias: 'BULLISH' });
+  assert.equal(card.publicationTime.slice(0, 10), '2026-10-13');
+});
+
+test('a newer Trend never clears a Sell-SOME or a name still listed the other way', () => {
+  const now = DEC17;
+  const { book } = foldStanceEvents(undefined, [alert('NVDA', 'SELL-SOME', 'Real-Time Alert: Sell-SOME Signal: NVDA -KM', '2026-12-15')], now);
+  const context = { ...verified([{ symbol: 'NVDA', quantity: 10 }], book), marketDate: '2026-12-17', research: { scanComplete: true, bySymbol: { NVDA: riskRange('BULLISH') } } };
+  context.holdings.asOf = new Date(now.getTime() - 5000).toISOString();
+  const [card] = evaluateResearchAttention(context, now).findings.filter(item => item.severity === 'action-required');
+  assert.deepEqual([card.action, card.presentation.stance.calls[0].product], ['trim', 'Risk Ranges']);
+});
+
+test('one long put is a bearish position, never Long 1 share', () => {
+  // Bearish Risk Range and a removed Long both agree with the put: nothing to raise.
+  assert.deepEqual(nvda(PUT, riskRange('BEARISH')), []);
+  assert.deepEqual(nvda({ ...PUT, right: null }, riskRange('BEARISH')), []);
+  // A long call on the same name is the Long that the removal and the Risk Range oppose, closed in contracts.
+  const [call] = nvda({ ...PUT, right: 'C', contract: 'NVDA  270319C00120000', quantity: 2 }, riskRange('BEARISH'));
+  assert.deepEqual(call.presentation.stance.current, { side: 'LONG', quantity: 2, weightPct: null, label: 'Long calls' });
+  assert.deepEqual(call.presentation.stance.order, { verb: 'SELL', quantity: 2, unit: 'contract', note: 'to close long' });
+  assert.equal(call.presentation.rows.find(item => item.label === 'Order').text, 'SELL 2 contracts');
+  assert.equal(call.quantity, 0);
+});
+
+test('stock decides the held side when options sit beside it, and two-way options take none', () => {
+  const { heldPositions } = require('./heldPositions.cjs');
+  const held = (...positions) => heldPositions(positions.map(position => ({ symbol: 'NVDA', ...position }))).get('NVDA');
+  assert.deepEqual(held({ quantity: 10, category: 'other', secType: 'STK' }, PUT), { quantity: 10, option: null });
+  assert.equal(held(PUT, { ...PUT, quantity: 1, right: 'C' }).option.side, null);
+  assert.deepEqual(held({ ...PUT, quantity: -2 }).option, { side: 'LONG', contracts: 2, label: 'Short puts', closeVerb: 'BUY' });
+});

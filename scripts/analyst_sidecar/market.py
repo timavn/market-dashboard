@@ -1349,6 +1349,9 @@ class IbkrReader:
                 "localSymbol": row.get("localSymbol"), "conId": row.get("conId"),
                 "quantity": quantity,
                 "currency": row.get("currency"),
+                # What an option is decides which way the position points.
+                "secType": row.get("secType"), "contractRight": row.get("right"),
+                "contractStrike": row.get("strike"), "contractExpiration": row.get("lastTradeDateOrContractMonth"),
                 "instrumentCategory": _position_instrument_category(
                     str(row.get("secType") or "").upper(),
                     str(row.get("exchange") or "").upper(),

@@ -95,6 +95,9 @@ describe('multi-region server instrument configuration', () => {
   it.each([
     ['XLF', 'XLF', 'ETF'],
     ['VNQ', 'VNQ', 'ETF'],
+    ['SHY', 'SHY', 'ETF'],
+    ['IEF', 'IEF', 'ETF'],
+    ['TLT', 'TLT', 'ETF'],
     ['DOGE', 'DOGE-USD', 'CRYPTO'],
     ['LINK', 'LINK-USD', 'CRYPTO'],
     ['TRX', 'TRX-USD', 'CRYPTO'],
@@ -109,12 +112,12 @@ describe('multi-region server instrument configuration', () => {
     expect(usSymbols).not.toContain('XLRE');
   });
 
-  it('preserves the expanded catalog: eight rows in the top cards, nine in Commodities, Rates and Crypto', () => {
-    expect(catalogRows).toHaveLength(73);
-    expect(catalogRows.filter((row) => row.summary)).toHaveLength(51);
-    expect(new Set(catalogRows.map((row) => row.symbol)).size).toBe(73);
+  it('preserves the expanded catalog: eight rows in the top cards, nine in Commodities and Crypto, twelve in Rates', () => {
+    expect(catalogRows).toHaveLength(76);
+    expect(catalogRows.filter((row) => row.summary)).toHaveLength(54);
+    expect(new Set(catalogRows.map((row) => row.symbol)).size).toBe(76);
     marketBackdropCatalog.forEach((group) => {
-      expect(group.rows.filter((row) => row.summary)).toHaveLength(['commodities', 'rates', 'crypto'].includes(group.id) ? 9 : 8);
+      expect(group.rows.filter((row) => row.summary)).toHaveLength({ commodities: 9, rates: 12, crypto: 9 }[group.id] || 8);
     });
     expect(catalogRows.some((row) => ['UST5Y', 'CGB10Y'].includes(row.symbol)))
       .toBe(false);
@@ -131,7 +134,7 @@ describe('multi-region server instrument configuration', () => {
       europe: ['STOXX600', 'SX5E', 'FTSE', 'DAX', 'CAC', 'FTSEMIB', 'IBEX', 'SMI'],
       asia: ['N225', 'HSI', 'CSI300', 'NIFTY50', 'KOSPI', 'TAIEX', 'AXJO', 'JKSE'],
       commodities: ['CRB', 'CL', 'BZ', 'NG', 'GC', 'SI', 'HG', 'ZC', 'ZS'],
-      rates: ['UST2Y', 'UST10Y', 'UST30Y', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s', 'IG_OAS', 'HY_OAS'],
+      rates: ['UST2Y', 'SHY', 'UST10Y', 'IEF', 'UST30Y', 'TLT', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s', 'IG_OAS', 'HY_OAS'],
       crypto: ['BTC', 'ETH', 'BNB', 'XRP', 'SOL', 'ADA', 'DOGE', 'LINK', 'TRX'],
     });
   });

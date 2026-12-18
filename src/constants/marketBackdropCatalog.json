@@ -83,8 +83,11 @@
     "railLabel": "RATES",
     "rows": [
       { "symbol": "UST2Y", "label": "UST 2Y", "summary": true, "unit": "yield", "changeUnit": "bps", "tab": "us_treasuries", "provider": { "provider": "fred", "secType": "ECONOMIC" } },
+      { "symbol": "SHY", "label": "SHY", "summary": true, "tab": "us_treasuries", "provider": { "provider": "yahoo", "yahooSymbol": "SHY", "secType": "ETF" } },
       { "symbol": "UST10Y", "label": "UST 10Y", "summary": true, "unit": "yield", "changeUnit": "bps", "tab": "us_treasuries", "provider": { "provider": "yahoo", "yahooSymbol": "^TNX", "secType": "IND" } },
+      { "symbol": "IEF", "label": "IEF", "summary": true, "tab": "us_treasuries", "provider": { "provider": "yahoo", "yahooSymbol": "IEF", "secType": "ETF" } },
       { "symbol": "UST30Y", "label": "UST 30Y", "summary": true, "unit": "yield", "changeUnit": "bps", "tab": "us_treasuries", "provider": { "provider": "yahoo", "yahooSymbol": "^TYX", "secType": "IND" } },
+      { "symbol": "TLT", "label": "TLT", "summary": true, "tab": "us_treasuries", "provider": { "provider": "yahoo", "yahooSymbol": "TLT", "secType": "ETF" } },
       { "symbol": "BUND10Y", "label": "Germany 10Y", "summary": true, "unit": "yield", "changeUnit": "bps", "tab": "eu_sovereigns", "country": "Germany", "provider": { "provider": "fred", "secType": "ECONOMIC", "intl": true } },
       { "symbol": "JGB10Y", "label": "Japan 10Y", "summary": true, "unit": "yield", "changeUnit": "bps", "tab": "asia_sovereigns", "country": "Japan", "provider": { "provider": "fred", "secType": "ECONOMIC", "intl": true } },
       { "symbol": "GILT10Y", "label": "UK 10Y", "summary": true, "unit": "yield", "changeUnit": "bps", "tab": "eu_sovereigns", "country": "United Kingdom", "provider": { "provider": "fred", "secType": "ECONOMIC", "intl": true } },

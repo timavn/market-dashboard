@@ -11,7 +11,7 @@ import math
 
 from finding_source_reports import attach_finding_source_reports
 from hedgai_review import portfolio_tick_readings
-from inbox_holdings import current_holding_weights, session_close_marks
+from inbox_holdings import current_holding_weights, is_option_position, session_close_marks
 from portfolio_brief import rule_holdings
 from portfolio_review import portfolio_metrics, _unverified_evidence
 
@@ -120,7 +120,9 @@ async def capture_attention_context(*, market_date_reader, holdings_reader, port
         responses = await read("closes", lambda: closes_reader(accounts), 10) or []
         closes = {key: mark for response in responses for key, mark in session_close_marks(response, accounts, current_time).items()}
     weights = current_holding_weights(valuation, current_time, closes) if valuation_ok else []
-    rules = rule_holdings(metrics, intelligence, (sizing or {}).get("bySymbol")) if book_ok else []
+    # Sizing limits and Trade/Trend rules are for shares: one long put is not "Long 1".
+    shares = {**metrics, "positions": [row for row in positions if not is_option_position(row)]}
+    rules = rule_holdings(shares, intelligence, (sizing or {}).get("bySymbol")) if book_ok else []
     # Weight and NLV must have full account/valuation provenance, not a first
     # account's summary or marks from a partly valued book.
     weights_by_key = {(row["holding"], row["heldSide"]): row.get("currentHolding") for row in weights}

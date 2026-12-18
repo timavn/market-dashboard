@@ -105,6 +105,18 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['holdings']['currentHoldings'][0]['currentHolding']['weightPct'], 2.5)
         self.assertEqual(result['holdings']['ruleHoldings'][0]['weightPct'], 2.5)
 
+    async def test_an_option_keeps_its_position_but_takes_no_share_rule(self):
+        value = book(('IGV', 'NVDA'))
+        value['data']['positions'][1].update(quantity=1, secType='OPT')
+        def projected(source):
+            rows = [{'symbol': item['symbol'], 'quantity': item['quantity'], 'category': item.get('instrumentCategory'), 'secType': item.get('secType')}
+                    for item in source['data']['positions']]
+            columns = ['symbol', 'quantity', 'category', 'secType']
+            return {**source, 'data': {**source['data'], 'positionTable': {'columns': columns, 'rows': [[row[column] for column in columns] for row in rows], 'rowCount': len(rows)}}}
+        result = await self.capture(holdings_reader=AsyncMock(return_value=value), portfolio_reader=AsyncMock(return_value=value), projector=projected)
+        self.assertEqual([row['symbol'] for row in result['holdings']['positions']], ['IGV', 'NVDA'])
+        self.assertEqual([row['holding'] for row in result['holdings']['ruleHoldings']], ['IGV'])
+
     async def test_incomplete_valuation_cannot_hide_holdings_beyond_its_limit(self):
         symbols = tuple('S' + str(i) for i in range(205))
         calls = []

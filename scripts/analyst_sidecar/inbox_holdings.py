@@ -9,6 +9,17 @@ from portfolio_review import _number
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def is_option_position(position):
+    """A listed option, whose quantity is contracts and never shares of its underlying.
+
+    IBKR can list a held option without its exchange, which leaves the category
+    "other"; its security type still says option.
+    """
+    category = position.get("instrumentCategory") or position.get("category")
+    return category == "listed_option" or (
+        category != "event_contract" and str(position.get("secType") or "").upper() in {"OPT", "FOP"})
+
+
 def verified_current_portfolio_input(value):
     return value.get("connected") is not False and not any(value.get(flag) is True for flag in (
         "stale", "isStale", "from_cache", "fromCache", "cacheOnly", "mock", "isMock", "seed", "seeded",
@@ -107,7 +118,8 @@ def current_holding_weights(source, now=None, closes=None):
     currency = next(iter(currencies))
     grouped = {}
     for position in data.get("positions") or []:
-        if position.get("instrumentCategory") == "event_contract":
+        # An option beside its stock would otherwise withhold the stock's own weight.
+        if position.get("instrumentCategory") == "event_contract" or is_option_position(position):
             continue
         symbol = str(position.get("symbol") or "").upper()
         quantity = _number(position.get("quantity"))

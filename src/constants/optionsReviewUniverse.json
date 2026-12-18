@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "note": "Options Review (user-specified 2026-12-15): every security Hedgeye publishes a range on that has listed IBKR options, read afresh each run from Risk Ranges (daily), Crypto Quant's stocks (daily) and ETF Pro (weekly); a name in more than one takes its daily range. `riskRanges.notSecurities` are the Risk Ranges tickers that are an index, currency, yield or future. `published` names the few whose Trade or Tick Hedgeye states on an underlying or a related fund; every other name is read under its own ticker. `inverse` marks an ETF that moves opposite to that underlying. `published.*.range` is the Risk Ranges instrument a security follows, drawn under that instrument's own name and prices when the security has no range of its own that day; its `inverse` marks a fund that moves opposite to it.",
+  "note": "Options Review (user-specified 2026-12-15): every security Hedgeye publishes a range on that has listed IBKR options, read afresh each run from Risk Ranges (daily), Crypto Quant's stocks (daily) and ETF Pro (weekly); a name in more than one takes its daily range. `riskRanges.notSecurities` are the Risk Ranges tickers that are an index, currency, yield or future. `published` names the few whose Trade or Tick Hedgeye states on an underlying or a related fund; every other name is read under its own ticker. `inverse` marks an ETF that moves opposite to that underlying. `published.*.range` is the Risk Ranges instrument a security follows, drawn under that instrument's own name and prices when the security has no range of its own that day; its `inverse` marks a fund that moves opposite to it. `published.*.section` lists a fund Hedgeye prints no range on at all (USO, UNG, GLD, SPY) under that section, on the strength of its underlying's range.",
   "option": {
     "terms": [
       {
@@ -245,6 +245,19 @@
       }
     },
     "ZROZ": {
+      "inverse": true,
+      "benchmark": {
+        "label": "UST 30Y Yield"
+      },
+      "trade": {
+        "source": "published-trade",
+        "ticker": "UST30Y"
+      },
+      "tick": {
+        "product": "hedgai-signals",
+        "ticker": "PFIX",
+        "inverse": true
+      },
       "range": {
         "ticker": "UST30Y",
         "label": "UST 30Y Yield",
@@ -268,6 +281,70 @@
         "ticker": "NIKK",
         "label": "Nikkei 225",
         "priceSymbol": "^N225",
+        "decimals": 0
+      }
+    },
+    "USO": {
+      "section": "commodities",
+      "benchmark": {
+        "label": "WTI Crude"
+      },
+      "trade": {
+        "source": "published-trade",
+        "ticker": "WTIC"
+      },
+      "range": {
+        "ticker": "WTIC",
+        "label": "WTI Crude",
+        "priceSymbol": "CL=F",
+        "decimals": 2
+      }
+    },
+    "UNG": {
+      "section": "commodities",
+      "benchmark": {
+        "label": "Natural Gas"
+      },
+      "trade": {
+        "source": "published-trade",
+        "ticker": "NATGAS"
+      },
+      "range": {
+        "ticker": "NATGAS",
+        "label": "Natural Gas",
+        "priceSymbol": "NG=F",
+        "decimals": 2
+      }
+    },
+    "GLD": {
+      "section": "commodities",
+      "benchmark": {
+        "label": "Gold"
+      },
+      "trade": {
+        "source": "published-trade",
+        "reference": "GOLD"
+      },
+      "range": {
+        "ticker": "GLD",
+        "label": "Gold",
+        "priceSymbol": "GC=F",
+        "decimals": 0
+      }
+    },
+    "SPY": {
+      "section": "us-equities",
+      "benchmark": {
+        "label": "S&P 500"
+      },
+      "trade": {
+        "source": "published-trade",
+        "ticker": "SPX"
+      },
+      "range": {
+        "ticker": "SPX",
+        "label": "S&P 500",
+        "priceSymbol": "^GSPC",
         "decimals": 0
       }
     }

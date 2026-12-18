@@ -463,7 +463,8 @@ const DashboardGuide = () => (
         <p>
           Price is the latest permitted provider observation. DAY is the provider&apos;s daily change. The remaining
           columns are historical comparisons. Treasury and Bund rows are yields, curve and spread rows are basis
-          points, and most other rows are index or asset-price levels.
+          points, and most other rows are index or asset-price levels. SHY, IEF and TLT sit under the 2-, 10- and
+          30-year yields they track most closely; they are ETF prices, so they usually move opposite to the yield.
         </p>
       )}
       example={(

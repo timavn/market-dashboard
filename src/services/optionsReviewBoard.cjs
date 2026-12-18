@@ -105,6 +105,7 @@ const POSITION_TREND = { long: 'BULLISH', short: 'BEARISH' };
  */
 function ownReading(item, { riskRanges, cryptoQuant, etfPro, price }) {
   const spec = item.hedgeye.own;
+  if (!spec) return null;
   let read;
   if (spec.product === 'etf-pro') {
     const row = etfPro?.get?.(spec.ticker);
@@ -147,9 +148,10 @@ function pricedToday(quote, marketDate, asOf) {
 }
 
 /** The dashboard's own quote beside a range. Withheld when it is old, or so far from the range that it is another instrument's or unit's. */
-function quotedPrice(quote, { low, high }, { marketDate, asOf }) {
+function quotedPrice(quote, range, { marketDate, asOf }) {
   const value = positive(quote?.mark) ?? positive(quote?.price);
-  const usable = value !== null && pricedToday(quote, marketDate, asOf) && value >= (low + high) / 4 && value <= low + high;
+  const usable = value !== null && pricedToday(quote, marketDate, asOf)
+    && (!range || (value >= (range.low + range.high) / 4 && value <= range.low + range.high));
   return usable ? { price: value, asOf: quote.timestamp || quote.asOf, source: quote.source || null } : { price: null, asOf: null, source: null };
 }
 
@@ -170,7 +172,9 @@ function underlyingReading(item, own, { riskRanges, quotes, marketDate, asOf }) 
 /** The underlying's Trend, read for the security, when it was printed after the newest one on the security itself. */
 function withUnderlyingTrend(own, underlying) {
   const trend = proxyDirection(underlying?.trend, underlying?.inverse);
-  if (!own || !trend || underlying.date <= String(own.trendDate || own.date || '')) return own;
+  // A fund Hedgeye prints nothing on (USO) has only its underlying's Trend.
+  if (!own) return trend ? { low: null, high: null, trend, date: null, product: null, ticker: null, trendDate: underlying.date, trendProduct: underlying.product, trendVia: underlying.label } : null;
+  if (!trend || underlying.date <= String(own.trendDate || own.date || '')) return own;
   return { ...own, trend, trendDate: underlying.date, trendProduct: underlying.product, trendVia: underlying.label };
 }
 
@@ -234,7 +238,7 @@ function rangedSecurities({ riskRanges, cryptoQuant, etfPro } = {}) {
     if (found.has(symbol) || !/^[A-Z]{1,5}$/.test(symbol)) return;
     const named = UNIVERSE.published[symbol] || {};
     found.set(symbol, { symbol, section, inverse: named.inverse === true, benchmark: named.benchmark || { label: symbol },
-      hedgeye: { own: { product, ticker }, trade: named.trade || { source: 'published-trade', ticker: symbol },
+      hedgeye: { own: product ? { product, ticker } : null, trade: named.trade || { source: 'published-trade', ticker: symbol },
         tick: named.tick || { product: 'hedgai-signals', ticker: symbol, inverse: false }, range: named.range || null } });
   };
   const { sections, notSecurities } = UNIVERSE.riskRanges;
@@ -243,6 +247,10 @@ function rangedSecurities({ riskRanges, cryptoQuant, etfPro } = {}) {
   }
   for (const ticker of Object.keys(cryptoQuant?.data?.stocks || {})) add(ticker, 'crypto-quant', 'crypto');
   for (const [ticker, row] of etfPro || []) add(ticker, 'etf-pro', etfProSection(row.assetClass));
+  // Last, the funds listed only for the range on what they follow (USO on WTI).
+  for (const [symbol, named] of Object.entries(UNIVERSE.published)) {
+    if (named.section && riskRanges?.ranges?.[named.range.ticker]) add(symbol, null, named.section);
+  }
   return [...found.values()];
 }
 
@@ -264,10 +272,10 @@ function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIn
     const price = positive(chain?.underlying?.value);
     const printed = withNewestTrend(ownReading(item, { riskRanges, cryptoQuant, etfPro, price }), securityIntelligence, item.symbol, marketDate);
     // No usable range, or one that is another instrument's: not a name Hedgeye backs.
-    if (!printed) return null;
+    if (!printed && item.hedgeye.own) return null;
     const underlying = underlyingReading(item, printed, { riskRanges, quotes, marketDate, asOf });
     // Only a range printed for this session can be traded on (user-specified 2026-12-16): without one there is no card.
-    if (printed.date !== marketDate && !underlying) return null;
+    if (printed?.date !== marketDate && !underlying) return null;
     const own = withUnderlyingTrend(printed, underlying);
     // IBKR prices the card; while it sends nothing, the dashboard's quote does. The option figures stay IBKR's alone.
     const backup = price === null ? quotedPrice(quotes?.[item.symbol], printed, { marketDate, asOf }) : null;
@@ -296,7 +304,7 @@ function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIn
 /** Whether the security, or what it follows, has a range printed for this session; only those names are asked about. */
 function hasRangeToday(item, { riskRanges, cryptoQuant, etfPro, marketDate }) {
   const own = ownReading(item, { riskRanges, cryptoQuant, etfPro, price: null });
-  return Boolean(own) && (own.date === marketDate || underlyingReading(item, own, { riskRanges, marketDate }) !== null);
+  return Boolean(own || !item.hedgeye.own) && (own?.date === marketDate || underlyingReading(item, own, { riskRanges, marketDate }) !== null);
 }
 
 const tradeTickers = (securities) => [...new Set(securities.flatMap((item) => [item.hedgeye.trade?.ticker, item.hedgeye.trade?.proxy])

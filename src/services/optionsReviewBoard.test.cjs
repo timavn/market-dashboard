@@ -36,15 +36,17 @@ const rowOf = (board, symbol) => board.rows.find((row) => row.symbol === symbol)
 
 test('every security with a published range is listed, and nothing else', () => {
   const base = inputs();
-  const found = rangedSecurities({ riskRanges: { ranges: { ...base.riskRanges.ranges, NVDA: {}, SPX: {}, GLD: {}, UST10Y: {}, 'EUR/USD': {}, BTAL: {} } },
+  const found = rangedSecurities({ riskRanges: { ranges: { ...base.riskRanges.ranges, NVDA: {}, SPX: {}, GLD: {}, UST10Y: {}, 'EUR/USD': {}, BTAL: {}, WTIC: {} } },
     cryptoQuant: base.cryptoQuant, etfPro: new Map([['TLT', { assetClass: 'Domestic Fixed Income' }], ['FXE', { assetClass: 'Foreign Currencies' }],
       ['XLK', { assetClass: 'Domestic Equities' }], ['EWJ', { assetClass: 'International Equities' }], ['SLV', { assetClass: 'Commodities' }],
       ['IBIT', { assetClass: 'Global Equities' }]]) });
   // An index, a currency pair, a yield and a range quoted on futures are not securities with that ticker's options.
-  assert.deepEqual(found.map((item) => [item.symbol, item.section, item.hedgeye.own.product]), [
+  assert.deepEqual(found.map((item) => [item.symbol, item.section, item.hedgeye.own?.product]), [
     ['HYG', 'fixed-income', 'risk-ranges'], ['LQD', 'fixed-income', 'risk-ranges'], ['NVDA', 'stocks', 'risk-ranges'], ['BTAL', 'us-equities', 'risk-ranges'],
     ['IBIT', 'crypto', 'crypto-quant'], ['TLT', 'fixed-income', 'etf-pro'], ['FXE', 'currencies', 'etf-pro'], ['XLK', 'us-equities', 'etf-pro'],
-    ['EWJ', 'global-equities', 'etf-pro'], ['SLV', 'commodities', 'etf-pro']]);
+    ['EWJ', 'global-equities', 'etf-pro'], ['SLV', 'commodities', 'etf-pro'],
+    // Funds listed for the range on what they follow.
+    ['USO', 'commodities', undefined], ['GLD', 'commodities', undefined], ['SPY', 'us-equities', undefined]]);
   const named = Object.fromEntries(found.map((item) => [item.symbol, item]));
   assert.deepEqual([named.TLT.inverse, named.TLT.hedgeye.trade.ticker, named.TLT.hedgeye.tick.ticker], [true, 'UST30Y', 'PFIX']);
   assert.deepEqual([named.XLK.inverse, named.XLK.hedgeye.trade.ticker, named.XLK.hedgeye.tick.ticker], [false, 'XLK', 'XLK']);
@@ -276,4 +278,26 @@ test('the list is read eighty names at a time, and a failed batch costs only its
   assert.equal(board.rows.filter((row) => row.option.status === 'ready').length >= 85, true);
   assert.equal(board.rows.filter((row) => row.option.reason === 'IBKR option chains unavailable').length, 80);
   assert.equal(board.sourceStatus.optionChains, 'ready');
+});
+
+test('a fund Hedgeye prints no range on is listed by its underlying\'s range, in that instrument\'s prices', () => {
+  const given = inputs();
+  given.riskRanges.ranges.WTIC = { lrr: 75.01, hrr: 83.16, trend: 'BEARISH', date: '2026-12-10' };
+  given.chains.rows.push(chain('USO', 135.6, 136, [8.3, 8.7, 0.366], [8, 8.35, 0.366]));
+  given.quotes = { 'CL=F': { price: '80.46', timestamp: '2026-12-10T18:50:00Z', source: 'yahoo' } };
+  const row = rowOf(buildOptionsBoard(given), 'USO');
+  assert.deepEqual([row.section, row.underlying.label, row.underlying.low, row.underlying.high, row.underlying.price], ['commodities', 'WTI Crude', 75.01, 83.16, 80.46]);
+  assert.deepEqual([row.own.low, row.own.trend, row.own.trendVia], [null, 'BEARISH', 'WTI Crude']);
+  assert.equal(row.tradable.price, 135.6);
+  given.riskRanges.ranges.WTIC.date = '2026-12-09';
+  assert.equal(rowOf(buildOptionsBoard(given), 'USO'), undefined);
+});
+
+test('TLT and ZROZ both take the 30-year yield\'s Trade, the opposite way round', () => {
+  const given = inputs();
+  given.etfPro.set('ZROZ', { lrr: 57, hrr: 60.4, asOf: '2026-12-06', side: 'Long' });
+  const found = Object.fromEntries(rangedSecurities(given).map((item) => [item.symbol, item]));
+  for (const symbol of ['TLT', 'ZROZ']) {
+    assert.deepEqual([found[symbol].inverse, found[symbol].hedgeye.trade.ticker, found[symbol].hedgeye.tick.ticker], [true, 'UST30Y', 'PFIX'], symbol);
+  }
 });

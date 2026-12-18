@@ -281,11 +281,11 @@ describe('Exception-First header', () => {
       'STOXX600', 'SX5E', 'FTSE', 'DAX', 'CAC', 'FTSEMIB', 'IBEX', 'SMI',
       'N225', 'HSI', 'CSI300', 'NIFTY50', 'SSEC', 'KOSPI', 'TAIEX', 'AXJO', 'JKSE', 'KLSE',
       'CRB', 'CL', 'BZ', 'NG', 'RB', 'GC', 'SI', 'HG', 'PL', 'PA', 'ZC', 'ZW', 'ZS',
-      'UST2Y', 'UST10Y', 'UST30Y', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s',
+      'UST2Y', 'SHY', 'UST10Y', 'IEF', 'UST30Y', 'TLT', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s',
       'OAT10Y', 'BTP10Y', 'ACGB10Y', 'CAN10Y', 'KTB10Y', 'IG_OAS', 'HY_OAS',
       'BTC', 'ETH', 'BNB', 'XRP', 'SOL', 'ADA', 'DOGE', 'LINK', 'TRX',
     ]);
-    expect(BACKDROP_GROUPS.flatMap(({ rows }) => rows)).toHaveLength(73);
+    expect(BACKDROP_GROUPS.flatMap(({ rows }) => rows)).toHaveLength(76);
     expect(BACKDROP_GROUPS.map(({ rows }) => rows
       .filter(({ summary }) => summary).map(({ symbols }) => symbols[0])))
       .toEqual([
@@ -293,7 +293,7 @@ describe('Exception-First header', () => {
         ['STOXX600', 'SX5E', 'FTSE', 'DAX', 'CAC', 'FTSEMIB', 'IBEX', 'SMI'],
         ['N225', 'HSI', 'CSI300', 'NIFTY50', 'KOSPI', 'TAIEX', 'AXJO', 'JKSE'],
         ['CRB', 'CL', 'BZ', 'NG', 'GC', 'SI', 'HG', 'ZC', 'ZS'],
-        ['UST2Y', 'UST10Y', 'UST30Y', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s', 'IG_OAS', 'HY_OAS'],
+        ['UST2Y', 'SHY', 'UST10Y', 'IEF', 'UST30Y', 'TLT', 'BUND10Y', 'JGB10Y', 'GILT10Y', 'CURVE_2s10s', 'IG_OAS', 'HY_OAS'],
         ['BTC', 'ETH', 'BNB', 'XRP', 'SOL', 'ADA', 'DOGE', 'LINK', 'TRX'],
       ]);
   });
@@ -319,7 +319,7 @@ describe('Exception-First header', () => {
     expect(reference.parentElement).toBe(primaryGrid);
   });
 
-  test('keeps eight rows in each top market summary and nine in Commodities, Rates and Crypto when provider observations are unavailable', () => {
+  test('keeps eight rows in each top market summary, nine in Commodities and Crypto and twelve in Rates when provider observations are unavailable', () => {
     const onDashboardStatusChange = jest.fn();
     render(<ExceptionFirstRadar onDashboardStatusChange={onDashboardStatusChange} />);
 
@@ -327,7 +327,7 @@ describe('Exception-First header', () => {
     for (const label of ['US', 'Europe', 'Asia', 'Commodities', 'Rates', 'Crypto']) {
       const card = within(backdrop).getByRole('region', { name: label });
       const rows = within(card).getAllByRole('row').slice(1);
-      expect(rows).toHaveLength(['Commodities', 'Rates', 'Crypto'].includes(label) ? 9 : 8);
+      expect(rows).toHaveLength({ Commodities: 9, Rates: 12, Crypto: 9 }[label] || 8);
       for (const row of rows) {
         const valueCells = within(row).getAllByRole('cell').slice(1);
         expect(valueCells.map(({ textContent }) => textContent))
@@ -337,7 +337,7 @@ describe('Exception-First header', () => {
     const status = onDashboardStatusChange.mock.calls.at(-1)[0]
       .find(({ id }) => id === 'market-backdrop');
     expect(status.diagnostics).toEqual(expect.arrayContaining([
-      { label: 'Coverage', value: '0/73 markets' },
+      { label: 'Coverage', value: '0/76 markets' },
     ]));
   });
 

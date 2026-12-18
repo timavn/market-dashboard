@@ -697,6 +697,19 @@ test('a stance position without a verified weight reads —, never shares; the o
   expect(within(order).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['—', '—', 'SELL some']);
 });
 
+test('a stance card on options names them and orders in contracts', () => {
+  const alert = attention('nvda', { kind: 'portfolio', severity: 'action-required', quantity: 0,
+    holdingsVerified: true, holdingsVerifiedAt: new Date().toISOString(),
+    presentation: { subject: 'NVDA', date: '2026-12-17', sourceLinks: [], rows: [{ label: 'Trend', text: 'Bullish' }], stance: { verdict: 'exit', calls: [
+      { product: 'Risk Ranges', action: 'TREND', date: '2026-12-17', bias: 'BULLISH' },
+    ], current: { side: 'SHORT', quantity: 1, weightPct: null, label: 'Long put' }, target: { side: null, quantity: 0, weightPct: 0 }, order: { verb: 'SELL', quantity: 1, unit: 'contract', note: 'to close short' } } } });
+  render(<AnalystInbox findings={[alert]} onCitation={jest.fn()} onAcknowledge={jest.fn()} />);
+  const [calls, order] = within(screen.getByRole('heading', { name: 'NVDA' }).closest('article')).getAllByRole('table');
+  expect(within(calls).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Risk Ranges', 'TREND', 'Dec 17', 'BULLISH']);
+  expect(within(order).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Long put', '0.00%', 'SELL 1 contract']);
+  expect(within(order).getByText('Long put')).toHaveClass('analyst-inbox-signal--negative');
+});
+
 test('a Trade/Trend read from list membership looks like a stated one, with its source in the tooltip', () => {
   const alert = attention('hyp', { kind: 'portfolio', severity: 'action-required', quantity: 150, holdingsVerified: true, holdingsVerifiedAt: new Date().toISOString(),
     presentation: { subject: 'HYP', date: '2026-10-15', sourceLinks: [], rows: [

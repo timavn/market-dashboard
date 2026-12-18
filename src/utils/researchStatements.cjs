@@ -647,16 +647,20 @@ const POSITION_ASIDE = /\s*\((?:we|I)(?:['’](?:re|m)|\s+are|\s+am|\s+remain)\s
 const MATURITY = String.raw`(?:\d{1,2}|two|five|ten|twenty|thirty)[-\s]?(?:year|yr)`;
 const ACROSS_MATURITIES = new RegExp(String.raw`^(?:U\.?S\.?\s+)?Treasury\s+yields\s+(.+?)\s+across\s+the\s+(${MATURITY}(?:(?:,\s*(?:and\s+)?|\s+and\s+)${MATURITY})*)(?:\s+(?:maturities|tenors|yields|points))?\.?$`, 'i');
 const MATURITY_YEARS = { two: 2, five: 5, ten: 10, twenty: 20, thirty: 30 };
+// "Both the UST 10 and 30 year yields continue to signal Bearish TRADE and TREND": two maturities
+// sharing one "year". Only yields: a Treasury's own signal is the opposite of its yield's.
+const YEARS = String.raw`(?:\d{1,2}|two|five|ten|twenty|thirty)`;
+const JOINED_MATURITIES = new RegExp(String.raw`^(?:both\s+)?(?:the\s+)?(?:(?:UST|U\.?S\.?|Treasury)\s+)*(${YEARS})[-\s]*(?:year|yr)?(?:\s+and\s+|\s*&\s*)(${YEARS})[-\s]*(?:year|yr)\s+(?:(?:UST|U\.?S\.?|Treasury)\s+)*yields\s+(.+)$`, 'i');
+const yearYield = (years) => `${MATURITY_YEARS[years.toLowerCase()] || years}-Year Yield`;
 function maturitiesFirst(clause) {
-  const match = ACROSS_MATURITIES.exec(clause);
+  const joined = JOINED_MATURITIES.exec(clause);
+  const match = joined || ACROSS_MATURITIES.exec(clause);
   if (!match) return clause;
-  const names = match[2].match(new RegExp(MATURITY, 'gi')).map((name) => {
-    const years = /^[a-z\d]+/i.exec(name)[0].toLowerCase();
-    return `${MATURITY_YEARS[years] || years}-Year Yield`;
-  });
+  const names = joined ? [yearYield(joined[1]), yearYield(joined[2])]
+    : match[2].match(new RegExp(MATURITY, 'gi')).map((name) => yearYield(/^[a-z\d]+/i.exec(name)[0]));
   const listed = subjectsAt(names.join(', '));
   if (!listed || listed.subjects.length !== names.length) return clause;
-  return `${names.join(', ')} ${match[1]}`;
+  return `${names.join(', ')} ${joined ? joined[3] : match[1]}`;
 }
 
 /**

@@ -26,6 +26,8 @@
 
 .analyst-options__cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .analyst-options__card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--analyst-border, #dbe1e8); border-radius: 4px; overflow: hidden; }
+/* A prime setup: the ring sits outside the card, so nothing inside it moves. */
+.analyst-options__card.is-prime { border-color: var(--portfolio-review-blue, #2563eb); box-shadow: 0 0 0 0.5px var(--portfolio-review-blue, #2563eb); }
 .analyst-options__part { padding: 6px 8px; border-bottom: 1px solid var(--analyst-border, #dbe1e8); }
 .analyst-options__head { text-align: center; background: #fff; }
 /* Light green when Trade and Trend are bullish, light red when bearish. */

@@ -3,6 +3,7 @@ const { evaluatePortfolioRule } = require('../../utils/portfolioReviewRules.js')
 const { isCashLikeSymbol } = require('../../utils/signalWeightedPositionSizing.js');
 const { sourceActionEvidence, describeAnalystFinding } = require('../../utils/analystFindingPresentation.cjs');
 const { currentSessionWatch } = require('./riskRangeWatch.cjs');
+const { heldPositions } = require('./heldPositions.cjs');
 const { STANCE_PRODUCTS, retiredStanceEvent, foldStanceEvents, scanHoldings, stanceCall } = require('./stanceBook.cjs');
 const { MESSAGE_ID, TERM } = require('../../utils/sourceEmailClip.cjs');
 const { alphaCodeVerdict, brokenAlphaCodeLine } = require('./alphaCodeWatch.cjs');
@@ -57,14 +58,17 @@ function freshBook(book, now) {
 }
 function holdingState(book, symbol, verified, now) {
   if (!verified) return { holdingsVerified: false, quantity: null, currentHolding: null };
-  const quantity = book.positions.filter(position => position.category !== 'event_contract' && symbolOf(position.symbol) === symbol).reduce((sum, position) => sum + position.quantity, 0);
+  // `quantity` is shares. Options held without the stock are stated apart, with the side they bet on.
+  const { quantity, option } = heldPositions(book.positions).get(symbol) || { quantity: 0, option: null };
   const matches = (book.currentHoldings || []).filter(position => symbolOf(position.holding) === symbol && position.quantity === quantity);
   const weight = matches.length === 1 ? matches[0].currentHolding : null;
   const currentHolding = weight && !invalid(weight) && weight.source === 'ibkr' && weight.basis === 'absolute_market_value_over_net_liquidation'
     && number(weight.weightPct) !== null && weight.weightPct >= 0 && dated(weight.asOf, new Date(now.getTime() + 30000))
     && now.getTime() - time(weight.asOf) <= 60000 ? weight : null;
-  return { holdingsVerified: true, holdingsVerifiedAt: book.asOf, quantity, currentHolding };
+  return { holdingsVerified: true, holdingsVerifiedAt: book.asOf, quantity, currentHolding, ...(option ? { option } : {}) };
 }
+// Long or Short: from the shares, else from the options held instead of them.
+const heldSide = state => (state.quantity ? (state.quantity > 0 ? 'Long' : 'Short') : { LONG: 'Long', SHORT: 'Short' }[state.option?.side] || null);
 const shares = value => Number.isInteger(value) ? String(value) : value.toFixed(2);
 // Shares scale with weight at one price, so the order needs no quote: a market
 // order sized from the verified quantity and the target / current weight ratio.
@@ -78,6 +82,7 @@ function orderText(quantity, keepRatio) {
 }
 function positionRows(state) {
   if (!state.holdingsVerified) return [];
+  if (state.option) return [row('Options held', `${state.option.label}${heldSide(state) ? ` → ${heldSide(state)} exposure` : ''}`)];
   return [row('Current position', state.quantity > 0 ? 'Long' : state.quantity < 0 ? 'Short' : 'Not held'),
     ...(state.currentHolding ? [row('Position size', `${state.currentHolding.weightPct.toFixed(2)}%`)] : [])];
 }
@@ -180,10 +185,10 @@ const FRESH_PRINT_SESSIONS = 1;
 const TRACKERS = { 'BZ=F': [['BNO', 1]], '^KS11': [['EWY', 1]], 'DX-Y.NYB': [['UUP', 1]], SILVER: [['SLV', 1]], UST10Y: [['ZROZ', -1]], UST2Y: [['ZROZ', -1]] };
 function exposure(context, symbol, verified, now) {
   const own = holdingState(context.holdings, symbol, verified, now);
-  if (own.quantity) return { state: own, sign: 1, via: null };
+  if (heldSide(own)) return { state: own, sign: 1, via: null };
   for (const [ticker, sign] of TRACKERS[symbol] || []) {
     const state = holdingState(context.holdings, ticker, verified, now);
-    if (state.quantity) return { state, sign, via: ticker };
+    if (heldSide(state)) return { state, sign, via: ticker };
   }
   return { state: own, sign: 1, via: null };
 }
@@ -210,7 +215,7 @@ function alphaCodeFindings(context, now, verified) {
     const broken = lines.filter(line => line.breaks?.length);
     if (!broken.length) continue;
     const { state, sign, via } = exposure(context, symbol, verified, now);
-    const held = state.quantity > 0 ? 'Long' : state.quantity < 0 ? 'Short' : null;
+    const held = heldSide(state);
     // A single stock nobody holds is watched for its chips, not announced.
     if (lines[0].scope === 'security' && !held) continue;
     const rows = [...(held ? positionRows(state) : []), ...(via ? [row('Held via', via)] : [])];
@@ -264,7 +269,7 @@ function alphaCodePrintFindings(context, now, verified) {
     const lines = all.filter(line => line.printedDate && printedNow(line, watch) && (line.isNew || line.change));
     if (!lines.length) continue;
     const { state, via } = exposure(context, symbol, verified, now);
-    const held = state.quantity > 0 ? 'Long' : state.quantity < 0 ? 'Short' : null;
+    const held = heldSide(state);
     if (lines[0].scope === 'security' && !held) continue;
     const named = line => (line.duration === 'trade' ? 'Trade' : 'Trend');
     // The two levels together read as the code; a single printed level has none.
@@ -335,8 +340,8 @@ function vixFindings(context) {
 function netLong(book) {
   const weighted = (book?.currentHoldings || []).filter(item => number(item.quantity) && number(item.currentHolding?.weightPct) !== null);
   if (weighted.length) return weighted.reduce((sum, item) => sum + Math.sign(item.quantity) * item.currentHolding.weightPct, 0) > 0;
-  const positions = (book?.positions || []).filter(position => position.category !== 'event_contract' && number(position.quantity));
-  return positions.length ? positions.reduce((sum, position) => sum + Math.sign(position.quantity), 0) > 0 : null;
+  const sides = [...heldPositions(book?.positions).values()].map(heldSide).filter(Boolean);
+  return sides.length ? sides.reduce((sum, side) => sum + (side === 'Long' ? 1 : -1), 0) > 0 : null;
 }
 const REGIME_ACTIONS = {
   spxGammaExposure: { subject: 'SPX', name: 'SPX gamma', to: { Negative: 'wider ranges; respect breakouts', Positive: 'tighter ranges; fade first touches' } },
@@ -558,7 +563,7 @@ function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
     // until that account's statement shows it held on the published side. Every other product's add
     // is checked against the live book: not held at all is the same blue Action (held the other way
     // is the red card below).
-    if (change?.action === 'OPEN' && change.side && (scoped ? Math.sign(state.quantity) !== (change.side === 'Long' ? 1 : -1) : !state.quantity)) {
+    if (change?.action === 'OPEN' && change.side && (scoped ? Math.sign(state.quantity) !== (change.side === 'Long' ? 1 : -1) : !heldSide(state))) {
       const product = event.productLabel || 'The source';
       const openRows = scoped ? [row('Action', `${product} added ${symbol} (${change.side}) → buy ${change.side}`), row('Account', scoped),
         row('Account position', state.quantity ? `${state.quantity > 0 ? 'Long' : 'Short'} (as of ${shortDate(accountBook.asOf)})` : `Not held (as of ${shortDate(accountBook.asOf)})`)]
@@ -574,8 +579,8 @@ function sourceActionFindings(context, now, verified, conflicts, sentenceMemo) {
         sourceLinks: [{ label: event.productLabel || 'Source', citation }], state: { ...state, event } }));
       continue;
     }
-    if (!state.quantity) continue;
-    const held = state.quantity > 0 ? 'Long' : 'Short';
+    const held = heldSide(state);
+    if (!held) continue;
     if (exit ? exit[0] !== held : !contradicts(change, held)) continue;
     const partial = exit && /some|Reduce/.test(exit[1]);
     const directive = evidence.instruction || '';
@@ -768,13 +773,14 @@ function opportunityFindings(context, now, verified, conflicts, sentenceMemo) {
     const { reference, side, selected } = candidate;
     // An aligned source roster is confirmation, not a reason to revisit an
     // existing holding. Require an explicit new allocation/add catalyst there.
-    if (state.quantity && (state.quantity > 0 ? 'Long' : 'Short') === side
+    const held = heldSide(state);
+    if (held === side
       && !/\b(?:new (?:allocation|asset allocation)|initiat\w*|start(?:ed|ing) (?:buying|shorting)|adding|buying)\b/i.test(selected.text)) continue;
     const watchText = thesisWatch(selected.text, side);
     if (!watchText) continue;
     // Held ideas need a specific constructive catalyst too; opposite-side
     // proposals are reviewed as research, never silently converted to exits.
-    const label = state.holdingsVerified && state.quantity ? `Review ${side} case` : `New ${side} idea → review`;
+    const label = state.holdingsVerified && held ? `Review ${side} case` : `New ${side} idea → review`;
     const rows = [...positionRows(state), row('Action', label), row('Context', selected.text)];
     const sources = [{ label: reference.productLabel || 'Research source', citation: selected.citation }];
     const contrary = [];
@@ -791,7 +797,7 @@ function opportunityFindings(context, now, verified, conflicts, sentenceMemo) {
     if (counter) { rows.push(row('Counterpoint', counter.text)); sources.push({ label: 'Counterpoint source', citation: counter.citation }); }
     else if (contrary.length) rows.push(row('Counterpoint', `${contrary.join('; ')} → no aligned setup.`));
     rows.push(row('Watch', watchText));
-    if (verified && !state.quantity) rows.push({ ...row('Portfolio fit', 'Not held → check overlap before adding.'), requiresFreshHoldings: true });
+    if (verified && !held) rows.push({ ...row('Portfolio fit', 'Not held → check overlap before adding.'), requiresFreshHoldings: true });
     output.push(finding({ key: [symbol, 'research-idea', side, reference.productId], material: [side, text(selected.text), contrary, counter?.text || null], symbol, kind: 'opportunity', action: `${side.toLowerCase()} research idea`,
       publishedAt: reference.publishedAt || reference.marketDate, rows, sourceLinks: sources, state: { ...state, researchOnly: true } }));
   }
@@ -804,13 +810,54 @@ function opportunityFindings(context, now, verified, conflicts, sentenceMemo) {
 // A cover is never suggested: buying back a short spends the cash its collateral releases, and the dashboard reads
 // no per-position margin requirement to show that a cover frees margin.
 const TRIM_LINES = 3;
+// The Trade and Trend the products publish for a security (the daily Risk Ranges sheet first among them), as calls
+// that sit beside the list and alert calls. Only a reading the security record still stands behind can decide
+// anything; a dated earlier one is shown for its date, within the 30 days research is matched on.
+const SIGNAL_WINDOW_DAYS = 30;
+const SIGNAL_KINDS = { trade: ['trade_signal', 'tracker_trade'], trend: ['primary_risk_range', 'historical_risk_range', 'trend_signal'] };
+function publishedSignals(context, symbol, now) {
+  const security = context.research?.bySymbol?.[symbol];
+  const today = now.toISOString().slice(0, 10);
+  return ['trend', 'trade'].map(field => {
+    const decided = security?.decision?.[field];
+    const current = decided?.status === 'available' && !invalid(decided);
+    const reading = current ? decided : security?.lastVerifiedDecision?.[field];
+    const date = String(reading?.sourceDate || reading?.publishedAt || '').slice(0, 10);
+    const at = [reading?.publishedAt, date].find(value => Number.isFinite(time(value)));
+    if (!SIGNALS.includes(reading?.value) || !reading.sourceLabel || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !at || time(at) > now.getTime()) return null;
+    if (!current && daysSince(date, today) > SIGNAL_WINDOW_DAYS) return null;
+    // A reading whose Alpha Code line the price has crossed since no longer supports its side.
+    const broken = Boolean(brokenAlphaCodeLine(context.alphaCodeWatch, symbol, field, { value: reading.value, at: time(at) }));
+    const reference = (security.directReferences || []).filter(item => item.productId === reading.sourceId && SIGNAL_KINDS[field].includes(item.kind)
+      && DIRECT.has(item.matchType) && item.sourceUrl && String(item.marketDate).slice(0, 10) === date)
+      .sort((a, b) => SIGNAL_KINDS[field].indexOf(a.kind) - SIGNAL_KINDS[field].indexOf(b.kind))[0];
+    const call = { product: reading.sourceLabel, action: field.toUpperCase(), date, bias: reading.value };
+    return { call, field, current, broken, at: new Date(at).toISOString(),
+      link: reference ? { label: reading.sourceLabel, citation: { ...citationFor(reference), ...emailClip(reference.sourceMessageId, symbol) } } : null };
+  }).filter(Boolean);
+}
+// Every held security against every product's latest word. A removal is the end of one product's listing, so a
+// published Trade or Trend that backs the held side from a later date outranks it, whatever product printed either.
+// A name still listed the other way, an open alert and a Sell-SOME are standing instructions and keep standing.
+function scanBook(context, now) {
+  return scanHoldings(context.stanceBook, context.holdings.positions).map(scanned => {
+    const signals = publishedSignals(context, scanned.symbol, now);
+    const [backs, opposes] = scanned.side === 'LONG' ? ['BULLISH', 'BEARISH'] : ['BEARISH', 'BULLISH'];
+    const against = signals.filter(signal => signal.current && signal.call.bias === opposes).sort((a, b) => b.at.localeCompare(a.at));
+    const backing = signals.filter(signal => signal.current && !signal.broken && signal.call.bias === backs);
+    const outranked = item => item.stance.startsWith('EXIT_') && item.slot !== 'real-time-alert'
+      && backing.some(signal => signal.call.date > item.date) && !against.some(signal => signal.call.date > item.date);
+    return { ...scanned, opposing: scanned.opposing.filter(item => !outranked(item)), signals, against };
+  });
+}
 function fundingTrimCandidates(context, now, portfolio, stances) {
   const book = context.holdings;
   const rules = new Map(portfolio.map(item => [item.symbol, item.rule?.rule]));
   const opposed = new Set(stances.filter(item => item.presentation.stance).map(item => item.symbol));
   const candidates = [];
-  for (const scanned of scanHoldings(context.stanceBook, book.positions)) {
-    if (scanned.side !== 'LONG') continue;
+  for (const scanned of scanBook(context, now)) {
+    // A trim is sized in % of NLV off the stock; an option has no verified weight to sell down.
+    if (scanned.side !== 'LONG' || scanned.option) continue;
     const { symbol } = scanned;
     const weight = holdingState(book, symbol, true, now).currentHolding?.weightPct ?? null;
     const line = Object.values(context.riskRangeWatch?.lines || {}).find(item => symbolOf(item.symbol) === symbol && item.price !== null && number(item.pct) !== null);
@@ -821,8 +868,9 @@ function fundingTrimCandidates(context, now, portfolio, stances) {
     if (isCashLikeSymbol(symbol)) [tier, reason] = [0, 'cash fund'];
     else if (line && ['top', 'above'].includes(line.zone)) [tier, reason] = [1, rangeWhere(line.zone, line.pct)];
     else if (opposed.has(symbol) && scanned.opposing.length) {
-      const call = stanceCall(scanned.opposing[0]);
-      [tier, reason] = [2, `${call.product} ${titled(call.action)} ${monthDay(call.date)}`];
+      // The newest word against it, whichever product printed it.
+      const call = [...scanned.against.map(signal => signal.call), stanceCall(scanned.opposing[0])].sort((a, b) => b.date.localeCompare(a.date))[0];
+      [tier, reason] = [2, `${call.product} ${titled(call.action)}${SIGNALS.includes(call.bias) && ['TRADE', 'TREND'].includes(call.action) ? ` ${titled(call.bias)}` : ''} ${monthDay(call.date)}`];
     } else if (['TRADE_BREAK', 'TREND_BREAK'].includes(rule)) [tier, reason] = [2, rule === 'TRADE_BREAK' ? 'Trade broke' : 'Trend broke'];
     else if (!scanned.supporting.length && !bullish) [tier, reason] = [3, 'no product behind it'];
     else if (['ABOVE_MAX', 'RISK_CAP'].includes(rule)) [tier, reason] = [4, rule === 'ABOVE_MAX' ? 'above MAX' : 'too volatile to size'];
@@ -885,22 +933,25 @@ const amount = value => String(Math.round(value * 100) / 100);
 // Where the position is, where the calls take it, and the order between them.
 // A trim goes no lower than the security's own MIN and keeps its side.
 function stanceOrder(context, symbol, state, side, partial, now) {
-  const quantity = Math.abs(state.quantity);
+  // Options close in contracts, and by what was bought: a long put is sold though it bets on a fall.
+  const option = state.option || null;
+  const quantity = option ? option.contracts : Math.abs(state.quantity);
   const weight = state.currentHolding?.weightPct ?? null;
-  const verb = side === 'LONG' ? 'SELL' : 'BUY';
-  const current = { side, quantity, weightPct: weight };
-  if (!partial) return { verdict: 'exit', current, target: { side: null, quantity: 0, weightPct: 0 }, order: { verb, quantity, note: `to close ${side.toLowerCase()}` } };
+  const verb = option ? option.closeVerb : side === 'LONG' ? 'SELL' : 'BUY';
+  const current = { side, quantity, weightPct: weight, ...(option ? { label: option.label } : {}) };
+  const unit = option ? { unit: 'contract' } : {};
+  if (!partial) return { verdict: 'exit', current, target: { side: null, quantity: 0, weightPct: 0 }, order: { verb, quantity, ...unit, note: `to close ${side.toLowerCase()}` } };
   const held = (context.holdings.ruleHoldings || []).find(candidate => symbolOf(candidate.holding) === symbol);
   const min = held && weight !== null ? number(evaluatePortfolioRule({ ...held, weightPct: weight }, context.holdings.asOf || now.toISOString()).minWeight) : null;
-  if (min === null || min >= weight) return { verdict: 'trim', current, target: { side, quantity: null, weightPct: null }, order: { verb, quantity: null, note: `some · stays ${side.toLowerCase()}` } };
+  if (min === null || min >= weight) return { verdict: 'trim', current, target: { side, quantity: null, weightPct: null }, order: { verb, quantity: null, ...unit, note: `some · stays ${side.toLowerCase()}` } };
   const remaining = Math.round(quantity * min / weight * 100) / 100;
   return { verdict: 'trim', current, target: { side, quantity: remaining, weightPct: min },
     order: { verb, quantity: Math.round((quantity - remaining) * 100) / 100, upTo: true, note: `stays ${side.toLowerCase()}` } };
 }
-const orderLine = ({ order }) => `${order.verb} ${order.quantity === null ? 'some' : `${amount(order.quantity)} ${order.quantity === 1 ? 'share' : 'shares'}`}`;
-// The three most recent product calls on a held security, either way: the standing ones and the book's
-// earlier calls, one row per product, action and day.
-const latestCalls = ({ opposing, supporting, history }) => [...new Map([...opposing, ...supporting, ...(history || [])].map(stanceCall)
+const orderLine = ({ order }) => `${order.verb} ${order.quantity === null ? 'some' : `${amount(order.quantity)} ${order.unit || 'share'}${order.quantity === 1 ? '' : 's'}`}`;
+// The three most recent product calls on a held security, either way: the published Trade and Trend, the
+// standing ones and the book's earlier calls, one row per product, action and day.
+const latestCalls = ({ opposing, supporting, history, signals }) => [...new Map([...(signals || []).map(signal => signal.call), ...[...opposing, ...supporting, ...(history || [])].map(stanceCall)]
   .map(call => [[call.product, call.action, call.date].join('|'), call])).values()]
   .sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product)).slice(0, 3);
 // A position held past the alert that closed Hedgeye's view of it. Another product still listing the held side
@@ -928,13 +979,12 @@ function untrackedFinding(context, now, scanned, state, sourceLinks) {
 // verified read after Gateway connects sees every contradiction at once.
 function stanceFindings(context, now, verified) {
   if (!verified) return [];
-  const book = context.stanceBook;
   const output = [];
-  for (const scanned of scanHoldings(book, context.holdings.positions)) {
+  for (const scanned of scanBook(context, now)) {
     if (!scanned.opposing.length) continue;
-    const { symbol, opposing, supporting } = scanned;
+    const { symbol, opposing, supporting, against } = scanned;
     const state = holdingState(context.holdings, symbol, true, now);
-    if (!state.quantity) continue;
+    if (!heldSide(state)) continue;
     const partial = opposing.every(item => item.partial);
     const sourceLinks = opposing.map(item => ({ label: STANCE_PRODUCT_NAMES[item.product], citation: { id: `cite_${hash([item.sourceUri, item.slot, item.date, item.stance]).slice(0, 24)}`,
       title: `${STANCE_PRODUCT_NAMES[item.product]}: ${symbol} ${item.label}`, product: item.product, publicationDate: item.date, sourceUri: item.sourceUri, excerpt: item.headline || `${symbol} ${item.label}`,
@@ -950,17 +1000,23 @@ function stanceFindings(context, now, verified) {
     const latest = opposing[0];
     const previous = (context.previousAttention || []).find(item => item.id === `attention:portfolio:${hash(key).slice(0, 28)}`
       && !['resolved', 'superseded'].includes(item.state));
-    const baseline = previous?.stanceBaseline?.date === latest.date ? previous.stanceBaseline : { date: latest.date, quantity: state.quantity };
-    if (partial && Math.abs(state.quantity) < Math.abs(baseline.quantity)) continue;
+    const size = state.option ? state.option.contracts : state.quantity;
+    const baseline = previous?.stanceBaseline?.date === latest.date ? previous.stanceBaseline : { date: latest.date, quantity: size };
+    if (partial && Math.abs(size) < Math.abs(baseline.quantity)) continue;
     const calls = latestCalls(scanned);
     const plan = stanceOrder(context, symbol, state, scanned.side, partial, now);
     const rows = [...positionRows(state),
       ...calls.map(call => row(call.product, `${call.action} ${monthDay(call.date)} · ${call.bias}`)),
       { ...row('Order', orderLine(plan)), requiresFreshHoldings: true },
       ...durationRows(context, symbol, now)];
-    const result = finding({ key, material: [scanned.side, opposing.map(item => [item.slot, item.stance, item.date])],
+    // A published Trade or Trend against the position is part of the reason, and dates the card when it is the newest.
+    // Its reprint each morning is the same reading, so only a change of reading makes a read card unread.
+    const reasons = [...against.map(signal => ({ date: signal.call.date, at: signal.at, link: signal.link })), ...opposing.map((item, index) => ({ date: item.date, at: item.at, link: sourceLinks[index] }))]
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const result = finding({ key, material: [scanned.side, opposing.map(item => [item.slot, item.stance, item.date]),
+      ...(against.length ? [against.map(signal => [signal.field, signal.call.product, signal.call.bias]).sort()] : [])],
       symbol, kind: 'portfolio', priority: 0, severity: ACTION_REQUIRED, action: plan.verdict,
-      publishedAt: opposing.map(item => item.at).sort().at(-1), rows, sourceLinks, state: { ...state, stanceBaseline: baseline } });
+      publishedAt: reasons[0].at, rows, sourceLinks: reasons.map(reason => reason.link).filter(Boolean), state: { ...state, stanceBaseline: baseline } });
     // The security record names every ticker (ETF Pro, alerts, removed listings); a
     // Signal Strength roster name stands in only while the record cannot.
     const name = securityName(context, symbol) || [...opposing, ...supporting].find(item => item.name)?.name;
@@ -986,7 +1042,7 @@ function stanceAddFindings(context, now, verified) {
       const added = alert ? entry.date : entry.since || entry.date;
       if (!addIsCurrent(added, context.marketDate, entry.product === 'etf-pro' ? ADD_WINDOW_DAYS : 0)) continue;
       const state = holdingState(context.holdings, symbol, true, now);
-      if (state.quantity) continue;
+      if (heldSide(state)) continue;
       const said = alert ? `${product} ${entry.label} signal on ${symbol}` : `${product} added ${symbol} (${side})`;
       const rows = [row('Action', `${said}, not held → ${openVerb(side)}`), ...positionRows(state), ...durationRows(context, symbol, now)];
       const citation = { id: `cite_${hash([entry.sourceUri, slot, added, entry.stance]).slice(0, 24)}`, title: `${product}: ${symbol} ${entry.label}`, product: entry.product,

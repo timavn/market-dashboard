@@ -211,6 +211,8 @@ const Toned = ({ value }) => <span className={toneClass(STANCE_TONES[value])}>{v
 // A position reads as its % of the portfolio, green Long and red Short; shares
 // belong only to the order. Without a verified weight it reads —.
 function stancePosition(position) {
+  // Options held instead of the stock are named for what they are ("Long put"), colored by the side they bet on.
+  if (position.label) return <span className={toneClass(STANCE_TONES[position.side])}>{position.label}</span>;
   if (position.quantity === 0) return '0.00%';
   if (position.weightPct === null || position.weightPct === undefined) return '—';
   return <span className={toneClass(STANCE_TONES[position.side])}>{position.weightPct.toFixed(2)}%</span>;
@@ -221,7 +223,7 @@ function OrderText({ children }) {
   const tone = STANCE_TONES[verb.toUpperCase()];
   return tone ? <><span className={toneClass(tone)}>{verb}</span>{rest.length ? ` ${rest.join(' ')}` : ''}</> : children;
 }
-const orderShares = order =>order.quantity === null ? 'some' : `${amount(order.quantity)} ${order.quantity === 1 ? 'share' : 'shares'}`;
+const orderShares = order => order.quantity === null ? 'some' : `${amount(order.quantity)} ${order.unit || 'share'}${order.quantity === 1 ? '' : 's'}`;
 
 // Stance alerts: the latest product calls, then the move from the current
 // position to the target and the order that gets there.

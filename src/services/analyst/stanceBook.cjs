@@ -5,6 +5,7 @@
 // Version 2 reads SOME from alert bodies. Version 3 reads a Real-Time Alert Cover-SOME as closing the short, as the
 // RTA board does, and a "Sell Signal" that shorts as a Short. Version 5 drops the Signal Strength Shorts list. An older
 // book is rebuilt from the ledger.
+const { heldPositions } = require('./heldPositions.cjs');
 const STANCE_BOOK_VERSION = 5;
 const STANCE_PRODUCTS = new Set(['signal-strength', 'etf-pro', 'real-time-alert']);
 // Signal Strength Shorts was a trial that ended; its last list is from 2026-10-30. Its stored rows are never a
@@ -305,16 +306,11 @@ const droppedListing = (book, slot, entry) => Boolean(entry.roster && book?.rost
 // Compare every held position to its ticker's standing stances. An opposing
 // stance stands unless some product supports the held side from a later date.
 function scanHoldings(book, positions = []) {
-  const held = new Map();
-  for (const position of positions) {
-    if (position.category === 'event_contract' || typeof position.quantity !== 'number') continue;
-    const symbol = symbolOf(position.symbol);
-    held.set(symbol, (held.get(symbol) || 0) + position.quantity);
-  }
   const rows = [];
-  for (const [symbol, quantity] of held) {
-    if (!quantity) continue;
-    const side = quantity > 0 ? 'LONG' : 'SHORT';
+  // Options held without the stock take the side they bet on; legs pointing both ways take none.
+  for (const [symbol, { quantity, option }] of heldPositions(positions)) {
+    const side = quantity > 0 ? 'LONG' : quantity < 0 ? 'SHORT' : option?.side;
+    if (!side) continue;
     const supporting = [];
     const opposing = [];
     for (const [slot, entry] of Object.entries(book?.tickers?.[symbol] || {})) {
@@ -331,7 +327,7 @@ function scanHoldings(book, positions = []) {
     // Earlier calls for or against the held side, newest first.
     const history = (book?.history?.[symbol] || []).filter(entry => [EFFECTS[entry.stance]?.supports, EFFECTS[entry.stance]?.opposes].includes(side))
       .map(entry => ({ ...entry, productLabel: SLOT_LABELS[entry.slot], partial: Boolean(EFFECTS[entry.stance].partial) }));
-    rows.push({ symbol, side, quantity, opposing: standing, supporting, history });
+    rows.push({ symbol, side, quantity, ...(option ? { option } : {}), opposing: standing, supporting, history });
   }
   return rows;
 }

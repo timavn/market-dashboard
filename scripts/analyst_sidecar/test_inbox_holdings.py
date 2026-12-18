@@ -62,12 +62,25 @@ class InboxHoldingsTests(unittest.TestCase):
     def test_missing_mark_or_currency_mismatch_never_falls_back_to_cost_or_saved_weight(self):
         for change in [{"currentValuesLiveVerified": False}, {"portfolioWeightVerified": False}, {"marketValue": None}, {"currency": "EUR"},
                        {"stale": True}, {"fromCache": True}, {"seeded": True}, {"mock": True},
-                       {"valuationBasis": "cost_basis"}, {"instrumentCategory": "listed_option"},
+                       {"valuationBasis": "cost_basis"},
                        {"quoteObservedAt": "2026-09-15T16:58:59Z"}, {"quoteObservedAt": None}]:
             with self.subTest(change=change):
                 source = portfolio()
                 source["data"]["positions"][0].update(change, costBasis=2500, weightPct=2.5)
                 self.assertIsNone(current_holding_weights(source, NOW)[0]["currentHolding"])
+
+    def test_an_option_is_never_weighed_as_its_stock_nor_withholds_the_stock_weight(self):
+        # IBKR lists a held option without its exchange, so its category can read "other".
+        for change in [{"instrumentCategory": "listed_option"}, {"secType": "OPT"}]:
+            with self.subTest(change=change):
+                source = portfolio()
+                stock = source["data"]["positions"][0]
+                option = {**stock, "quantity": -1, "marketValue": None, **change}
+                source["data"]["positions"].append(option)
+                rows = current_holding_weights(source, NOW)
+                self.assertEqual([(row["quantity"], row["currentHolding"]["weightPct"]) for row in rows], [(-10, 2.5)])
+                source["data"]["positions"] = [option]
+                self.assertEqual(current_holding_weights(source, NOW), [])
 
     def test_summary_requires_value_currency_freshness_and_complete_account_coverage(self):
         for change in [{"observedAt": None}, {"observedAt": "2026-09-15T16:58:59Z"}, {"from_cache": True},

@@ -171,6 +171,9 @@ test('reads a position aside, a lead-in, a while-clause, the curve named after t
     ['UST 10yr Yield’s Fractal Dimension ( Risk Range™ Signal ) continues to signal lower-highs and Bearish TRADE', ['UST10Y.trade=BEARISH']],
     ['Treasury yields remain bullish on both trade and trend signals across the 2-year, 10-year, and 30-year maturities.',
       ['UST10Y.trade=BULLISH', 'UST10Y.trend=BULLISH', 'UST2Y.trade=BULLISH', 'UST2Y.trend=BULLISH', 'UST30Y.trade=BULLISH', 'UST30Y.trend=BULLISH']],
+    ['Both the UST 10 and 30 year yields continue to signal Bearish TRADE and TREND (bullish for TLT, ZROZ, BNDD, etc.).',
+      ['UST10Y.trade=BEARISH', 'UST10Y.trend=BEARISH', 'UST30Y.trade=BEARISH', 'UST30Y.trend=BEARISH']],
+    ['The 10-year and 30-year Treasury yields also broke below TREND support at 4.95% and 5.38%, respectively.', ['UST10Y.trend=BEARISH', 'UST30Y.trend=BEARISH']],
     ['(8:30-9:22) • Hedgeye is also long Consumer Staples, Utilities and Health Care , giving it four long S&P sectors while the S&P itself is bearish trade and trend.',
       ['SPX.trade=BEARISH', 'SPX.trend=BEARISH']],
     ['He cited the 10-year Treasury yield breaking below Hedgeye’s 5.07% trade signal.', ['UST10Y.trade=BEARISH']],
@@ -191,6 +194,7 @@ test('a level break without a side, a past or conditional break, and an untracke
     'The 10-year yield has not broken below its trade level',
     'The S&P 500 broke below its trade level yesterday',
     'Treasury yields remain bullish on both trade and trend signals across the 2-year, 20-year, and 30-year maturities.',
+    'Both the UST 10 and 20 year yields continue to signal Bearish TRADE and TREND',
     'The last inflation report on 9/11 brought the S&P and Nasdaq to Neutral trend.',
     'The two-year yield signal returned to bullish trade and trend about two weeks ago, ahead of CPI.',
   ]) assert.deepEqual(read(text), [], text);
