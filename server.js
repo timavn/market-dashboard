@@ -1518,20 +1518,14 @@ const RISK_RANGE_MAX_SYMBOLS = 200;
 let riskRangeSizeNotes = null;
 app.get('/api/analyst/risk-range-lines', async (req, res) => {
   try {
-    const { sizeNotesFromEvents } = require('./src/services/analyst/riskRangeWatch.cjs');
+    const { rangesFromRecords, sizeNotesFromEvents } = require('./src/services/analyst/riskRangeWatch.cjs');
     const { loadStanceLedger } = require('./src/services/analyst/stanceBook.cjs');
     const symbols = [...new Set(String(req.query.symbols || '').split(',').map(symbol => symbol.trim().toUpperCase()).filter(Boolean))].slice(0, RISK_RANGE_MAX_SYMBOLS);
     const now = new Date();
     const batches = [];
     for (let offset = 0; offset < symbols.length; offset += securityUniverse.MAX_SYMBOLS) batches.push(symbols.slice(offset, offset + securityUniverse.MAX_SYMBOLS));
     const records = await Promise.all(batches.map(batch => securityUniverse.load(batch, { fields: ['research'] }).catch(() => null)));
-    const ranges = records.flatMap(record => Object.values(record?.rows || {})).map(({ symbol, research }) => {
-      const field = research?.riskRange;
-      const [low, high] = [Number(field?.value?.lrr), Number(field?.value?.hrr)];
-      // A proxy or unmatched reading is another instrument's range; this security has no bar of its own.
-      return field?.status === 'available' && field.match === 'direct' && low > 0 && high > low
-        ? { symbol, low, high, source: field.source || null, sourceId: field.sourceId || null, asOf: field.asOf || null, cadence: field.cadence || 'daily', messageId: field.sourceMessageId || null } : null;
-    }).filter(Boolean);
+    const { ranges, complete } = rangesFromRecords(records);
     // The printing product's own email (daily sheet, Early Look, Investing Ideas, a tracker), named by its stored copy.
     for (const range of ranges.filter(item => item.sourceId && item.asOf && !item.messageId)) range.messageId = await snapshotEmailId(range.sourceId, range.asOf);
     const prices = Object.fromEntries((await Promise.all(ranges.map(async ({ symbol }) => {
@@ -1544,7 +1538,7 @@ app.get('/api/analyst/risk-range-lines', async (req, res) => {
       const ledger = await loadStanceLedger(dynamodb, { days: 7, now }).catch(() => null);
       if (ledger) riskRangeSizeNotes = { at: now.getTime(), notes: sizeNotesFromEvents(ledger.events) };
     }
-    res.json({ marketDate: defaultResearchMarketDate(now), complete: records.every(Boolean), ranges, prices, sizeNotes: riskRangeSizeNotes?.notes || [] });
+    res.json({ marketDate: defaultResearchMarketDate(now), complete, ranges, prices, sizeNotes: riskRangeSizeNotes?.notes || [] });
   } catch (error) {
     console.error('[risk-range-lines]', error.message);
     res.status(503).json({ error: 'Risk range lines unavailable' });

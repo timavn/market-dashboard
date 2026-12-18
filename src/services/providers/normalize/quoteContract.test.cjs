@@ -263,4 +263,10 @@ test('a currency pair keeps the decimals its daily move lives in', () => {
   assert.deepEqual([served.price, served.change, served.previousClose, served.changePercent], ['1.0688', '-0.0079', '1.0767', '-0.73']);
   const plain = toLegacyQuote({ symbol: 'EURUSD', providerSymbol: 'EURUSD=X', secType: 'STK', valid: true, mark: 1.0688, close: 1.0767 });
   assert.equal(plain.price, '1.0688');
+  const priced = (fields) => toLegacyQuote({ symbol: 'X', valid: true, close: 5.316, ...fields }).price;
+  assert.equal(priced({ secType: 'FUT', mark: 5.3095 }), '5.3095');
+  assert.equal(priced({ secType: 'STK', providerSymbol: 'NG=F', mark: 3.924 }), '3.9240');
+  assert.equal(priced({ secType: 'FUT', mark: 94.69 }), '94.69');
+  assert.equal(priced({ secType: 'STK', mark: 0.4321 }), '0.4321');
+  assert.equal(priced({ secType: 'STK', mark: 9.8765 }), '9.88');
 });

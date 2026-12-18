@@ -2,6 +2,8 @@
 // session. Thirds match the Predictive Markets bar: 33% and below is the bottom,
 // 66% and above the top. Sizing into the wrong end is the costly mistake: a short
 // added at the low end, or a long added at the high end.
+const { latestResearchMarketDate } = require('../../utils/researchProductRegistry.cjs');
+
 const WATCH_VERSION = 1;
 // A zone change counts once the price clears the boundary by 2% of the range's width,
 // so a price sitting on a line does not flip it back and forth.
@@ -94,6 +96,32 @@ function foldRiskRangeWatch(stored, { marketDate = null, ranges = [], prices = {
   return { watch, changed: !previous || previous.marketDate !== marketDate || material(previous) !== material(watch) };
 }
 
+/**
+ * The watch as it may be read now. Ranges reset every session, so one printed for an earlier session
+ * says nothing, however the stored watch came to hold it (a failed read on Monday leaves Friday's).
+ */
+function currentSessionWatch(watch, now = new Date()) {
+  if (!watch?.lines) return watch;
+  const session = latestResearchMarketDate(now);
+  return { ...watch, lines: Object.fromEntries(Object.entries(watch.lines).filter(([, line]) => line?.asOf === session)) };
+}
+
+/**
+ * Each security's own published range from the central records. A record whose research could not be
+ * read looks like one with no range, so the read is complete only when none of them failed.
+ */
+function rangesFromRecords(records = []) {
+  const rows = records.flatMap(record => Object.values(record?.rows || {}));
+  const ranges = rows.map(({ symbol, research }) => {
+    const field = research?.riskRange;
+    const [low, high] = [Number(field?.value?.lrr), Number(field?.value?.hrr)];
+    // A proxy or unmatched reading is another instrument's range; this security has no bar of its own.
+    return field?.status === 'available' && field.match === 'direct' && low > 0 && high > low
+      ? { symbol, low, high, source: field.source || null, sourceId: field.sourceId || null, asOf: field.asOf || null, cadence: field.cadence || 'daily', messageId: field.sourceMessageId || null } : null;
+  }).filter(Boolean);
+  return { ranges, complete: records.every(Boolean) && rows.every(row => row.research && row.research.riskRange?.reason !== 'piece-unavailable') };
+}
+
 // "Covered my DRAM down to its MIN position SIZE": Keith stating his own size for one
 // named ticker. The ticker must be printed in capitals, and a conditional, future or
 // negated lead-in voids it: a wrong note is worse than a missed one.
@@ -136,4 +164,4 @@ function rangeHistory({ bars = [], daily = [], sessions = 60 } = {}) {
   return rows.slice(-sessions);
 }
 
-module.exports = { HYSTERESIS, WRONG_ZONES, foldRiskRangeWatch, rangeHistory, rangeZone, sizeNotesFromEvents };
+module.exports = { HYSTERESIS, WRONG_ZONES, currentSessionWatch, foldRiskRangeWatch, rangeHistory, rangesFromRecords, rangeZone, sizeNotesFromEvents };

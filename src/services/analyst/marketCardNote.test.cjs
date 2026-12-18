@@ -44,6 +44,20 @@ test('rejects an answer citing a figure outside the readings or missing a catego
     { happening: '417 fell against 86.', matters: 'Only 44% hold.' });
 });
 
+test('a figure keeps the sign and the unit it was given', () => {
+  const request = normalizeRequest(body({ groups: [{ id: 'mixed', title: 'Mixed', note: 'Range 25\u201375.', rows: [
+    { label: 'Median return', value: '-1.84%' }, { label: 'Growth vs value', value: '+0.52 pp' }, { label: '10-year yield', value: '4.31%', definition: '+3.2 bp today' },
+    { label: 'Above 50D average', value: '44%' } ] }] }));
+  const rejected = text => unsupportedNumbers(text, request);
+  for (const text of ['+1.84%', 'The median stock rose 1.84%.', 'A 1.84% gain.', 'up by about 1.84%']) assert.deepEqual(rejected(text), ['1.84'], text);
+  for (const text of ['1.84 bp', 'fell 1.84 basis points', '1.84 percentage points']) assert.deepEqual(rejected(text), ['1.84'], text);
+  assert.deepEqual(rejected('500% of it'), ['500']);
+  assert.deepEqual(rejected('Yields fell 3.2 bp.'), ['3.2']);
+  assert.deepEqual(rejected('Growth leads by 0.52%.'), ['0.52']);
+  for (const text of ['-1.84%', '\u22121.84%', 'The median stock fell 1.84%.', 'a 1.84% decline', 'down 1.84 percent', 'The S&P 500 fell.', 'Growth leads by 0.52 percentage points.',
+    'The 10-year rose 3.2 basis points to 4.31%.', 'Breadth fell to 44%.', 'between 25 and 75', '25-75', 'a 1.84% move', 'the 50-day average']) assert.deepEqual(rejected(text), [], text);
+});
+
 test('one accepted answer per set of readings; a rejected answer gets one retry and is never kept', async () => {
   let calls = 0;
   const bad = answer({ happening: 'About 83% fell.', matters: 'x' });
@@ -51,7 +65,7 @@ test('one accepted answer per set of readings; a rejected answer gets one retry 
   const service = createMarketCardNoteService({ token: 'token', run: async ({ url, prompt }) => {
     assert.match(url, /token=token$/);
     assert.match(prompt, /86 \/ 417/);
-    if (calls % 2 === 1) assert.match(prompt, /rejected because it cited figures that are not in the readings \(83\)/);
+    if (calls % 2 === 1) assert.match(prompt, /rejected because it cited figures that are not in the readings \(83\), or gave one the wrong sign or unit/);
     return replies[calls++];
   } });
   await assert.rejects(service.explain(body()), { code: 'CARD_NOTE_REJECTED', statusCode: 502 });

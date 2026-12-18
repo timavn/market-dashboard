@@ -2,6 +2,7 @@ const { createHash } = require('node:crypto');
 const { evaluatePortfolioRule } = require('../../utils/portfolioReviewRules.js');
 const { isCashLikeSymbol } = require('../../utils/signalWeightedPositionSizing.js');
 const { sourceActionEvidence, describeAnalystFinding } = require('../../utils/analystFindingPresentation.cjs');
+const { currentSessionWatch } = require('./riskRangeWatch.cjs');
 const { STANCE_PRODUCTS, retiredStanceEvent, foldStanceEvents, scanHoldings, stanceCall } = require('./stanceBook.cjs');
 const { MESSAGE_ID, TERM } = require('../../utils/sourceEmailClip.cjs');
 const { alphaCodeVerdict, brokenAlphaCodeLine } = require('./alphaCodeWatch.cjs');
@@ -117,7 +118,7 @@ function listingBias(book, symbol) {
   const said = entry => { const call = stanceCall(entry); return `${call.product} ${call.action} ${monthDay(call.date)}`; };
   if (values.length === 1) {
     const listing = newest.find(entry => LISTED_BIAS[entry.stance]);
-    return { value: values[0], at, basis: 'inferred', note: `Inferred from list membership (${said(listing)}); not stated by the source` };
+    return { value: values[0], at, said: said(listing), basis: 'inferred', note: `Inferred from list membership (${said(listing)}); not stated by the source` };
   }
   const exit = newest.find(entry => !LISTED_BIAS[entry.stance]) || newest[0];
   const broke = exit.product === 'etf-pro' && exit.stance.startsWith('EXIT_') ? 'Trade and/or Trend broke; which is not stated' : 'direction not stated';
@@ -128,8 +129,9 @@ function readingTime(...dates) {
   return dates.map(time).find(Number.isFinite) ?? -Infinity;
 }
 // Every security alert states each duration; one without verified evidence reads N/A.
-// Trade and Trend fall back to RTA / ETF Pro list membership unless an explicit
-// reading is at least as new as the latest listing change.
+// A published Trade or Trend is never replaced by the direction of a listing, even a
+// newer one: the listing is named beside it. List membership stands in only where no
+// reading was published. A newer removal says the line broke, so it still clears both.
 function durationRows(context, symbol, now) {
   const held = (context.holdings?.ruleHoldings || []).find(candidate => symbolOf(candidate.holding) === symbol);
   const decision = context.research?.bySymbol?.[symbol]?.decision || {};
@@ -149,7 +151,10 @@ function durationRows(context, symbol, now) {
       at = readingTime(descriptor?.publishedAt, descriptor?.sourceDate);
     }
     // A line broken after the latest reading reads the side the price crossed to.
-    const fromListing = listed && ['trade', 'trend'].includes(field) && !(SIGNALS.includes(value) && at >= listed.at);
+    const published = SIGNALS.includes(value);
+    const listing = listed && ['trade', 'trend'].includes(field) && !(published && at >= listed.at) ? listed : null;
+    // An undated reading cannot be placed against the listing, so it does not stand against one.
+    const fromListing = listing && !(published && Number.isFinite(at) && listing.value);
     // A reading whose Alpha Code line the price has crossed since reads Neutral until reclaimed.
     const broken = ['trade', 'trend'].includes(field)
       && brokenAlphaCodeLine(context.alphaCodeWatch, symbol, field, fromListing ? { value: listed.value, at: listed.at } : { value, at });
@@ -158,7 +163,8 @@ function durationRows(context, symbol, now) {
       const text = listed.value ? listed.value[0] + listed.value.slice(1).toLowerCase() : 'N/A';
       return { ...row(label, text), basis: listed.basis, note: listed.note };
     }
-    return row(label, SIGNALS.includes(value) ? value[0] + value.slice(1).toLowerCase() : 'N/A');
+    return { ...row(label, published ? value[0] + value.slice(1).toLowerCase() : 'N/A'),
+      ...(listing && listing.value !== value ? { note: `Published ${monthDay(new Date(at).toISOString().slice(0, 10))}; since then ${listing.said}, which states no ${label}` } : {}) };
   });
 }
 // Alpha Code lines are watched by the symbol quoted for them (CL=F for WTI, USO for itself).
@@ -1082,7 +1088,8 @@ function evaluateResearchAttention(context = {}, now = new Date()) {
   // relevance and current evidence gates remain specific to each reading.
   const sentenceMemo = new Map();
   // One fold serves the stance scan and every alert's list-inferred Trade/Trend.
-  context = { ...context, stanceBook: foldStanceEvents(context.stanceBook, context.events || [], now).book };
+  context = { ...context, stanceBook: foldStanceEvents(context.stanceBook, context.events || [], now).book,
+    ...(context.riskRangeWatch ? { riskRangeWatch: currentSessionWatch(context.riskRangeWatch, now) } : {}) };
   const verified = freshBook(context.holdings, now);
   const diagnostics = [...(context.diagnostics || [])];
   if (!verified) diagnostics.push({ component: 'holdings', status: 'unavailable' });

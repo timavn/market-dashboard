@@ -90,6 +90,9 @@ ACCOUNT_SUMMARY_TAG_SET = {
 # No trade prints at IBKR: the quoted market is the price. The API applies the
 # same rule (src/utils/marketQuoteReference.cjs).
 QUOTE_ONLY_SEC_TYPES = {"CASH", "CMDTY"}
+# An option can go days without a trade. Its quoted market is returned once the wait for a
+# trade is over, so The Analyst can still value a held one; the API never prices by it.
+OPTION_SEC_TYPES = {"OPT", "FOP"}
 
 
 def now_iso() -> str:
@@ -109,7 +112,7 @@ def _quote_timestamp_age_sec(value: Any, now: Optional[datetime] = None) -> Opti
     return (reference - parsed.astimezone(timezone.utc)).total_seconds()
 
 
-def raw_quote_is_ready(raw: Optional[Dict[str, Any]], max_age_sec: float = 60.0) -> bool:
+def raw_quote_is_ready(raw: Optional[Dict[str, Any]], max_age_sec: float = 60.0, *, wait_over: bool = False) -> bool:
     """Return true only for a provider-timestamped, non-frozen market mark."""
     if not raw or raw.get("priceState") != "market_mark":
         return False
@@ -122,7 +125,8 @@ def raw_quote_is_ready(raw: Optional[Dict[str, Any]], max_age_sec: float = 60.0)
         return False
     # The bid and ask often arrive before the last trade. Only spot currencies
     # and metals, which print no trades, are complete without one.
-    quote_only = str(raw.get("secType") or "").upper() in QUOTE_ONLY_SEC_TYPES
+    sec_type = str(raw.get("secType") or "").upper()
+    quote_only = sec_type in QUOTE_ONLY_SEC_TYPES or (wait_over and sec_type in OPTION_SEC_TYPES)
     if not (
         positive(raw.get("last"))
         or (quote_only and positive(raw.get("bid")) and positive(raw.get("ask")))
@@ -1199,7 +1203,7 @@ class StreamManager:
             return {"quote": None, "error": str(exc) or "quote_request_failed"}
         return {
             "quote": raw if generation == self._connection_generation and self.connected else None,
-            "error": (None if raw_quote_is_ready(raw) else "quote_timeout") if generation == self._connection_generation and self.connected else "connection_changed",
+            "error": (None if raw_quote_is_ready(raw, wait_over=True) else "quote_timeout") if generation == self._connection_generation and self.connected else "connection_changed",
             "from_cache": False,
             "refreshMode": "broker_snapshot" if force_refresh else "current_stream",
         }

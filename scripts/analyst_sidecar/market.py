@@ -854,12 +854,18 @@ class BalanceContextReader:
         return result
 
 
+# Priced by the middle of their quoted market when there is no last trade: spot currencies and
+# metals never print one, and an option can go days without one. Everything else needs a trade.
+QUOTED_MARKET_SEC_TYPES = {"CASH", "CMDTY", "OPT", "FOP"}
+
+
 def verified_live_quote(raw: dict[str, Any], *, max_age_seconds: float = IBKR_QUOTE_MAX_AGE_SECONDS) -> bool:
     if str(raw.get("dataType") or "").lower() != "live":
         return False
     if raw.get("priceState") != "market_mark":
         return False
-    if not (_finite_positive(raw.get("last")) or (_finite_positive(raw.get("bid")) and _finite_positive(raw.get("ask")))):
+    quoted = str(raw.get("secType") or "").upper() in QUOTED_MARKET_SEC_TYPES
+    if not (_finite_positive(raw.get("last")) or (quoted and _finite_positive(raw.get("bid")) and _finite_positive(raw.get("ask")))):
         return False
     entitlement = str(raw.get("entitlementStatus") or "").lower()
     if entitlement in {"", "denied", "not_entitled", "unavailable", "disabled", "offline"}:

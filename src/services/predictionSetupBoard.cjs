@@ -93,9 +93,12 @@ function tradeReading(market, securityIntelligence, marketDate, publishedStateme
   return own;
 }
 
+/** The unrounded mark when the quote carries one; `price` is the same reading rounded for display. */
+const quotePrice = (quote) => finite(quote?.mark) ?? finite(quote?.price);
+
 function priceReading(symbol, label, fit, quotes) {
   const quote = quotes?.[symbol];
-  const value = finite(quote?.price);
+  const value = quotePrice(quote);
   if (value === null) return null;
   return { value, symbol, label, fit, asOf: quote.timestamp || quote.asOf || null, source: quote.source || null };
 }
@@ -125,7 +128,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
     asOf = row.asOf || null;
   } else {
     const quote = quotes?.[spec.key];
-    value = finite(quote?.price);
+    value = quotePrice(quote);
     changePct = finite(quote?.changePercent);
     asOf = quote?.observedAt || quote?.timestamp || null;
   }
@@ -140,7 +143,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
 function usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedgai, marketDate }) {
   const spec = UNIVERSE.usd;
   const quote = quotes?.[spec.symbol];
-  const value = finite(quote?.price);
+  const value = quotePrice(quote);
   const range = riskRanges?.ranges?.[spec.riskRangeTicker];
   const trade = securityIntelligence ? canonicalTradeResearch(securityIntelligence, spec.tradeTicker, { date: marketDate }) : null;
   if (value === null && !range) return null;
@@ -364,7 +367,7 @@ function contractRoll(market, range, quotes, reference, { now, source = 'price' 
   if (!market.roll || !range || !Number.isFinite(reference)) return null;
   const listed = rollContracts(market, now).map((contract) => {
     const quote = quotes?.[contract.symbol];
-    return { ...contract, price: finite(quote?.price), previousClose: finite(quote?.previousClose),
+    return { ...contract, price: quotePrice(quote), previousClose: finite(quote?.previousClose),
       at: Date.parse(quote?.timestamp || quote?.asOf) };
   }).filter((contract) => contract.price !== null && contract.previousClose !== null);
   // An expired month keeps its last price for days; only months quoted together are compared.
@@ -547,7 +550,7 @@ function morningResearch({ morningSnapshots, latestEditions, cryptoQuant, rows, 
     prices.usd = usd.value;
   }
   for (const ticker of PROXY_TICKERS) {
-    const value = finite(quotes?.[ticker]?.price);
+    const value = quotePrice(quotes?.[ticker]);
     if (value !== null) references[ticker] = value;
   }
   const riskRangeTickers = Object.fromEntries(UNIVERSE.markets.filter((market) => market.hedgeye.riskRange?.product === 'risk-ranges')

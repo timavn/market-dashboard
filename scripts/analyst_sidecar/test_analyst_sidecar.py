@@ -2476,7 +2476,7 @@ class LiveDataGuardTests(unittest.IsolatedAsyncioTestCase):
         sent = []
 
         def row(symbol, sec_type, currency="USD", **extra):
-            return {"symbol": symbol, "secType": sec_type, "currency": currency, "bid": 10, "ask": 12, "dataType": "live",
+            return {"symbol": symbol, "secType": sec_type, "currency": currency, "bid": 10, "ask": 12, "last": 11, "dataType": "live",
                     "priceState": "market_mark", "entitlementStatus": "live", "timestamp": observed, **extra}
 
         async def request(path, **kwargs):
@@ -2940,6 +2940,12 @@ class LiveDataGuardTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertTrue(verified_live_quote(quote))
         self.assertEqual(current_price(quote), 123.45)
+        # UUP 29.60 x 34.41 with no last trade is not a 32.00 price.
+        quoted = {**quote, "last": None, "bid": 29.60, "ask": 34.41}
+        for sec_type in ("STK", "FUT", None):
+            self.assertIsNone(current_price({**quoted, "secType": sec_type}), sec_type)
+        for sec_type in ("OPT", "FOP", "CASH", "CMDTY"):
+            self.assertAlmostEqual(current_price({**quoted, "secType": sec_type}), 32.005, msg=sec_type)
 
 
 class OpenBBTests(unittest.IsolatedAsyncioTestCase):
