@@ -295,17 +295,16 @@ test('Structure cells stack today’s range moves, run counts with each session,
   </tr></tbody></Table>);
   expect(container.querySelector('.analyst-table-frame')).toHaveClass('is-range-board', 'has-alpha', 'has-structure');
   const [wti, spx, ust2y] = container.querySelectorAll('td');
-  expect([...wti.children].map(span => span.textContent)).toEqual(['HLLHATH', 'LH 2', 'HL 8', 'ATH 147.27 : 34%']);
+  expect([...wti.children].map(span => span.textContent)).toEqual(['HLLHATH', 'LH 2', 'HL 8', 'ATH 147.27']);
   expect(within(wti).getByText('HL')).toHaveClass('is-on');
   expect(within(wti).getByText('LH', { selector: '.analyst-prediction-structure-move' })).toHaveClass('is-against');
   expect(within(wti).getByText('HL 8')).toHaveClass('analyst-process--positive');
-  // The level reads blue; the colon and how far price sits below it read black.
+  // The level alone, in blue; how far price sits below it stays in the cell's tooltip.
   expect(within(wti).getByText('ATH 147.27')).toHaveClass('analyst-prediction-structure-record');
-  expect(within(wti).getByText(': 34%', { exact: false })).toHaveClass('analyst-prediction-structure-distance');
   // Clicking the ATH line shows the record's date beneath it; leaving it closes the note.
-  fireEvent.click(within(wti).getByRole('button', { name: 'ATH 147.27 : 34%' }));
+  fireEvent.click(within(wti).getByRole('button', { name: 'ATH 147.27' }));
   expect(within(wti).getByRole('tooltip')).toHaveTextContent('ATH on Jul 11, 2008');
-  fireEvent.blur(within(wti).getByRole('button', { name: 'ATH 147.27 : 34%' }));
+  fireEvent.blur(within(wti).getByRole('button', { name: 'ATH 147.27' }));
   expect(within(wti).queryByRole('tooltip')).toBeNull();
   expect(wti.querySelectorAll('.analyst-prediction-structure-steps i.is-higher')).toHaveLength(9 + 5);
   expect(within(wti).getByLabelText(/^Highs, oldest to today: lower, lower, higher/)).toBeInTheDocument();
@@ -316,6 +315,39 @@ test('Structure cells stack today’s range moves, run counts with each session,
   expect(spx.getAttribute('title')).toMatch(/Range top above the all-time high of 7,845 \(Oct 6, 2026\)$/);
   expect([...ust2y.children].map(span => span.textContent)).toEqual(['LL=HATH', 'HH 1', 'LL 1', 'ATH N/A']);
   expect(container).not.toHaveTextContent(/STRUCT\(/);
+});
+
+test('clicking a Structure tick shows that session’s date, low and high', () => {
+  ReactMarkdown.renderSpy.mockClear();
+  render(<AnalystPredictionReport markdown="## Rates" />);
+  const { td: Cell } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
+  const cell = value => <Cell node={{ children: [{ type: 'text', value }] }}>{value}</Cell>;
+  const sessions = 'Dec 16/4.77/4.98 · Dec 17/4.79/4.99 · Dec 18/4.78/5.02';
+  const { container } = render(<table><tbody><tr>
+    {cell(`STRUCT(+-;-1;++;+2;15.84;Sep 30, 1981;-69;0;%;AV;;+;S${sessions})`)}{cell(`STRUCT(+-;-1;++;+2;;;;0;%;S${sessions})`)}
+    {cell('STRUCT(+-;-1;++;+2;;;;0;%;AV;;+)')}{cell('STRUCT(+-;-1;++;+2;;;;0;%;AV;;+;SDec 17/4.79/4.99)')}
+  </tr></tbody></table>);
+  const [ust10y, noVolume, saved, partial] = container.querySelectorAll('td');
+  const tick = name => within(ust10y).getByRole('button', { name });
+  fireEvent.click(tick('Dec 18 high, higher'));
+  expect(within(ust10y).getByRole('tooltip')).toHaveTextContent('Dec 18 · Low 4.78% · High 5.02%');
+  expect(tick('Dec 18 high, higher')).toHaveAttribute('aria-expanded', 'true');
+  // Another tick moves the note, as the arrow keys do; a second click, Escape or leaving the ticks closes it.
+  fireEvent.click(tick('Dec 18 low, lower'));
+  fireEvent.keyDown(tick('Dec 18 low, lower'), { key: 'ArrowLeft' });
+  expect(tick('Dec 17 low, higher')).toHaveFocus();
+  expect(within(ust10y).getByRole('tooltip')).toHaveTextContent('Dec 17 · Low 4.79% · High 4.99%');
+  fireEvent.click(tick('Dec 17 low, higher'));
+  expect(within(ust10y).queryByRole('tooltip')).toBeNull();
+  fireEvent.click(tick('Dec 17 high, higher'));
+  fireEvent.blur(tick('Dec 17 high, higher'));
+  expect(within(ust10y).queryByRole('tooltip')).toBeNull();
+  expect(within(noVolume).getAllByRole('button')).toHaveLength(4);
+  // Reports saved before the ranges were carried, or with a session missing, keep plain ticks.
+  [saved, partial].forEach(old => {
+    expect(within(old).queryByRole('button')).toBeNull();
+    expect(old.querySelectorAll('.analyst-prediction-structure-steps i')).toHaveLength(4);
+  });
 });
 
 test('analyst-research blocks list one row per mention under its product, named once, and each quiet market', () => {
@@ -723,7 +755,42 @@ describe('Kalshi lines open from the board rows', () => {
     expect([...boardLines(`${markdown}\n\n${fence}analyst-lines\n${JSON.stringify({ markets: [cpi] })}\n${fence}`).markets.keys()]).toEqual(['WTI', 'CPI YoY']);
   });
 
-  it('keeps the setup shading on the market cell and draws no order book or curve, on the row or from the lines block', () => {
+  it('keeps a setup on the board when Kalshi lists no lines for it, and drops a plain market with none', () => {
+    const bare = { ...wti, lines: null };
+    const table = ['| Market | Z | Tick | Price and Risk Range |', '| --- | --- | --- | --- |', '| WTI | Z(-1) | BIAS(Neutral;;) | RR(82;93;88;2;) |',
+      '| Brent | Z(-1) | BIAS(Neutral;;) | RR(82;93;88;2;) |'].join('\n');
+    const lines = `${fence}analyst-lines\n${JSON.stringify({ markets: [bare, { ...bare, id: 'brent', market: 'Brent', shade: null }] })}\n${fence}`;
+    expect([...boardLines(`${table}\n\n${lines}`).markets.keys()]).toEqual(['WTI']);
+  });
+
+  it.each([
+    ['SHORT', 'Short setup: Trade and Trend Bearish, price in the top third of the Risk Range'],
+    ['LONG', 'Long setup: Trade and Trend Bullish, price in the bottom third of the Risk Range'],
+    [null, 'No setup: Price not in the top third'],
+  ])('a %s market is bordered round its whole block of rows only when it is a setup', (shade, title) => {
+    ReactMarkdown.renderSpy.mockClear();
+    render(<AnalystPredictionReport markdown="## Oil" />);
+    const { td: Cell, tr: Row } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
+    const values = ['WTI', 'Z(-2.3)', 'BIAS(Neutral;;)', 'BIAS(Bearish;;)', 'BIAS(Bearish;;)', 'VOL(-36;-31;-30;-33;2026-10-27;USO;;+0.3;-2.1;;+11.0)',
+      'RR(97.31;104.98;101.73;2;)', 'ASOF(Oct 28 06:32;,;,;,)'];
+    const node = { tagName: 'tr', children: values.map(value => ({ tagName: 'td', children: [{ type: 'text', value }] })) };
+    const frame = { tagName: 'table', children: [{ tagName: 'thead', children: [{ tagName: 'tr', children: [{ tagName: 'th', children: [{ type: 'text', value: 'Price and Risk Range' }] }] }] }] };
+    const { table: Table } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
+    const board = { markets: new Map([['WTI', { ...wti, shade, shadeReason: shade ? undefined : 'Price not in the top third' }]]) };
+    const { container } = render(<BoardLinesContext.Provider value={board}><Table node={frame}>
+      <tbody><Row node={node}>{node.children.map((child, index) => <Cell key={index} node={child}>{values[index]}</Cell>)}</Row></tbody>
+    </Table></BoardLinesContext.Provider>);
+    const rows = [...container.querySelectorAll('tbody tr')];
+    expect(rows).toHaveLength(4);
+    expect(rows.map(row => [row.classList.contains('is-setup-top'), row.classList.contains('is-setup-bottom')]))
+      .toEqual(shade ? [[true, false], [false, false], [false, false], [false, true]] : Array(4).fill([false, false]));
+    // The volume rows keep their own class beside the border's.
+    expect(rows.at(-1)).toHaveClass('analyst-prediction-volume-row');
+    expect(container.querySelector('td.analyst-board-market').title).toContain(title);
+    expect(container.innerHTML).not.toContain('is-shade');
+  });
+
+  it('borders a setup and draws no order book or curve, on the row or from the lines block', () => {
     ReactMarkdown.renderSpy.mockClear();
     render(<AnalystPredictionReport markdown="## Oil" />);
     const { td: Cell, tr: Row, table: Table, pre: Pre } = ReactMarkdown.renderSpy.mock.calls[0][0].components;
@@ -739,7 +806,7 @@ describe('Kalshi lines open from the board rows', () => {
       <tbody><Row node={rowNode}>{rowNode.children.map((node, index) => <Cell key={index} node={node}>{values[index]}</Cell>)}</Row></tbody>
     </Table></BoardLinesContext.Provider>);
     const cell = container.querySelector('td.analyst-board-market');
-    expect(cell).toHaveClass('is-shade-short');
+    expect(cell.closest('tr')).toHaveClass('is-setup-top', 'is-setup-bottom');
     expect(cell).toHaveTextContent(/^WTI$/);
     expect(container.querySelectorAll('button')).toHaveLength(0);
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);

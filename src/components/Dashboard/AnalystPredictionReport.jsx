@@ -5,7 +5,7 @@ import AnalystPredictionRangeBar, { parsePredictionRange, predictionRangeLabel }
 import StructureCell from './AnalystPredictionStructure';
 import AnalystPredictionDrivers, { parsePredictionDrivers } from './AnalystPredictionDrivers';
 import AnalystPredictionResearch, { parsePredictionResearch } from './AnalystPredictionResearch';
-import { expandable, marketShade, parsePredictionLines } from './AnalystPredictionLines';
+import { expandable, marketSetup, parsePredictionLines } from './AnalystPredictionLines';
 import { attachCurveLevels } from './AnalystPredictionCurve';
 import AnalystKalshiBook, { parseKalshiBook } from './AnalystKalshiBook';
 import remarkGfm from 'remark-gfm';
@@ -30,11 +30,11 @@ const AS_OF_TOKEN = /^ASOF\(([^;()]*);([^;()]*),([^;()]*);([^;()]*),([^;()]*);([
 const AGING_NOTE = '5+ market days old · re-check before sizing';
 // ALPHA(trade;trend;tradeRel;trendRel;unit;approximate;product): this morning's Alpha Code with the price above or below each level.
 const ALPHA_TOKEN = /^ALPHA\(([^;()]*);([^;()]*);(above|below|at|);(above|below|at|);(%?);([01]);([^;()]*)\)$/;
-// STRUCT(lowSteps;lowRun;highSteps;highRun;ath;athDate;athPct;topAbove;unit[;volume;tone[;direction]]): the Risk Range
+// STRUCT(lowSteps;lowRun;highSteps;highRun;ath;athDate;athPct;topAbove;unit[;volume;tone[;direction]][;Ssessions]): the Risk Range
 // against its earlier publications. Steps run oldest to today as + (higher), - (lower) or = (unchanged); runs are signed
 // counts ending today. Boards with volume add DV/AV, how it reads for the Trend (supports, warns or confirms), and
-// later boards the day's direction (+ up, - down).
-const STRUCTURE_TOKEN = /^STRUCT\(([-+=]*);([-+]?\d+);([-+=]*);([-+]?\d+);([^;()]*);([^;()]*);([-+]?\d*);([01]);(%?)(?:;(DV|AV)?;(supports|warns|confirms)?(?:;([-+]?))?)?\)$/;
+// later boards the day's direction (+ up, - down). Boards that carry the ranges end with each session's date/low/high.
+const STRUCTURE_TOKEN = /^STRUCT\(([-+=]*);([-+]?\d+);([-+=]*);([-+]?\d+);([^;()]*);([^;()]*);([-+]?\d*);([01]);(%?)(?:;(DV|AV)?;(supports|warns|confirms)?(?:;([-+]?))?)?(?:;S([^;()]*))?\)$/;
 // VOL(d1;d15;d30;d90;date;symbol[;side]): the latest session's ETF volume against the prior session and its 15-, 30- and
 // 90-calendar-day averages, in signed whole percents. Drawn under Tick, Trade and Trend, or one window to a cell
 // under Z, Tick, Trade and Trend when the board has a Z column. Side is the day's move with (+) or against (-) the Trend.
@@ -164,11 +164,11 @@ function cellFor({ node, children }) {
 }
 // The row renderer spans cells over the volume row, or splits the volume into one cell per window, by passing
 // rowSpan/colSpan/split through.
-// A board market's cell carries its setup shading.
-const MarkdownCell = ({ rowSpan, colSpan, split, market, leadClass, leadTitle, ...props }) => {
+// A board market's cell says on hover whether it is a setup.
+const MarkdownCell = ({ rowSpan, colSpan, split, market, leadTitle, ...props }) => {
   const cell = cellFor(props);
   const led = market ? React.cloneElement(cell, {
-    className: [cell.props.className, 'analyst-board-market', leadClass].filter(Boolean).join(' '),
+    className: [cell.props.className, 'analyst-board-market'].filter(Boolean).join(' '),
     title: [cell.props.title, leadTitle].filter(Boolean).join(' · ') || undefined,
     children: <span className="analyst-board-market__body"><span className="analyst-board-market__name">{cell.props.children}</span></span>,
   }) : cell;
@@ -183,6 +183,12 @@ const isZCell = cell => cell.tagName === 'td' && Z_TOKEN.test(nodeText(cell).tri
 // (Signal, then the window keys, Price when the board carries price changes, and Volume), and Z, Tick, Trade and
 // Trend each sit over one window (user-specified 2026-12-07).
 const rowLabel = text => <td className="analyst-prediction-row-label">{text}</td>;
+// A setup's blue border runs round all of its market's rows: its first row draws the top and sides, its last the bottom.
+const frameRows = ({ rows, columns }) => {
+  const list = rows.type === React.Fragment ? React.Children.toArray(rows.props.children).filter(React.isValidElement) : [rows];
+  return { columns, rows: <>{list.map((row, index) => React.cloneElement(row, { key: index,
+    className: [row.props.className, index === 0 && 'is-setup-top', index === list.length - 1 && 'is-setup-bottom'].filter(Boolean).join(' ') || undefined }))}</> };
+};
 function boardRow(node, children) {
   const cells = (node?.children || []).filter(child => child.tagName === 'td' || child.tagName === 'th');
   const elements = React.Children.toArray(children).filter(React.isValidElement);
@@ -231,7 +237,7 @@ export function boardLines(markdown) {
   });
   const markets = new Map();
   for (const [, json] of markdown.matchAll(/```analyst-lines\n([\s\S]*?)```/g)) {
-    (parsePredictionLines(json)?.markets || []).filter(expandable)
+    (parsePredictionLines(json)?.markets || []).filter(market => expandable(market) || marketSetup(market).framed)
       .forEach(market => { if (tableNames.has(market.market) && !markets.has(market.market)) markets.set(market.market, market); });
   }
   return { markets };
@@ -244,13 +250,13 @@ const MarkdownRow = ({ node, children }) => {
   if (market) return <BoardMarketRow node={node} market={market}>{children}</BoardMarketRow>;
   return boardRow(node, children).rows;
 };
-// A board market with Kalshi lines keeps its setup shading on the market cell. Its order book and settlement curve are
-// no longer drawn anywhere (user-specified 2026-12-07); the report still carries the lines.
+// A board market that is a setup is bordered blue. Its order book and settlement curve are no longer drawn anywhere (user-specified 2026-12-07); the report still carries the lines.
 function BoardMarketRow({ node, market, children }) {
-  const shade = marketShade(market);
+  const setup = marketSetup(market);
   const elements = React.Children.toArray(children).filter(React.isValidElement);
-  const led = elements.map((cell, index) => (index === 0 ? React.cloneElement(cell, { market: true, leadClass: shade.className, leadTitle: shade.title }) : cell));
-  return boardRow(node, led).rows;
+  const led = elements.map((cell, index) => (index === 0 ? React.cloneElement(cell, { market: true, leadTitle: setup.title }) : cell));
+  const board = boardRow(node, led);
+  return (setup.framed ? frameRows(board) : board).rows;
 }
 const MarkdownTable = ({ children, node }) => {
   const heading = node?.children?.find(child => child.tagName === 'thead')?.children?.find(child => child.tagName === 'tr');
@@ -334,7 +340,7 @@ const MarkdownPre = ({ node, children }) => {
   // Each setup's sizing and line split is not drawn for any market (user-specified 2026-12-01); the report still carries the data.
   if (classes.includes('language-analyst-sizing')) return null;
   const lines = classes.includes('language-analyst-lines') ? parsePredictionLines(nodeText(code)) : null;
-  // The lines block is read for the board's shading only; no order book or curve is drawn.
+  // The lines block is read for the board's setups only; no order book or curve is drawn.
   if (lines) return null;
   // A report saved before the bankroll card carries the old ledger's data, which is not drawn.
   if (classes.includes('language-analyst-kalshi-book')) {

@@ -38,11 +38,12 @@ from analyst_review_sources import (
 )
 from finding_source_reports import attach_finding_source_reports
 from attention_context import capture_attention_context
-from portfolio_brief import attach_portfolio_briefs, captured_review_citation, rule_holdings, latest_verified_portfolio, quad_outlook, opportunity_signals, captured_security_name, with_position_alignment, with_portfolio_refresh
+from portfolio_brief import OPTION_RULES, attach_portfolio_briefs, captured_review_citation, rule_holdings, latest_verified_portfolio, quad_outlook, opportunity_signals, captured_security_name, with_position_alignment, with_portfolio_refresh
 from balance_brief import attach_balance_primary
 from portfolio_refresh import build_portfolio_refresh
 from portfolio_audit import build_portfolio_audit
 from portfolio_capture import PORTFOLIO_POSITION_COLUMNS, VALUED_PORTFOLIO_MARK_STATES, portfolio_mark_state, project_portfolio_context
+from held_positions import is_option_position
 from inbox_holdings import current_holding_weights
 from position_session import PositionSessionReader, _prior_closes as prior_session_closes
 from daily_review import (
@@ -2651,7 +2652,7 @@ async def _capture_portfolio_review_v2(context, sources, tasks) -> dict[str, Any
                 if rollup.get("sections"):
                     sections.append({"id": "portfolio-research-review", "status": "partial", "dailyRollup": rollup,
                                      "historicalHoldings": bool(reference)})
-                sections.append({"id": "exposure-risk", "status": "partial",
+                sections.append({"id": "exposure-risk", "status": "partial", **OPTION_RULES,
                                  "metrics": {key: value for key, value in current_metrics.items() if key != "positions"},
                                  "factorExposure": build_factor_exposure(current_metrics, held)})
                 return sections, rollup.get("citations") or [], selected
@@ -3071,6 +3072,7 @@ async def _capture_portfolio_review_v2(context, sources, tasks) -> dict[str, Any
     sections = [
         {
             "id": "portfolio-research-review", "title": "Portfolio Research Review",
+            **OPTION_RULES,
             "status": "ready" if portfolio_available else "blocked", "reviewedAt": utc_now_iso(),
             "researchDate": max((product["publicationDate"] for product in (exact_documents or {}).get("products", [])
                                  if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(product.get("publicationDate") or ""))
@@ -4626,7 +4628,7 @@ async def workspace_route(request: Request) -> JSONResponse:
             except Exception:
                 intelligence = {}
             sizing = portfolio_sizing_reader.read_cached(symbols, source["asOf"]) if symbols and metrics.get("available") else {}
-            return JSONResponse({"liveVerified": source.get("liveVerified") is True and source.get("freshness") == "live", "complete": metrics.get("available") is True, "asOf": source.get("asOf"), "positions": metrics.get("positions", []), "netLiquidation": metrics.get("netLiquidation"), "currentHoldings": current_holding_weights(source), "ruleHoldings": rule_holdings(metrics, intelligence, sizing.get("bySymbol"))})
+            return JSONResponse({"liveVerified": source.get("liveVerified") is True and source.get("freshness") == "live", "complete": metrics.get("available") is True, "asOf": source.get("asOf"), "positions": metrics.get("positions", []), "netLiquidation": metrics.get("netLiquidation"), "currentHoldings": current_holding_weights(source), "ruleHoldings": rule_holdings({**metrics, "positions": [row for row in metrics.get("positions") or [] if not is_option_position(row)]}, intelligence, sizing.get("bySymbol"))})
         if operation == "attention-context":
             retained = await asyncio.to_thread(workspace_store.dispatch, "findings", {})
             events = [*((row.get("payload") or row).get("event") for row in retained.get("findings", [])), *payload.get("events", [])]

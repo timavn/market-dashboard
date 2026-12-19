@@ -31,6 +31,13 @@ test('a code with no print in the window is new; a moved level is a change; an u
   assert.deepEqual([line(stale, 'CL=F|trend').isNew, line(stale, 'CL=F|trend').change], [true, null]);
 });
 
+test('every Treasury yield is a market line, never an unheld single stock', () => {
+  const prices = { UST2Y: 4.82, UST5Y: 4.73, UST10Y: 4.99, UST30Y: 5.38 };
+  const watch = build({ prices, statements: { alphaCodes: Object.entries(prices).map(([symbol, price]) => code(symbol, MARKET_DATE, { trade: price + 0.05, trend: price - 0.05 })) } });
+  assert.deepEqual(Object.keys(prices).map(symbol => [line(watch, `${symbol}|trend`).label, line(watch, `${symbol}|trend`).scope]),
+    [['UST 2Y', 'market'], ['UST 5Y', 'market'], ['UST 10Y', 'market'], ['UST 30Y', 'market']]);
+});
+
 test('a code leaves the watch after the window, and the highest-priority product wins a day', () => {
   const old = build({ statements: { alphaCodes: [code('NVDA', '2026-10-27', { trade: 221, trend: 218 })] } });
   assert.equal(line(old, 'NVDA|trade'), undefined);

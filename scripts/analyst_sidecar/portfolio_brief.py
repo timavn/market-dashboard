@@ -10,6 +10,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
+from held_positions import held_securities
 from portfolio_review import _number, _typed_reference_citation, _verified_prior_bias, portfolio_metrics, reconcile_positions
 from portfolio_rollup_metrics import build_factor_exposure
 from portfolio_stops import stop_checks
@@ -222,15 +223,45 @@ def signal_context(security, field, published_value):
     return {"status": "unavailable", "value": None}
 
 
-def rule_holdings(metrics, intelligence, sizing_inputs=None):
-    """Exact held entities with independent typed Trade/Trend provenance."""
+# A review saved with this marker told options apart from shares. Saved reviews without it keep the rows they had.
+OPTION_RULES = {"optionRules": 1}
+
+
+def saved_with_options_as_shares(run):
+    return run.get("state") in {"succeeded", "failed", "cancelled"} and not any(
+        section.get("optionRules") for section in run.get("sections") or [])
+
+
+def _option_holding(symbol, held, nlv):
+    """Options held on one underlying, as one holding or beside its stock. Weight is their market value, not exposure."""
+    values = [_number(position.get("marketValue")) if position.get("markState") in {"live", "settled", "resolver"} else None
+              for position in held["options"]]
+    value = None if None in values else sum(values)
+    option = {**held["option"], "weightPct": abs(value) / nlv * 100 if value is not None and nlv and nlv > 0 else None}
+    first = held["options"][0]
+    return option, {"holding": symbol, "heldSide": held["side"], "instrument": "option", "option": option,
+                    "quantity": None, "marketValue": value, "valuationPrice": None, "netLiquidation": nlv,
+                    "conId": first.get("conId"), "securityName": None,
+                    "category": "listed_option", "secType": first.get("secType")}
+
+
+def rule_holdings(metrics, intelligence, sizing_inputs=None, *, options_as_shares=False):
+    """Exact held entities with independent typed Trade/Trend provenance.
+
+    An option is never shares: without stock it is its own holding on the side it
+    bets on, with no share sizing; beside stock it is named on the stock's row.
+    """
     if metrics.get("available") is not True:
         return []
-    reconciliation = reconcile_positions(metrics, intelligence)
+    reconciliation = reconcile_positions(metrics, intelligence, options_as_shares=options_as_shares)
     outcomes = {(row["holding"], row["heldSide"]): row for row in reconciliation["holdings"]}
     nlv = _number(metrics.get("netLiquidation"))
     grouped = {}
-    for position in metrics.get("positions") or []:
+    positions = metrics.get("positions") or []
+    securities = {} if options_as_shares else held_securities(positions)
+    if not options_as_shares:
+        positions = [position for held in securities.values() for position in held["shares"]]
+    for position in positions:
         quantity = _number(position.get("quantity"))
         symbol = str(position.get("symbol") or "").upper()
         if not quantity or not symbol or position.get("category") == "event_contract":
@@ -249,6 +280,15 @@ def rule_holdings(metrics, intelligence, sizing_inputs=None):
             row["securityName"] = captured_security_name(position)
         row["quantity"] += quantity
         row["marketValue"] = row["marketValue"] + market_value if row["marketValue"] is not None and market_value is not None else None
+    for symbol, held in securities.items():
+        if not held["option"]:
+            continue
+        option, row = _option_holding(symbol, held, nlv)
+        stock = grouped.get((symbol, held["side"])) or next((row for key, row in grouped.items() if key[0] == symbol), None)
+        if stock:
+            stock["option"] = option
+        else:
+            grouped[(symbol, held["side"])] = row
     for key, row in grouped.items():
         outcome = outcomes.get(key, {})
         security = (intelligence.get("bySymbol") or {}).get(row["holding"]) or {}
@@ -258,7 +298,7 @@ def rule_holdings(metrics, intelligence, sizing_inputs=None):
         row.update({field: outcome.get(field) for field in ("trade", "trend", "reasonCode")})
         row["researchSignals"] = outcome.get("researchSignals") or {}
         row["weightPct"] = abs(row["marketValue"]) / nlv * 100 if row["marketValue"] is not None and nlv and nlv > 0 else None
-        row["sizingInputs"] = (sizing_inputs or {}).get(row["holding"]) or {}
+        row["sizingInputs"] = {} if row.get("instrument") == "option" else (sizing_inputs or {}).get(row["holding"]) or {}
         row["sources"] = {}
         row["priorSignals"] = {}
         for field in ("trade", "trend"):
@@ -285,8 +325,12 @@ def rule_holdings(metrics, intelligence, sizing_inputs=None):
 def build_portfolio_brief(run, metrics, intelligence, sizing_inputs=None, open_orders=None, daily_research=None, *, position_alignment=None):
     sections = {row.get("id"): row for row in run.get("sections") or []}
     available = metrics.get("available") is True and presents_capture(run)
-    holdings = rule_holdings(metrics, intelligence, sizing_inputs) if available else []
-    stops = stop_checks(metrics, open_orders) if available else {"status": "unavailable", "asOf": None, "byHolding": {}}
+    options_as_shares = saved_with_options_as_shares(run)
+    holdings = rule_holdings(metrics, intelligence, sizing_inputs, options_as_shares=options_as_shares) if available else []
+    # A stop covers shares; an option never counts toward one.
+    stop_book = metrics if options_as_shares else {**metrics, "positions": [
+        position for held in held_securities(metrics.get("positions")).values() for position in held["shares"]]}
+    stops = stop_checks(stop_book, open_orders) if available else {"status": "unavailable", "asOf": None, "byHolding": {}}
     from hedgai_review import portfolio_tick_readings
     tick_readings, tick_citations = portfolio_tick_readings((daily_research or {}).get("hedgai"),
         as_of=((run.get("dependencies") or {}).get("dailyResearch") or {}).get("asOf") or run.get("createdAt"))

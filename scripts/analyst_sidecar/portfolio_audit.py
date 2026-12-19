@@ -16,6 +16,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from held_positions import is_option_position
+
 BLOCK = "analyst-portfolio-audit"
 # Mirrors CASH_LIKE_SYMBOLS in src/utils/signalWeightedPositionSizing.js: cash holdings need no product and always read as supported.
 CASH_LIKE = frozenset({"TBIL", "BIL", "SGOV", "SHV", "GBIL", "CLIP", "USFR", "TFLO", "XBIL"})
@@ -250,11 +252,13 @@ def build_portfolio_audit(*, as_of: str, metrics: dict[str, Any], refresh: dict[
         record = _obj((records or {}).get(symbol))
         classification, risk = _obj(record.get("classification")), _obj(record.get("risk"))
         volatility = _obj(_field(record.get("activity"), "realizedVol"))
+        option = (_obj(holding.get("option")).get("label") or "Option") if is_option_position(holding) else None
         row = {"ticker": symbol, "security": holding.get("security") if holding.get("security") not in (None, "—") else _field(record.get("identity"), "name"),
                "side": held.lower() if held in OPPOSITE else None, "weightPct": weight(holding, record),
                "assetClass": _field(classification, "assetClass"), "group": _field(classification, "group"), "region": _field(classification, "region"),
                "beta": _number(_field(risk, "beta")), "volPct": _number(volatility.get("rv63Pct")),
-               "sizing": _sizing(risk),
+               # MIN and MAX size shares, so an option carries its own name instead of a band.
+               "sizing": None if option else _sizing(risk), **({"option": option} if option else {}),
                "backing": [], "signals": [], "against": [], "closed": [], "lastCall": None, "lastUpdate": None, "lastUpdateBy": None}
         if holding.get("supported") is not True or held not in OPPOSITE:
             rows.append({**row, "status": "not-covered"})

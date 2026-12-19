@@ -75,6 +75,13 @@ describe('Portfolio Audit', () => {
     expect(screen.queryByText(/Not audited/)).not.toBeInTheDocument();
   });
 
+  test('an option is listed by name, not as its underlying', () => {
+    const value = sheet();
+    value.rows.push(row('QQQ', 'not-covered', { weightPct: 5.6, sizing: null, option: 'Long puts' }));
+    render(<AnalystPortfolioAudit sheet={value} messageId="m1" />);
+    expect(screen.getByText('No research coverage: KXCPIYOY 0.2%, QQQ long puts 5.6%')).toBeInTheDocument();
+  });
+
   test('shows gross, long, short and net against the previous close', () => {
     const exposure = { comparison: { status: 'available', baselineSessionDate: '2026-11-25' }, rows: [
       { key: 'grossExposure', label: 'Gross', value: 316000, pct: 165.2, previousPct: 160.1 },

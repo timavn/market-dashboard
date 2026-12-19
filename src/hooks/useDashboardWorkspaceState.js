@@ -49,6 +49,8 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
 
   const [showPortfolioBreakdown, setShowPortfolioBreakdown] = useState(() => readPersistedBoolean(persistedPanelState, 'showPortfolioBreakdown'));
 
+  const [showFutures, setShowFutures] = useState(() => readPersistedBoolean(persistedPanelState, 'showFutures'));
+
   // The Performance / Research window: which section and account it shows, or null while closed.
   const [recordsView, setRecordsView] = useState(() => {
     const saved = persistedPanelState.recordsView;
@@ -95,6 +97,7 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
       showCall,
       showPortfolioBreakdown,
       showExposureLab,
+      showFutures,
       recordsView,
       sidebarPanelStack,
     };
@@ -117,6 +120,7 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
     showCall,
     showPortfolioBreakdown,
     showExposureLab,
+    showFutures,
     recordsView,
     sidebarPanelStack,
   ]);
@@ -153,6 +157,8 @@ export function useDashboardWorkspaceState({ isProcessOpen }) {
     setShowPortfolioBreakdown,
     showExposureLab,
     setShowExposureLab,
+    showFutures,
+    setShowFutures,
     recordsView,
     setRecordsView,
     sidebarPanelStack,

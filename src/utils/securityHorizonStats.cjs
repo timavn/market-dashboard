@@ -34,6 +34,8 @@ function horizonStats(rawBars) {
     return {
       label: `${sessions}D`,
       priceChangePct: start ? round((last.adjustedClose / start.adjustedClose - 1) * 100) : null,
+      // In the series' own units: a yield's move reads in basis points, never in percent of itself.
+      priceChange: start ? round(last.adjustedClose - start.adjustedClose, 4) : null,
       realizedVolPct: window.length === sessions ? round(parkinsonVol(window), 0) : null,
       volumeRatio: window.length === sessions && volume && baselineVolume ? round(volume / baselineVolume) : null,
       // Where the close sits between the window's low (0) and high (100).

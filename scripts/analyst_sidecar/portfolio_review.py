@@ -22,6 +22,8 @@ from typing import Any, Iterable, Optional
 from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
+from held_positions import held_securities
+
 
 SCHEMA_VERSION = 1
 MAX_PACKET_BYTES = 30_000
@@ -792,18 +794,28 @@ def published_trade_display(security, symbol, as_of):
     return None
 
 
-def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any]) -> dict[str, Any]:
+def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any], *, options_as_shares: bool = False) -> dict[str, Any]:
+    """Every held security against its published Trade and Trend.
+
+    ``options_as_shares`` reproduces only reviews saved before options were told apart from shares."""
     positions = metrics.get("positions") if metrics.get("available") else []
     by_symbol = intelligence.get("bySymbol") if isinstance(intelligence, dict) else {}
     by_symbol = by_symbol if isinstance(by_symbol, dict) else {}
     outcomes = []
     conflicts = []
-    for position in positions:
-        if position.get("category") == "event_contract":
-            continue
-        symbol = str(position.get("symbol") or "").strip().upper()
-        side = _holding_side(position)
-        if not symbol or not side:
+    # One entry per stock position. Options are read only where no stock is held: stock decides the side.
+    entries = []
+    if options_as_shares:
+        entries = [(str(row.get("symbol")).strip().upper(), _holding_side(row), None) for row in positions
+                   if row.get("category") != "event_contract" and _holding_side(row) and str(row.get("symbol") or "").strip()]
+    else:
+        for symbol, held in held_securities(positions).items():
+            entries += [(symbol, _holding_side(position), None) for position in held["shares"]] or [(symbol, held["side"], held["option"])]
+    for symbol, side, option in entries:
+        option_fields = {"option": option} if option else {}
+        if not side:
+            # Options pointing both ways take no side, so no Trade or Trend can oppose them.
+            outcomes.append({"holding": symbol, "heldSide": None, "status": "no_side", "reasonCode": "OPTION_SIDE_MIXED", **option_fields})
             continue
         security = by_symbol.get(symbol)
         if not isinstance(security, dict):
@@ -812,6 +824,7 @@ def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any]) -
                 "heldSide": side,
                 "status": "incomplete",
                 "reasonCode": "SECURITY_INTELLIGENCE_MISSING",
+                **option_fields,
             })
             continue
         decision = security.get("decision") if isinstance(security.get("decision"), dict) else {}
@@ -821,6 +834,7 @@ def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any]) -
         trend_value = _field_value(trend)
         displayed_trade = published_trade_display(security, symbol, intelligence.get("marketDate") or metrics.get("observedAt"))
         process_response = "ALIGNED — no lifecycle exception"
+        held_as = f"held {option['label'].lower()} ({side.lower()} exposure)" if option else f"held {side.lower()}"
         conflict = None
         reason_code = "RECONCILED"
         if trade.get("status") != "available" or not trade_value:
@@ -828,16 +842,17 @@ def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any]) -
             conflict = "Authoritative Trade unavailable"
             reason_code = "TRADE_UNAVAILABLE"
         elif not _aligned(side, trade_value):
-            process_response = "EXIT — target zero"
-            conflict = f"{trade_value} Trade opposes held {side.lower()}"
+            process_response = "EXIT — close the options" if option else "EXIT — target zero"
+            conflict = f"{trade_value} Trade opposes {held_as}"
             reason_code = "TRADE_BREAK"
         elif trend.get("status") != "available" or not trend_value:
             process_response = "ACTION BLOCKED — Trend unavailable"
             conflict = "Authoritative Trend unavailable"
             reason_code = "TREND_UNAVAILABLE"
         elif not _aligned(side, trend_value):
-            process_response = "BENCH — cap at MIN"
-            conflict = f"{trend_value} Trend opposes held {side.lower()}"
+            # MIN and MAX size shares, so they give an option no target.
+            process_response = "REVIEW — options have no MIN" if option else "BENCH — cap at MIN"
+            conflict = f"{trend_value} Trend opposes {held_as}"
             reason_code = "TREND_BREAK"
 
         direct = security.get("directReferences") if isinstance(security.get("directReferences"), list) else []
@@ -871,6 +886,7 @@ def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any]) -
             "processResponse": process_response,
             "sourceDates": source_dates,
             "citations": citations,
+            **option_fields,
         }
         outcomes.append(outcome)
         if conflict and reason_code not in {"TRADE_UNAVAILABLE", "TREND_UNAVAILABLE"}:
@@ -884,7 +900,7 @@ def reconcile_positions(metrics: dict[str, Any], intelligence: dict[str, Any]) -
                 "priorSignal": prior_value,
             })
 
-    expected = len([row for row in positions if row.get("category") != "event_contract" and _holding_side(row) and row.get("symbol")])
+    expected = len(entries)
     coverage_state = str((intelligence.get("coverage") or {}).get("state") or "unavailable")
     complete = (
         len(outcomes) == expected

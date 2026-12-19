@@ -83,7 +83,7 @@ class PortfolioProgressPreparationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("dailyResearch", publications[0][2])
                 self.assertNotIn("Newly captured independent research.", publications[0][3])
                 metrics = analyst_app.portfolio_metrics(book)
-                expected_sections = [{"id": "exposure-risk", "status": "partial",
+                expected_sections = [{"id": "exposure-risk", "status": "partial", "optionRules": 1,
                     "metrics": {key: value for key, value in metrics.items() if key != "positions"},
                     "factorExposure": analyst_app.build_factor_exposure(metrics, {})}]
                 self.assertEqual(publications[0][0], expected_sections)

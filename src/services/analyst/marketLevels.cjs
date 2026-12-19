@@ -25,7 +25,7 @@ const rank = product => PRIORITY[product] ?? PRODUCTS.length;
 
 // The symbol each coded market is quoted under; a listed ticker is its own.
 const QUOTE_SYMBOLS = { SPX: '^GSPC', NDX: '^NDX', CL: 'CL=F', BZ: 'BZ=F', BTC: 'BTC-USD', ETH: 'ETH-USD', USD: 'DX-Y.NYB', DXY: 'DX-Y.NYB', KOSPI: '^KS11' };
-const LABELS = { '^GSPC': 'SPX', '^NDX': 'NDX', 'CL=F': 'WTI', 'BZ=F': 'Brent', 'BTC-USD': 'BTC', 'ETH-USD': 'ETH', 'DX-Y.NYB': 'USD', '^KS11': 'KOSPI', UST10Y: 'UST 10Y', UST2Y: 'UST 2Y' };
+const LABELS = { '^GSPC': 'SPX', '^NDX': 'NDX', 'CL=F': 'WTI', 'BZ=F': 'Brent', 'BTC-USD': 'BTC', 'ETH-USD': 'ETH', 'DX-Y.NYB': 'USD', '^KS11': 'KOSPI', UST2Y: 'UST 2Y', UST5Y: 'UST 5Y', UST10Y: 'UST 10Y', UST30Y: 'UST 30Y' };
 // Lines that notify whether or not anything is held.
 const MARKET_SYMBOLS = new Set(Object.keys(LABELS));
 // Printed in spot, quoted here only as futures: the two differ by more than a line's band.

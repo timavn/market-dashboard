@@ -40,7 +40,8 @@ const DashboardTopNavigation = ({
   const menuId = useId();
   const navigationItems = Array.isArray(items) ? items.filter(Boolean) : [];
   const activeIds = new Set(Array.isArray(activeItemIds) ? activeItemIds : activeItemId ? [activeItemId] : []);
-  const primaryItems = navigationItems.filter((item) => item.group !== 'utility' && !item.menu);
+  const marketItems = navigationItems.filter((item) => item.group === 'markets');
+  const primaryItems = navigationItems.filter((item) => !['utility', 'markets'].includes(item.group) && !item.menu);
   const utilityItems = navigationItems.filter((item) => item.group === 'utility')
     .sort((left, right) => Number(right.id === 'analyst') - Number(left.id === 'analyst'));
   const researchItems = primaryItems.filter((item) => !PORTFOLIO_ITEM_IDS.has(item.id));
@@ -295,6 +296,7 @@ const DashboardTopNavigation = ({
           {renderMenuTrigger('performance')}
           {renderMenuTrigger('records-research')}
           <MarketEventsQuickReference compact />
+          {marketItems.map((item) => renderItem(item))}
         </div>
         {/* Playbook closes the dock, after The Analyst and Systems. */}
         {(utilityItems.length > 0 || researchItems.length > 0) && <div className="dashboard-top-navigation__utilities" data-navigation-group="utility">

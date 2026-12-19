@@ -113,13 +113,16 @@ function PositionTick({ row, citations, onCitation }) {
     : <span className={className} title={title}>{display}</span>}</span>;
 }
 
+// "2 long puts", or "1 long call, long put" when the legs differ.
+const optionText = option => `${option.contracts} ${option.label.toLowerCase()}`;
+
 function PositionRuleReview({ row }) {
   if (row.status === 'conflict') {
     const field = row.rule === 'TRADE_BREAK' ? 'trade' : 'trend';
     const prior = row.priorSignals?.[field];
     const transition = `${label(field)}: ${prior && prior !== row[field] ? `${label(prior)} → ` : ''}${label(row[field])}`;
     return <>
-      <strong className={row.rule === 'ABOVE_MAX' ? undefined : 'portfolio-position-action'}>{row.rule === 'ABOVE_MAX' ? 'Overweight' : row.action === 'EXIT' ? `${row.heldSide === 'SHORT' ? 'Cover' : 'Exit'} to 0.0%` : `Reduce to ${weight(row.targetWeight)} MIN`}</strong>
+      <strong className={row.rule === 'ABOVE_MAX' ? undefined : 'portfolio-position-action'}>{row.rule === 'ABOVE_MAX' ? 'Overweight' : row.instrument === 'option' ? `${row.action === 'EXIT' ? 'Close' : 'Review'} ${optionText(row.option)}` : row.action === 'EXIT' ? `${row.heldSide === 'SHORT' ? 'Cover' : 'Exit'} to 0.0%` : `Reduce to ${weight(row.targetWeight)} MIN`}</strong>
       <span><AnalystSemanticText>{row.rule === 'ABOVE_MAX' ? `Trim ${adjustment(row.reduction)} pp to ${weight(row.targetWeight)} MAX` : row.rule === 'RISK_CAP' ? 'Too volatile to size' : transition}</AnalystSemanticText></span>
     </>;
   }
@@ -169,8 +172,10 @@ function PositionProducts({ row, brief, onCitation }) {
   });
 }
 
+const optionTitle = row => `${optionText(row.option)}${row.option.side ? ` · ${label(row.option.side)} exposure` : ' · both ways'}${row.option.weightPct == null ? '' : ` · market value ${weight(row.option.weightPct)} of NLV`}`;
+
 function PositionStop({ row }) {
-  const title = row.stopPrice == null ? 'Stop needs verified ATR and price'
+  const title = row.instrument === 'option' ? 'The ATR stop sizes shares, not options' : row.stopPrice == null ? 'Stop needs verified ATR and price'
     : `2 × ATR ${row.heldSide === 'SHORT' ? 'above' : 'below'} the last close (${row.stopDistancePct.toFixed(1)}%)${row.stopLossPctNlv == null ? '' : ` · costs ${row.stopLossPctNlv.toFixed(2)}% of NLV at this weight`}`;
   return <span className="portfolio-position-field"><small>Stop</small><span title={title}>{row.stopPrice == null ? '—' : row.stopPrice.toFixed(2)}</span></span>;
 }
@@ -187,10 +192,10 @@ function PortfolioPositions({ rows, brief, citations, onCitation, emptyText, nam
       return positions.length > 0 && <tbody key={side} className={`portfolio-position-section is-${side.toLowerCase()}`} aria-label={`${label(side)} positions`}>
         {positions.map(row => <tr key={`${row.holding}:${side}`} className="portfolio-position-row">
           <th scope="row"><strong><AnalystSemanticText context="Ticker">{row.holding}</AnalystSemanticText></strong></th>
-          <td><span className="portfolio-position-name" title={row.securityName || (securityNames[row.holding] ? `${securityNames[row.holding].name} · Current security name · ${securityNames[row.holding].source}` : undefined)}><AnalystSemanticText context="Security">{row.securityName || securityNames[row.holding]?.name || '—'}</AnalystSemanticText></span></td>
+          <td><span className="portfolio-position-name" title={row.securityName || (securityNames[row.holding] ? `${securityNames[row.holding].name} · Current security name · ${securityNames[row.holding].source}` : undefined)}><AnalystSemanticText context="Security">{row.securityName || securityNames[row.holding]?.name || '—'}</AnalystSemanticText></span>{row.option && <small className="portfolio-position-option" title={optionTitle(row)}>{row.instrument === 'option' ? '' : '+ '}{optionText(row.option)}</small>}</td>
           <td><PositionTick row={row} citations={citations} onCitation={onCitation} /><PositionSignal row={row} field="trade" onCitation={onCitation} /><PositionSignal row={row} field="trend" onCitation={onCitation} /></td>
           <td className="portfolio-position-weight">{row.weightPct == null ? '—' : holdingWeight(row)}</td>
-          <td className="portfolio-position-limits">{[['MIN', row.minWeight], ['MAX', row.maxWeight]].map(([name, value]) => <span className="portfolio-position-field" key={name}><small>{name}</small><span title={value == null ? `${name} needs verified sizing inputs` : `${name} as a percentage of NLV`}>{value == null ? '—' : weight(value)}</span></span>)}<PositionStop row={row} /></td>
+          <td className="portfolio-position-limits">{[['MIN', row.minWeight], ['MAX', row.maxWeight]].map(([name, value]) => <span className="portfolio-position-field" key={name}><small>{name}</small><span title={row.instrument === 'option' ? `${name} sizes shares, not options` : value == null ? `${name} needs verified sizing inputs` : `${name} as a percentage of NLV`}>{value == null ? '—' : weight(value)}</span></span>)}<PositionStop row={row} /></td>
           {review && <td className="portfolio-position-review">{review(row) && <PositionReview row={row} />}</td>}
           <td className="portfolio-position-products"><PositionProducts row={row} brief={brief} onCitation={onCitation} /></td>
         </tr>)}
@@ -312,7 +317,9 @@ function positionAlerts(findings = [], now = Date.now()) {
       const presentation = payload.presentation || finding.presentation;
       const quantity = typeof payload.quantity === 'number' ? payload.quantity : null;
       return { id: finding.id, symbol: finding.symbol || payload.symbol || presentation.subject,
-        heldSide: quantity > 0 ? 'LONG' : quantity < 0 ? 'SHORT' : null, weightPct: payload.currentHolding?.weightPct ?? null };
+        // Options held without the stock carry their own side; their quantity is never shares.
+        heldSide: quantity > 0 ? 'LONG' : quantity < 0 ? 'SHORT' : payload.option?.side || null,
+        ...(!quantity && payload.option ? { option: payload.option } : {}), weightPct: payload.currentHolding?.weightPct ?? null };
     }).filter(alert => alert.symbol && alert.heldSide);
 }
 
@@ -336,7 +343,7 @@ function positionSections(rows, alerts) {
   }
   // A position opened after this capture still answers to its alert.
   for (const [, [first, ...rest]] of alertsByPosition) urgent.push({ holding: first.symbol, heldSide: first.heldSide,
-    weightPct: first.weightPct == null ? null : Math.abs(first.weightPct), alerts: [first, ...rest] });
+    ...(first.option ? { instrument: 'option', option: first.option } : {}), weightPct: first.weightPct == null ? null : Math.abs(first.weightPct), alerts: [first, ...rest] });
   return { urgent, corrections };
 }
 
@@ -356,6 +363,15 @@ function PositionSection({ name, rows, emptyText, sizingFirst, review, brief, so
       emptyText={!brief.available || brief.coverageComplete === false ? loading ? <LoadingIndicator label="Loading…" size="sm" /> : 'Unavailable' : emptyText} /></div>
     {hasMore && <div className="portfolio-review-section-controls"><button type="button" className="portfolio-brief-more" onClick={() => setExpanded(!expanded)}>{expanded ? `Show fewer ${noun}` : `Show all ${rows.length} ${noun}`}</button></div>}
   </section>;
+}
+
+// Every option in the book by name, since the sections above list only positions that need fixing.
+function HeldOptions({ holdings = [] }) {
+  const held = holdings.filter(row => row.option);
+  if (!held.length) return null;
+  return <p className="portfolio-brief-caption" role="note" aria-label="Options held">Options held: {held.map((row, index) => <React.Fragment key={`${row.holding}:${row.heldSide}`}>
+    {index > 0 && ' / '}<span title={optionTitle(row)}>{row.holding} {optionText(row.option)}</span>
+  </React.Fragment>)}</p>;
 }
 
 const loadingStates = ['queued', 'accepted', 'starting', 'running', 'reviewing'];
@@ -398,6 +414,7 @@ const AnalystPortfolioBrief = memo(function AnalystPortfolioBrief({ message, onC
     <PortfolioExposure metrics={metrics} comparison={brief.available ? brief.comparison : null} asOf={brief.available ? brief.asOf : null} loading={loading} state={exposureState} />
     <PositionSection name="Action required" rows={urgent} emptyText="No positions need immediate action" review={urgent.some(redRuleBreak) ? redRuleBreak : null} brief={brief} sources={sources} onCitation={onCitation} loading={loading} />
     <PositionSection name="Corrections" rows={corrections} emptyText="No corrections" sizingFirst review={() => true} brief={brief} sources={sources} onCitation={onCitation} loading={loading} />
+    <HeldOptions holdings={brief.available ? brief.holdings : []} />
     {brief.available && <>
       {!hasDailyRollup && outlook && <section className="portfolio-review-section" aria-label="Session outlook"><h2>Session outlook</h2>
         <PortfolioReviewDateline {...publicationDatelineParts([{ ...outlook.citation, publishedAt: outlook.publishedAt }])} />

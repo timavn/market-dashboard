@@ -189,7 +189,7 @@ export default function AnalystPortfolioAudit({ sheet, messageId }) {
         </Table> : <p className="analyst-daily__empty">No position is supported by a product.</p>}
       </Card>
       {uncovered.length > 0 && <p className="analyst-audit__line analyst-daily__card is-wide">
-        No research coverage: {uncovered.map(row => `${row.ticker} ${pct(row.weightPct)}`).join(', ')}</p>}
+        No research coverage: {uncovered.map(row => `${row.ticker} ${row.option ? `${row.option.toLowerCase()} ` : ''}${pct(row.weightPct)}`).join(', ')}</p>}
       <Card title="By asset class">
         <Table narrow ariaLabel="Exposure by asset class" columns={['Asset class', 'Positions', 'Long', 'Short', 'Net']}>
           {sheet.rollup.map(row => <tr key={row.label}>

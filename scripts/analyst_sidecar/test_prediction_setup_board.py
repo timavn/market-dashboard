@@ -383,6 +383,12 @@ class SetupBoardRenderTests(unittest.TestCase):
         # An up day in gold's Bearish Trend is against it, so the windows read for a bounce to short.
         self.assertIn("| BIAS(Bearish;;) | VOL(+14;-5;-15;-21;2026-10-09;GLD;-) | RR(", report)
         self.assertIn("STRUCT(+;+1;-;-1;;;;0;;DV;supports;+) |", report)
+        # Boards that carry the ranges end the token with each session's date, low and high, at the range bar's precision.
+        gold["structure"]["ranges"] = [{"date": "2026-10-08", "low": 3900, "high": 4150.4}, {"date": "2026-10-09", "low": 3910, "high": 4140}]
+        self.assertIn("STRUCT(+;+1;-;-1;;;;0;;DV;supports;+;SOct 8/3,900/4,150 · Oct 9/3,910/4,140) |", render_setup_board(data))
+        gold["structure"]["ranges"] = [{"date": "2026-10-08", "low": 4.8, "high": 5.02}, {"date": "2026-10-09", "low": None, "high": 5}]
+        self.assertIn("STRUCT(+;+1;-;-1;;;;0;;DV;supports;+) |", render_setup_board(data))
+        del gold["structure"]["ranges"]
         # A market whose volume could not be read keeps an empty token, so its row still splits.
         self.assertIn("| BIAS(Bullish;;) | VOL(;;;;;;) | RR(", report)
         self.assertNotIn("Volume", render_setup_board(board()))

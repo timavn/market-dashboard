@@ -16,6 +16,7 @@ test('each window reports change, range volatility, relative volume and range po
   const [one, fifteen, , ninety] = stats.columns;
   expect(one.priceChangePct).toBeCloseTo((399 / 398 - 1) * 100, 1);
   expect(ninety.priceChangePct).toBeCloseTo((399 / 309 - 1) * 100, 1);
+  expect([one.priceChange, ninety.priceChange]).toEqual([1, 90]);
   // ln(1.01 / 0.99) per session → about 18.9% annualized on every window.
   expect(one.realizedVolPct).toBe(19);
   expect(ninety.realizedVolPct).toBe(19);
@@ -29,7 +30,7 @@ test('each window reports change, range volatility, relative volume and range po
 test('short or incomplete history leaves the affected cells empty', () => {
   const stats = horizonStats(bars(40).map((bar, index) => index === 39 ? { ...bar, volume: null } : bar));
   const ninety = stats.columns[3];
-  expect(ninety).toEqual({ label: '90D', priceChangePct: null, realizedVolPct: null, volumeRatio: null, rangePct: null });
+  expect(ninety).toEqual({ label: '90D', priceChangePct: null, priceChange: null, realizedVolPct: null, volumeRatio: null, rangePct: null });
   expect(stats.columns[0].volumeRatio).toBeNull();
   expect(stats.columns[1].priceChangePct).not.toBeNull();
   expect(horizonStats([])).toBeNull();

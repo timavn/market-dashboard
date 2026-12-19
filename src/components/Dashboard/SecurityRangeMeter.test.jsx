@@ -23,6 +23,12 @@ test('outside the range it names the broken end', () => {
   expect(meter()).toHaveTextContent('▾ 35.12');
 });
 
+test('a compact meter names the side it left, in the caller’s number format', () => {
+  render(<SecurityRangeMeter compact format={(value) => value.toFixed(3)} range={{ low: 1.07, high: 1.088, price: 1.0679 }} />);
+  expect(meter()).toHaveTextContent('Below');
+  expect(meter()).toHaveAttribute('title', 'Price 1.068 · Risk Range 1.070–1.088 · below the low');
+});
+
 test('no price, no meter', () => {
   const { container } = render(<SecurityRangeMeter range={{ ...range, price: null }} />);
   expect(container).toBeEmptyDOMElement();

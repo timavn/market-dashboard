@@ -690,14 +690,55 @@ test('a one-for-one fund makes a market line break red, with the side reversed f
   assert.equal(card.severity, 'action-required');
   assert.deepEqual(card.presentation.rows.filter(row => ['Held via', 'Context'].includes(row.label)).map(row => row.text), ['EWY', 'KOSPI broke Trade 6,265 at 6,200 vs Long EWY → exit.']);
   const rates = context();
-  addHolding(rates, 'ZROZ', 'LONG');
+  addHolding(rates, 'IEF', 'LONG');
   rates.alphaCodeWatch = alphaWatch(alphaLine('UST10Y', 'UST 10Y', 'trend', 4.91, 'above', [cross('below', 'above', 4.95)], { printedDate: '2026-09-22', scope: 'market', unit: '%' }));
   card = evaluateResearchAttention(rates, NOW).findings.find(item => item.action.includes('line'));
   assert.equal(card.severity, 'action-required');
-  assert.equal(card.presentation.rows.find(row => row.label === 'Context').text, 'UST 10Y broke Trend 4.91% at 4.95% vs Long ZROZ → reduce to MIN.');
+  assert.equal(card.presentation.rows.find(row => row.label === 'Context').text, 'UST 10Y broke Trend 4.91% at 4.95% vs Long IEF → reduce to MIN.');
+  // The card's price history is stored under the symbol, not under its label.
+  assert.equal(card.presentation.series, 'UST10Y');
   // Yields falling is the Long's side: no red.
   rates.alphaCodeWatch = alphaWatch(alphaLine('UST10Y', 'UST 10Y', 'trend', 4.91, 'below', [cross('above', 'below', 4.85)], { printedDate: '2026-09-22', scope: 'market', unit: '%' }));
   assert.equal(evaluateResearchAttention(rates, NOW).findings.find(item => item.action.includes('line')).severity, undefined);
+});
+
+const yieldBreak = (tenor, to = 'above') => alphaWatch(alphaLine(`UST${tenor}Y`, `UST ${tenor}Y`, 'trend', 5, to,
+  [cross(to === 'above' ? 'below' : 'above', to, to === 'above' ? 5.05 : 4.95)], { printedDate: '2026-09-22', scope: 'market', unit: '%' }));
+const breakCard = ctx => evaluateResearchAttention(ctx, NOW).findings.find(item => item.action.includes('line'));
+const cardText = (card, label) => card.presentation.rows.find(row => row.label === label)?.text;
+
+test('a yield line answers only for Treasury funds of its own maturity', () => {
+  const tenorOf = { UTWO: 2, SHY: 2, VGSH: 2, SCHO: 2, UFIV: 5, IEI: 5, UTEN: 10, IEF: 10,
+    UTHY: 30, TLT: 30, VGLT: 30, SPTL: 30, EDV: 30, ZROZ: 30, GOVZ: 30,
+    // Between two lines, or moved by credit, foreign yields or the curve: no line is theirs.
+    TLH: null, IGLB: null, BNDX: null, BNDD: null };
+  for (const [fund, own] of Object.entries(tenorOf)) for (const tenor of [2, 5, 10, 30]) {
+    const ctx = context();
+    addHolding(ctx, fund, 'LONG');
+    ctx.alphaCodeWatch = yieldBreak(tenor);
+    const card = breakCard(ctx);
+    assert.deepEqual([card.severity, cardText(card, 'Held via')], tenor === own ? ['action-required', fund] : [undefined, undefined], `${fund} on UST ${tenor}Y`);
+  }
+});
+
+test('every fund of one maturity is named, shares first, and each side answers only for its own break', () => {
+  const ctx = context();
+  ctx.holdings.positions.push({ symbol: 'TLT', quantity: 21, category: 'other', secType: 'OPT', contract: 'TLT   270319C00082000' });
+  addHolding(ctx, 'ZROZ', 'LONG');
+  ctx.alphaCodeWatch = yieldBreak(30);
+  let card = breakCard(ctx);
+  assert.equal(cardText(card, 'Held via'), 'ZROZ, TLT (long calls)');
+  assert.equal(cardText(card, 'Position size'), '4.00%');
+  assert.equal(cardText(card, 'Context'), 'UST 30Y broke Trend 5% at 5.05% vs Long ZROZ, TLT (long calls) → reduce to MIN.');
+  // Long one long-bond fund and Short another: rising yields oppose the Long, falling yields the Short.
+  const pair = context();
+  addHolding(pair, 'ZROZ', 'LONG');
+  addHolding(pair, 'TLT', 'SHORT');
+  for (const [to, fund, side] of [['above', 'ZROZ', 'Long'], ['below', 'TLT', 'Short']]) {
+    pair.alphaCodeWatch = yieldBreak(30, to);
+    card = breakCard(pair);
+    assert.deepEqual([card.severity, cardText(card, 'Held via'), cardText(card, 'Current position')], ['action-required', fund, side]);
+  }
 });
 
 test('a line printed days ago still notifies but cannot demand an exit', () => {

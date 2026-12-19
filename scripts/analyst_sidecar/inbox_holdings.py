@@ -4,20 +4,10 @@ from functools import lru_cache
 from pathlib import Path
 import subprocess
 
+from held_positions import is_option_position
 from portfolio_review import _number
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def is_option_position(position):
-    """A listed option, whose quantity is contracts and never shares of its underlying.
-
-    IBKR can list a held option without its exchange, which leaves the category
-    "other"; its security type still says option.
-    """
-    category = position.get("instrumentCategory") or position.get("category")
-    return category == "listed_option" or (
-        category != "event_contract" and str(position.get("secType") or "").upper() in {"OPT", "FOP"})
 
 
 def verified_current_portfolio_input(value):

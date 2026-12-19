@@ -15,6 +15,7 @@ from portfolio_position_alignment import (
     _reference_source, _relation, _signal_candidates, _text, _time,
     _trade_direction, NY,
 )
+from held_positions import held_option, held_securities, is_event_contract, is_option_position
 from portfolio_review import _unverified_evidence
 from portfolio_capture import captured_security_name
 
@@ -274,15 +275,18 @@ def _ranks(references, cutoff):
     return result
 
 
-def _position(position, index, current):
+def _position(position, index, current, securities):
     position = _obj(position)
     quantity = _number(position.get("quantity"))
     symbol = _text(position.get("symbol")).upper()
     side = "LONG" if quantity is not None and quantity > 0 else "SHORT" if quantity is not None and quantity < 0 else None
+    option = held_option([position]) if is_option_position(position) and not is_event_contract(position) else None
+    if option:
+        side = _obj(securities.get(symbol)).get("side")
     category, security_type = str(position.get("category") or "").lower(), str(position.get("secType") or "").lower()
     unsupported = category in UNSUPPORTED or security_type in UNSUPPORTED or not (
         category in SUPPORTED_CATEGORIES or security_type in SUPPORTED_SECURITY_TYPES)
-    fresh = current and position.get("verified") is not False and not _unverified_evidence(position) and bool(symbol and side)
+    fresh = current and position.get("verified") is not False and not _unverified_evidence(position) and bool(symbol and quantity)
     name = next((_text(position.get(key)) for key in ("securityName", "longName", "companyName", "name", "description")
                  if _text(position.get(key)) and _text(position.get(key)).upper() != symbol), "—")
     return {"positionId": f"{position.get('account') or ''}:{position.get('conId') or ''}:{index}",
@@ -292,7 +296,8 @@ def _position(position, index, current):
             "right": position.get("right"), "eventSide": position.get("eventSide"), "currency": position.get("currency"),
             "quantity": quantity, "heldSide": side, "currentHoldingVerified": fresh,
             "supported": not unsupported and bool(symbol and side), "classification": "unavailable",
-            "proposedAction": None, "currentActionAllowed": False, "evidence": [], "citationIds": []}
+            "proposedAction": None, "currentActionAllowed": False, "evidence": [], "citationIds": [],
+            **({"option": option} if option else {})}
 
 
 def _resolve(row, evidence, ambiguous):
@@ -418,8 +423,9 @@ def build_portfolio_refresh(metrics, intelligence, archive, coverage, *, as_of=N
     archive_valid = archive.get("schemaVersion") == 1 and archive.get("scope") == "available-source-archive"
     scan_complete = archive_valid and archive.get("scanComplete") is True
     citations, holdings, facts_by_symbol = {}, [], {}
+    securities = held_securities([position for position in positions if isinstance(position, dict)])
     for index, position in enumerate(positions):
-        row = _position(position, index, available)
+        row = _position(position, index, available, securities)
         symbol = row["ticker"]
         security = _obj(_obj(intelligence.get("bySymbol")).get(symbol))
         if row["security"] == "—":

@@ -44,7 +44,7 @@ const bitcoin = { id: 'bitcoin', market: 'Bitcoin', shade: 'LONG', open: false,
   lines: { side: 'LONG', buy: 'YES', illiquid: 0, best: 0.021, counts: { STRONG: 0, GOOD: 0, WATCH: 1, PASS: 0 },
     lines: [{ ticker: 'D', strike: 73000, ask: 0.4, kalshiOdds: 0.4, ourOdds: 0.43, edge: 0.021, strength: 'WATCH' }] },
   held: [{ ticker: 'KXBTCD-26NOV1317-T72999.99', strike: 72999.99, side: 'NO', contracts: 317.73, cost: 95.32, state: 'CONTRADICTS', tone: 'red',
-    why: 'Shaded long; line is held No' }],
+    why: 'Long setup; line is held No' }],
   worst: { state: 'CONTRADICTS', tone: 'red' } };
 
 const renderLines = () => render(<AnalystPredictionLines lines={parsePredictionLines(JSON.stringify({ markets: [silver, gold, bitcoin, copper, ust30] }))} />);
@@ -55,7 +55,7 @@ test('parses only well-formed line blocks', () => {
   expect(parsePredictionLines(JSON.stringify({ markets: [{ market: 'Gold' }] })).markets[0]).toMatchObject({ summary: {}, held: [], lines: null });
 });
 
-test('one row per market: book icon, centred name, curve icon, shaded by Trade, Trend and the range third; nothing to open, no row', () => {
+test('one row per market: book icon, centred name, curve icon, a setup bordered by Trade, Trend and the range third; nothing to open, no row', () => {
   renderLines();
   const table = screen.getByRole('table', { name: 'Kalshi lines' });
   expect(table.querySelector(':scope > thead')).toBeNull();
@@ -63,14 +63,14 @@ test('one row per market: book icon, centred name, curve icon, shaded by Trade, 
   expect([...table.querySelectorAll(':scope > tbody > tr.analyst-lines__row')].map(item => item.textContent)).toEqual(['BookCurveSilver', 'BookCurveGold', 'BookCurveBitcoin']);
   expect(row('Gold').cells).toHaveLength(1);
   expect(row('Gold')).toHaveTextContent(/^BookCurveGold$/);
-  // Shading: Silver short (red), Bitcoin long (green), the rest plain, each with a reason on hover.
-  expect(row('Silver')).toHaveClass('is-shade-short');
-  expect(row('Silver')).toHaveAttribute('title', 'Shaded short: Trade and Trend Bearish, price in the top third of the Risk Range');
-  expect(row('Bitcoin')).toHaveClass('is-shade-long');
-  expect(row('Gold')).not.toHaveClass('is-shade-short');
-  expect(row('Gold')).not.toHaveClass('is-shade-long');
-  expect(row('Gold')).toHaveAttribute('title', 'Unshaded: Trade Bullish, Trend Bearish');
-  // Every book starts closed, even a shaded market's with a Good or Strong line.
+  // Silver (short) and Bitcoin (long) are setups and bordered the same; the rest are plain, each with a reason on hover.
+  expect(row('Silver')).toHaveClass('is-setup');
+  expect(row('Silver')).toHaveAttribute('title', 'Short setup: Trade and Trend Bearish, price in the top third of the Risk Range');
+  expect(row('Bitcoin')).toHaveClass('is-setup');
+  expect(row('Bitcoin')).toHaveAttribute('title', 'Long setup: Trade and Trend Bullish, price in the bottom third of the Risk Range');
+  expect(row('Gold')).not.toHaveClass('is-setup');
+  expect(row('Gold')).toHaveAttribute('title', 'No setup: Trade Bullish, Trend Bearish');
+  // Every book starts closed, even a setup's with a Good or Strong line.
   expect(within(table).getByRole('button', { name: 'Silver order book' })).toHaveAttribute('aria-expanded', 'false');
   expect(within(table).getByRole('button', { name: 'Bitcoin order book' })).toHaveAttribute('aria-expanded', 'false');
   expect(within(table).getByRole('button', { name: 'Gold order book' })).toHaveAttribute('aria-expanded', 'false');
@@ -126,10 +126,10 @@ test('a held line shows in the opened market with its state and reason', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Bitcoin order book' }));
   const held = screen.getByRole('table', { name: 'Bitcoin held lines' });
   expect(within(held).getByText('Contradicts')).toHaveClass('is-red');
-  expect(held).toHaveTextContent('Shaded long; line is held No');
+  expect(held).toHaveTextContent('Long setup; line is held No');
 });
 
-test('an unshaded market opens to its fillable lines with spot between them; illiquid ones fold behind a button', () => {
+test('a market with no setup opens to its fillable lines with spot between them; illiquid ones fold behind a button', () => {
   renderLines();
   fireEvent.click(screen.getByRole('button', { name: 'Gold order book' }));
   const ladder = screen.getByRole('table', { name: 'Gold Kalshi lines' });

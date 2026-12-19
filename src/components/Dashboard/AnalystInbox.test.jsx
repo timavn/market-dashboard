@@ -631,6 +631,28 @@ test('a security alert puts Tick, Trade, Trend and Tail beside its 1D–90D wind
   expect(within(table).getByText('—')).toHaveClass('analyst-inbox-signal--muted');
 });
 
+test('a yield card reads its history under the yield symbol, in basis points', async () => {
+  const stats = { asOf: '2026-12-17', baselineVolPct: 12, columns: [
+    { label: '1D', priceChangePct: 1.6, priceChange: 0.079, realizedVolPct: 8, volumeRatio: null, rangePct: 73 },
+    { label: '15D', priceChangePct: -2.5, priceChange: -0.125, realizedVolPct: 12, volumeRatio: null, rangePct: 54 },
+    { label: '30D', priceChangePct: null, priceChange: null, realizedVolPct: 13, volumeRatio: null, rangePct: 46 },
+    { label: '90D', priceChangePct: 6.1, priceChange: 0.287, realizedVolPct: 13, volumeRatio: null, rangePct: 48 },
+  ] };
+  const loadHorizonStats = jest.fn().mockResolvedValue({ UST30Y: stats });
+  const alert = attention('ust30y', { kind: 'market', presentation: { subject: 'UST 30Y', series: 'UST30Y', date: '2026-12-18', sourceLinks: [], rows: [
+    { label: 'Trend line', text: 'Reclaimed 5.38% at 5.39% (05:36 PST) → Trend neutral' },
+    { label: 'Tick', text: 'N/A' }, { label: 'Trade', text: 'N/A' }, { label: 'Trend', text: 'Neutral' }, { label: 'Tail', text: 'N/A' },
+  ] } });
+  render(<AnalystInbox findings={[alert]} onCitation={jest.fn()} onAcknowledge={jest.fn()} loadHorizonStats={loadHorizonStats} />);
+  const table = screen.getByRole('table');
+  await waitFor(() => expect(within(table).getByText('+7.9 bp')).toHaveClass('analyst-inbox-signal--positive'));
+  expect(loadHorizonStats).toHaveBeenCalledWith(['UST30Y']);
+  expect(within(table).getByText('−12.5 bp')).toHaveClass('analyst-inbox-signal--negative');
+  expect(within(table).getByRole('rowheader', { name: 'Yield' })).toBeInTheDocument();
+  expect(within(table).queryByRole('rowheader', { name: 'Price' })).not.toBeInTheDocument();
+  expect(within(table).queryByText('+1.6%')).not.toBeInTheDocument();
+});
+
 test('price and range colors follow their own sign for a short exactly as for a long', async () => {
   const stats = { asOf: '2026-10-20', baselineVolPct: 20, columns: [
     { label: '1D', priceChangePct: -4.0, realizedVolPct: 8, volumeRatio: 1.7, rangePct: 87 },

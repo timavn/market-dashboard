@@ -381,3 +381,23 @@ test('optional weight sorting groups preferred flags first by deviation, then ke
     .toEqual(['OVER_EXIT', 'EXIT', 'OVER_SMALL']);
   expect(rows).toEqual(original);
 });
+
+describe('options held instead of the stock', () => {
+  const put = (extra = {}) => holding({ holding: 'NVDA', heldSide: 'SHORT', instrument: 'option', option: { label: 'Long put', contracts: 1, side: 'SHORT' },
+    trade: 'BEARISH', trend: 'BEARISH', weightPct: 40, ...extra });
+
+  test('a long put agrees with a Bearish Trade and Trend and has no share limits', () => {
+    const row = evaluatePortfolioRule(put(), asOf);
+    expect(row).toMatchObject({ status: 'aligned', minWeight: null, maxWeight: null, stopPrice: null, weightStatus: null });
+    expect(portfolioPositionNeedsAttention(row)).toBe(false);
+  });
+
+  test('a Trade break closes it and a Trend break asks for a review, never a MIN target', () => {
+    expect(evaluatePortfolioRule(put({ trade: 'BULLISH' }), asOf)).toMatchObject({ status: 'conflict', rule: 'TRADE_BREAK', action: 'EXIT', targetWeight: 0 });
+    expect(evaluatePortfolioRule(put({ trend: 'BULLISH' }), asOf)).toMatchObject({ status: 'conflict', rule: 'TREND_BREAK', action: 'REVIEW', targetWeight: null });
+  });
+
+  test('options pointing both ways take no side', () => {
+    expect(evaluatePortfolioRule(put({ heldSide: null }), asOf)).toMatchObject({ status: 'verification', reason: 'Options point both ways' });
+  });
+});

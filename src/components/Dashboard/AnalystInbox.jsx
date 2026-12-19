@@ -168,15 +168,22 @@ function inboxCategory({ finding, content, modern }) {
 const NAMED_CATEGORIES = ['action', 'untracked'];
 const toneClass = tone => tone ? `analyst-inbox-signal--${tone}` : undefined;
 
+const YIELD_SERIES = /^UST\d+Y$/;
+// The symbol a card's price history is stored under: its title, unless that is a label ("UST 10Y").
+const seriesOf = content => content.series || content.subject;
+const basisPoints = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value * 100).toFixed(1)} bp`;
+
 // Price windows are colored by their own sign, whichever side is held: down is
 // always red. Volatility is red only when it runs well above its one-year level.
 // Volume carries no direction of its own.
-function horizonRows(stats) {
+function horizonRows(stats, series) {
   const columns = stats?.columns || HORIZONS.map(label => ({ label }));
   const against = value => value == null || value === 0 ? null : value > 0 ? 'positive' : 'negative';
   const cell = (value, format, tone) => value == null ? { text: '—', tone: 'muted' } : { text: format(value), tone };
   return [
-    ['Price', columns.map(column => cell(column.priceChangePct, signed, against(column.priceChangePct)))],
+    YIELD_SERIES.test(series)
+      ? ['Yield', columns.map(column => cell(column.priceChange, basisPoints, against(column.priceChange)))]
+      : ['Price', columns.map(column => cell(column.priceChangePct, signed, against(column.priceChangePct)))],
     ['Realized vol', columns.map(column => cell(column.realizedVolPct, value => `${value}%`,
       stats?.baselineVolPct && column.realizedVolPct > stats.baselineVolPct * 1.25 ? 'negative' : null))],
     ['Volume / avg', columns.map(column => cell(column.volumeRatio, value => `${value.toFixed(1)}×`))],
@@ -185,7 +192,7 @@ function horizonRows(stats) {
   ];
 }
 
-function HorizonTable({ durations, stats }) {
+function HorizonTable({ durations, stats, series }) {
   return <table className="analyst-inbox-horizons">
     <colgroup><col className="analyst-inbox-horizons-label" />{HORIZONS.map(label => <col key={label} className="analyst-inbox-horizons-column" />)}</colgroup>
     <thead><tr><td />{durations.map(row => <th key={row.label} scope="col">{row.label}</th>)}</tr></thead>
@@ -196,7 +203,7 @@ function HorizonTable({ durations, stats }) {
         <span className={`analyst-inbox-bias-cell is-${BIAS_TONES[row.text] || 'unavailable'}`} title={row.note}>{BIAS_TONES[row.text] ? row.text : 'N/A'}</span>
       </td>)}</tr>
       <tr className="analyst-inbox-horizon-head"><td />{(stats?.columns || HORIZONS.map(label => ({ label }))).map(column => <th key={column.label} scope="col">{column.label}</th>)}</tr>
-      {horizonRows(stats).map(([label, cells]) => <tr key={label}>
+      {horizonRows(stats, series).map(([label, cells]) => <tr key={label}>
         <th scope="row" title={label === 'Range position' ? 'Close between the window low (0%) and high (100%)' : undefined}>{label}</th>
         {cells.map((cell, index) => <td key={index} className={toneClass(cell.tone)}>{cell.text}</td>)}
       </tr>)}
@@ -294,7 +301,7 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
   const dismissedList = describe(findings.filter(finding => !unread(finding) && now - dismissedAt(finding) < DISMISSED_WINDOW_MS))
     .sort((a, b) => dismissedAt(b.finding) - dismissedAt(a.finding));
   const securities = [...new Set([...alerts, ...(showDismissed ? dismissedList : [])].filter(({ modern, content }) => modern && content.rows.some(row => DURATIONS.includes(row.label)))
-    .map(({ content }) => content.subject))].sort().join(',');
+    .map(({ content }) => seriesOf(content)))].sort().join(',');
   useEffect(() => {
     if (!loadHorizonStats || !securities) return undefined;
     let current = true;
@@ -414,7 +421,7 @@ export default function AnalystInbox({ findings = [], error = '', onCitation, on
           </>}
           {riskRange && <div className="analyst-inbox-range"><dd><AnalystPredictionRangeBar range={riskRange} /></dd></div>}
         </dl>}
-        {durations.length > 0 && <HorizonTable durations={durations} stats={horizonStats[content.subject]} />}
+        {durations.length > 0 && <HorizonTable durations={durations} stats={horizonStats[seriesOf(content)]} series={seriesOf(content)} />}
         </div>
         <AnalystAlertThread findingId={finding.id} alert={alertSummary(finding, content, modern, date)}
           conversationId={threads[finding.id] || null} onCitation={onCitation} MessageComponent={MessageComponent}

@@ -29,6 +29,23 @@ function hasDatedSignalSource(holding, field, asOf) {
     && (source.citation?.id || source.citation?.sourceUrl || source.citation?.url));
 }
 
+// Options answer to the published Trade and Trend on the side they bet on. MIN, MAX and the
+// ATR stop size shares, so an option never has a band, a target weight or a size breach.
+function evaluateOptionRule(holding, trade, trend, weight, asOf) {
+  const heldSignal = holding.heldSide === 'LONG' ? 'BULLISH' : holding.heldSide === 'SHORT' ? 'BEARISH' : null;
+  const base = { ...holding, sizingBasis: null, sizingInputs: {}, atrPct: null, atrFloorApplied: false, volatilityBlocked: false,
+    stopDistancePct: null, stopPrice: null, stopLossPctNlv: null, weightPct: weight, trade, trend,
+    minWeight: null, maxWeight: null, weightStatus: null, weightDeviation: null, targetWeight: null, reduction: null };
+  if (!heldSignal) return { ...base, status: 'verification', reason: 'Options point both ways' };
+  if (trade && trade !== heldSignal) return { ...base, status: 'conflict', rule: 'TRADE_BREAK', action: 'EXIT',
+    targetLabel: 'Target', targetWeight: 0, reduction: weight };
+  if (trend && trend !== heldSignal && (trade || hasDatedSignalSource(holding, 'trend', asOf))) return { ...base,
+    status: 'conflict', rule: 'TREND_BREAK', action: 'REVIEW' };
+  if (!trade) return { ...base, status: 'verification', reason: 'Trade signal unavailable' };
+  if (!trend) return { ...base, status: 'verification', reason: 'Trend signal unavailable' };
+  return { ...base, status: 'aligned', reason: 'No MIN / MAX on options' };
+}
+
 // This is a dated, read-only rule comparison. Executable sizing remains owned
 // by the sizing engine's separate live-context gate; no order values are used.
 export function evaluatePortfolioRule(holding, asOf) {
@@ -36,6 +53,7 @@ export function evaluatePortfolioRule(holding, asOf) {
   const trend = publishedSignal(holding, 'trend', asOf);
   const recordedWeight = number(holding.weightPct);
   const weight = recordedWeight == null ? null : Math.abs(recordedWeight);
+  if (holding.instrument === 'option') return evaluateOptionRule(holding, trade, trend, weight, asOf);
   const inputs = holding.sizingInputs || {};
   const capturedMetric = (metric, minimum) => {
     if (!Number.isFinite(Date.parse(asOf)) || !metric || typeof metric.source !== 'string' || !metric.source.trim()

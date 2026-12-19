@@ -17,18 +17,15 @@ const runLabel = (run, leg) => {
     className: higher ? 'analyst-process--positive' : 'analyst-process--negative' };
 };
 // The ATH line opens a small note under it with the date the record was set.
-function AthLine({ level, distance, date }) {
+function AthLine({ level, date }) {
   const [open, setOpen] = useState(false);
-  const reading = <>
-    <span className="analyst-prediction-structure-record">{level}</span>
-    {distance && <span className="analyst-prediction-structure-distance">{` : ${distance}`}</span>}
-  </>;
+  const reading = <span className="analyst-prediction-structure-record">{level}</span>;
   if (!date) return <span className="analyst-prediction-stack">{reading}</span>;
   return <span className="analyst-prediction-structure-ath">
     <button type="button" className="analyst-prediction-structure-ath__toggle" aria-expanded={open}
       onClick={() => setOpen(value => !value)} onBlur={() => setOpen(false)}
       onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>{reading}</button>
-    {open && <span role="tooltip" className="analyst-prediction-structure-ath__date">ATH on {date}</span>}
+    {open && <span role="tooltip" className="analyst-prediction-structure-note">ATH on {date}</span>}
   </span>;
 }
 // Hedgeye reads volume against the Trend: a move against it on DV is a buy (Bullish) or short (Bearish) setup,
@@ -39,32 +36,59 @@ const VOLUME_SENTENCE = { DV: 'volume below its 30-day average', AV: 'volume abo
 const VOLUME_DAY = { '+': 'Up day on ', '-': 'Down day on ' };
 const VOLUME_READING = { supports: ' (against the Trend: setup)', warns: ' (against the Trend: warning)',
   confirms: ' (with the Trend: confirmation)' };
+/** "Dec 4/4.84/5.12 · Dec 7/4.86/5.09": the sessions behind the ticks, oldest first. */
+const parseSessions = text => (text || '').split(' · ').map(item => item.split('/'))
+  .filter(parts => parts.length === 3).map(([date, low, high]) => ({ date, low, high }));
 /** The highs' and the lows' run count, each with its sessions oldest to today. */
-function StructureRuns({ low, high }) {
-  return <>
-    {[['high', ...high], ['low', ...low]].map(([leg, steps, run]) => {
-      const count = runLabel(run, leg);
-      return <span key={leg} className="analyst-prediction-stack analyst-prediction-structure-leg">
-        <span className={`analyst-prediction-structure-count ${count.className}`}>{count.text}</span>
-        <span className="analyst-prediction-structure-steps" aria-label={`${leg === 'low' ? 'Lows' : 'Highs'}, oldest to today: ${[...steps].map(step => STEP_LABEL[step]).join(', ')}`}>
-          {[...steps].map((step, index) => <i key={index} className={STEP_CLASS[step]} />)}
-        </span>
-      </span>;
-    })}
-  </>;
+function StructureRuns({ low, high, sessions, unit }) {
+  const [open, setOpen] = useState(null);
+  const legs = [['high', ...high], ['low', ...low]];
+  // A tick compares a session with the one before it, so there is one more session than ticks. Reports saved
+  // before the ranges were carried keep plain ticks.
+  const clickable = legs.every(([, steps]) => sessions.length === steps.length + 1);
+  const onKey = (event, leg, index, count) => {
+    if (event.key === 'Escape') { setOpen(null); return; }
+    const next = index + ({ ArrowLeft: -1, ArrowRight: 1 }[event.key] || 0);
+    if (next === index || next < 0 || next >= count) return;
+    event.preventDefault();
+    event.currentTarget.parentElement.children[next].focus();
+    setOpen({ leg, index: next });
+  };
+  const rows = legs.map(([leg, steps, run]) => {
+    const count = runLabel(run, leg);
+    const selected = open?.leg === leg ? open.index : null;
+    return <span key={leg} className="analyst-prediction-stack analyst-prediction-structure-leg">
+      <span className={`analyst-prediction-structure-count ${count.className}`}>{count.text}</span>
+      <span className="analyst-prediction-structure-steps" role={clickable ? 'group' : undefined} aria-label={`${leg === 'low' ? 'Lows' : 'Highs'}, oldest to today: ${[...steps].map(step => STEP_LABEL[step]).join(', ')}`}>
+        {[...steps].map((step, index) => (clickable
+          ? <button key={index} type="button" className="analyst-prediction-structure-tick"
+            aria-label={`${sessions[index + 1].date} ${leg}, ${STEP_LABEL[step]}`} aria-expanded={selected === index}
+            tabIndex={index === (selected ?? steps.length - 1) ? 0 : -1}
+            onClick={() => setOpen(selected === index ? null : { leg, index })}
+            onKeyDown={event => onKey(event, leg, index, steps.length)}><i className={STEP_CLASS[step]} /></button>
+          : <i key={index} className={STEP_CLASS[step]} />))}
+      </span>
+    </span>;
+  });
+  if (!clickable) return <>{rows}</>;
+  const session = open && sessions[open.index + 1];
+  return <span className="analyst-prediction-structure-runs"
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null); }}>
+    {rows}
+    {session && <span role="tooltip" className="analyst-prediction-structure-note">
+      {`${session.date} · Low ${session.low}${unit} · High ${session.high}${unit}`}</span>}
+  </span>;
 }
 
 /** `match` is a STRUCT token's fields (AnalystPredictionReport.jsx); match[0] is unused. */
 export default function StructureCell({ match, ...span }) {
-  const [, lowSteps, lowRun, highSteps, highRun, ath, athDate, athPct, topAbove, unit, volume, volumeTone, direction] = match;
+  const [, lowSteps, lowRun, highSteps, highRun, ath, athDate, athPct, topAbove, unit, volume, volumeTone, direction, sessions] = match;
   const legs = [['high', highSteps, highRun], ['low', lowSteps, lowRun]];
   const moves = [todayMove(lowSteps, 'low'), todayMove(highSteps, 'high'),
     { text: 'ATH', tone: topAbove === '1' ? ' is-record' : '' },
     ...(volume ? [{ text: `${VOLUME_ARROW[direction] || ''}${volume}`, tone: VOLUME_TONE[volumeTone] || '' }] : [])];
-  // The level reads blue; after a black colon, how far price is below it (a + marks price above it).
   const athLevel = topAbove === '1' ? `Top > ATH ${ath}${unit}` : `ATH ${ath}${unit}`;
   const pct = Number(athPct);
-  const athDistance = athPct ? `${pct > 0 ? '+' : ''}${Math.abs(pct)}%` : null;
   // The tooltip says in words what the percent is: price against the all-time high.
   const record = `${ath}${unit}${athDate ? ` (${athDate})` : ''}`;
   const athSentence = !ath ? 'All-time high unavailable'
@@ -79,8 +103,8 @@ export default function StructureCell({ match, ...span }) {
     <span className="analyst-prediction-stack analyst-prediction-structure-moves">
       {moves.map(move => <span key={move.text} className={`analyst-prediction-structure-move${move.tone}`}>{move.text}</span>)}
     </span>
-    <StructureRuns low={[lowSteps, lowRun]} high={[highSteps, highRun]} />
-    {ath ? <AthLine level={athLevel} distance={athDistance} date={athDate} />
+    <StructureRuns low={[lowSteps, lowRun]} high={[highSteps, highRun]} sessions={parseSessions(sessions)} unit={unit} />
+    {ath ? <AthLine level={athLevel} date={athDate} />
       : <span className="analyst-prediction-stack analyst-prediction-stack--muted">ATH N/A</span>}
   </td>;
 }

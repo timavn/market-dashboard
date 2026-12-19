@@ -89,12 +89,13 @@ function positionRows(state) {
 // A source instruction that opposes a held position needs an immediate decision.
 // It is shown apart from ordinary findings and is never cleared by reading it.
 const ACTION_REQUIRED = 'action-required';
-function finding({ key, material, symbol, kind, action, publishedAt, rows, sourceLinks, state = {}, priority = 1, severity = null }) {
+// `series` is the symbol a card's price history is stored under when its title is a label ("UST 10Y").
+function finding({ key, material, symbol, series = null, kind, action, publishedAt, rows, sourceLinks, state = {}, priority = 1, severity = null }) {
   const id = `attention:${kind}:${hash(key).slice(0, 28)}`;
   // Escalation is a material change, so an already-read finding becomes unread.
   return { attentionVersion: 1, id, sourceId: id, symbol, action, state: 'open', kind, priority, ...(severity ? { severity } : {}),
     publicationTime: new Date(publishedAt).toISOString(), fingerprint: hash(severity ? [material, severity] : material), ...state,
-    presentation: { subject: symbol, date: String(publishedAt).slice(0, 10), rows,
+    presentation: { subject: symbol, ...(series && series !== symbol ? { series } : {}), date: String(publishedAt).slice(0, 10), rows,
       sourceLinks: sourceLinks.map(link => ({ ...link, citation: withActualEmail(link.citation, symbol) })).filter(link => linked(link.citation)).filter((link, i, all) => all.findIndex(other => (other.citation.id || other.citation.sourceUri) === (link.citation.id || link.citation.sourceUri)) === i) } };
 }
 function signalEvidence(holding, field, now) {
@@ -180,17 +181,32 @@ const level = value => value.toLocaleString('en-US', { maximumFractionDigits: 2 
 const lineLevel = (line, value = line.level) => `${level(value)}${line.unit === '%' ? '%' : ''}`;
 // A code printed today or the session before can demand an exit; an older one only notifies.
 const FRESH_PRINT_SESSIONS = 1;
+// Treasury funds by the maturity they hold. A yield line speaks only for funds of its own maturity:
+// a 10-20 year fund (TLH) sits between two lines, and credit, foreign and curve-option funds (IGLB,
+// BNDX, BNDD) follow no single Treasury yield, so none of them is listed.
+const TREASURY_FUNDS = {
+  UST2Y: ['UTWO', 'SHY', 'VGSH', 'SCHO'],
+  UST5Y: ['UFIV', 'IEI'],
+  UST10Y: ['UTEN', 'IEF'],
+  UST30Y: ['UTHY', 'TLT', 'VGLT', 'SPTL', 'EDV', 'ZROZ', 'GOVZ'],
+};
 // Funds that are the coded market one-for-one: holding one is holding the market. A yield
-// line runs opposite to the long-duration fund that tracks it.
-const TRACKERS = { 'BZ=F': [['BNO', 1]], '^KS11': [['EWY', 1]], 'DX-Y.NYB': [['UUP', 1]], SILVER: [['SLV', 1]], UST10Y: [['ZROZ', -1]], UST2Y: [['ZROZ', -1]] };
-function exposure(context, symbol, verified, now) {
-  const own = holdingState(context.holdings, symbol, verified, now);
-  if (heldSide(own)) return { state: own, sign: 1, via: null };
-  for (const [ticker, sign] of TRACKERS[symbol] || []) {
+// line runs opposite to the funds that track it.
+const TRACKERS = { 'BZ=F': [['BNO', 1]], '^KS11': [['EWY', 1]], 'DX-Y.NYB': [['UUP', 1]], SILVER: [['SLV', 1]],
+  ...Object.fromEntries(Object.entries(TREASURY_FUNDS).map(([symbol, funds]) => [symbol, funds.map(ticker => [ticker, -1])])) };
+// What is held of a coded market, one entry per side: the market itself, else every fund that
+// tracks it. Shares lead options, since only shares carry a position size.
+function exposures(context, symbol, verified, now) {
+  const held = (ticker, sign) => {
     const state = holdingState(context.holdings, ticker, verified, now);
-    if (heldSide(state)) return { state, sign, via: ticker };
-  }
-  return { state: own, sign: 1, via: null };
+    return { ticker, sign, state, side: heldSide(state), via: null };
+  };
+  const own = held(symbol, 1);
+  if (own.side) return [own];
+  const funds = (TRACKERS[symbol] || []).map(([ticker, sign]) => held(ticker, sign)).filter(fund => fund.side)
+    .sort((left, right) => Number(Boolean(right.state.quantity)) - Number(Boolean(left.state.quantity)));
+  return ['Long', 'Short'].map(side => funds.filter(fund => fund.side === side)).filter(group => group.length)
+    .map(group => ({ ...group[0], via: group.map(({ ticker, state }) => (state.option ? `${ticker} (${state.option.label.toLowerCase()})` : ticker)).join(', ') }));
 }
 // Break times read in local Pacific time, 24-hour, with the zone named ("08:14 PST").
 const clock = value => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(new Date(value));
@@ -214,12 +230,12 @@ function alphaCodeFindings(context, now, verified) {
     const lines = alphaLines(watch, symbol).sort((left, right) => left.duration.localeCompare(right.duration));
     const broken = lines.filter(line => line.breaks?.length);
     if (!broken.length) continue;
-    const { state, sign, via } = exposure(context, symbol, verified, now);
-    const held = heldSide(state);
+    const positions = exposures(context, symbol, verified, now);
     // A single stock nobody holds is watched for its chips, not announced.
-    if (lines[0].scope === 'security' && !held) continue;
-    const rows = [...(held ? positionRows(state) : []), ...(via ? [row('Held via', via)] : [])];
+    if (lines[0].scope === 'security' && !positions.length) continue;
+    const rows = [];
     let opposed = null;
+    let against = null;
     for (const line of broken) {
       const last = line.breaks.at(-1);
       const name = line.duration === 'trade' ? 'Trade' : 'Trend';
@@ -231,8 +247,13 @@ function alphaCodeFindings(context, now, verified) {
       rows.push(row(`${name} line`, crosses.join('\n')));
       // Only a fresh print can demand an exit: a line printed days ago still notifies, in blue.
       const printedRecently = sessionsBetween(line.printedDate || line.marketDate, watch.marketDate) <= FRESH_PRINT_SESSIONS;
-      if (held && printedRecently && line.side === last.to && (held === 'Long') === ((sign > 0) === (last.to === 'below'))) opposed ||= line;
+      const hurt = printedRecently && line.side === last.to
+        && positions.find(({ side, sign }) => (side === 'Long') === ((sign > 0) === (last.to === 'below')));
+      if (hurt && !opposed) [opposed, against] = [line, hurt];
     }
+    // The card states the position the break opposes, else the one held.
+    const { state, side: held, via } = against || positions[0] || { state: {}, side: null, via: null };
+    rows.unshift(...(held ? positionRows(state) : []), ...(via ? [row('Held via', via)] : []));
     if (opposed) {
       const name = opposed.duration === 'trade' ? 'Trade' : 'Trend';
       const cross = opposed.breaks.at(-1);
@@ -250,7 +271,7 @@ function alphaCodeFindings(context, now, verified) {
     output.push(finding({ key: [symbol, 'alpha-code-break'], material: [symbol, broken.map(line => [line.duration, line.level, line.breaks.at(-1)])],
       symbol: broken[0].label, kind: opposed ? 'portfolio' : 'market', priority: opposed ? 0 : 1, severity: opposed ? ACTION_REQUIRED : null,
       action: `${broken.map(line => line.duration).join(' and ')} line ${broken.length > 1 ? 'breaks' : 'break'}`, publishedAt: latest, rows, sourceLinks,
-      state: held ? state : {} }));
+      series: symbol, state }));
   }
   return output;
 }
@@ -268,8 +289,7 @@ function alphaCodePrintFindings(context, now, verified) {
     const all = alphaLines(watch, symbol).sort((left, right) => left.duration.localeCompare(right.duration));
     const lines = all.filter(line => line.printedDate && printedNow(line, watch) && (line.isNew || line.change));
     if (!lines.length) continue;
-    const { state, via } = exposure(context, symbol, verified, now);
-    const held = heldSide(state);
+    const [{ state, side: held, via } = { state: {}, side: null, via: null }] = exposures(context, symbol, verified, now);
     if (lines[0].scope === 'security' && !held) continue;
     const named = line => (line.duration === 'trade' ? 'Trade' : 'Trend');
     // The two levels together read as the code; a single printed level has none.

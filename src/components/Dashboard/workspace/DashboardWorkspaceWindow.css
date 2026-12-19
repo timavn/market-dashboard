@@ -45,6 +45,11 @@
   --dashboard-window-width: calc(var(--dashboard-standard-panel-width) * 0.85);
 }
 
+/* The Futures sheet has 29 columns, so its window takes the screen's width. */
+.dashboard-workspace-window.dashboard-side-panel--futures {
+  --dashboard-window-width: min(1760px, calc(100vw - 2 * var(--dashboard-window-edge)));
+}
+
 .dashboard-workspace-window--analytics {
   --dashboard-window-width: var(--dashboard-workflow-panel-width);
 }

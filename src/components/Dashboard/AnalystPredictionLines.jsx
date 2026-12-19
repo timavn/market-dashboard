@@ -2,8 +2,8 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import AnalystPredictionCurves, { curveLevel, settlementCurve } from './AnalystPredictionCurve';
 
 // Each section's Kalshi line monitor, emitted by the setup board renderer as an ```analyst-lines JSON block:
-// one row per market (book icon, centred name, curve icon), shaded red (short) or green (long) by Trade, Trend and the Risk Range
-// third; opened, its lines with spot marked among them, and its held lines.
+// one row per market (book icon, centred name, curve icon), bordered blue when Trade, Trend and the Risk Range third make a
+// setup; opened, its lines with spot marked among them, and its held lines.
 export function parsePredictionLines(text) {
   try {
     const value = JSON.parse(String(text || ''));
@@ -32,15 +32,15 @@ const pacific = value => (value && Number.isFinite(Date.parse(value))
 export const STATE = {
   CLOSED: ['Closed', 'is-blue'],
   CONTRADICTS: ['Contradicts', 'is-red'], THROUGH_LINE: ['Through line', 'is-yellow'],
-  SETUP_LAPSED: ['Unshaded', 'is-yellow'], CLOSING: ['Closing', 'is-blue'], HOLD: ['Hold', 'is-hold'],
+  SETUP_LAPSED: ['No setup', 'is-yellow'], CLOSING: ['Closing', 'is-blue'], HOLD: ['Hold', 'is-hold'],
 };
 
 export const Chip = ({ className, flash, title, children }) =>
   <span className={`analyst-lines__chip ${className || ''}${flash ? ' is-flash' : ''}`} title={title}>{children}</span>;
 
-const SHADE_TITLE = {
-  SHORT: 'Shaded short: Trade and Trend Bearish, price in the top third of the Risk Range',
-  LONG: 'Shaded long: Trade and Trend Bullish, price in the bottom third of the Risk Range',
+const SETUP_TITLE = {
+  SHORT: 'Short setup: Trade and Trend Bearish, price in the top third of the Risk Range',
+  LONG: 'Long setup: Trade and Trend Bullish, price in the bottom third of the Risk Range',
 };
 
 
@@ -189,7 +189,7 @@ function LineTable({ market, lines }) {
   </>;
 }
 
-// An unshaded market: its ladder as Kalshi quotes it, both sides priced and neither marked.
+// A market with no setup: its ladder as Kalshi quotes it, both sides priced and neither marked.
 // Opened, it shows the 15 fillable lines closest to even odds in strike order: with a bet, the lines whose order books
 // take the whole bet on either side (only lines whose books were read are listed); without one, at least $50 at
 // either side's ask. The other fillable lines and the ones that cannot fill each open with their own button.
@@ -347,17 +347,18 @@ export function MarketBook({ market }) {
   </>;
 }
 
-// Shading: red = short (Trade and Trend Bearish, top third of the Risk Range), green = long; the reason on hover.
-export const marketShade = market => ({
-  className: market.shade === 'SHORT' ? 'is-shade-short' : market.shade === 'LONG' ? 'is-shade-long' : '',
-  title: SHADE_TITLE[market.shade] || (market.shadeReason ? `Unshaded: ${market.shadeReason}` : undefined),
+// A blue border marks a setup (user-specified 2026-12-18, replaces the red and green shading): Trade and Trend Bearish in
+// the top third of the Risk Range, or both Bullish in the bottom third. The side, or what kept it plain, reads on hover.
+export const marketSetup = market => ({
+  framed: Boolean(SETUP_TITLE[market.shade]),
+  title: SETUP_TITLE[market.shade] || (market.shadeReason ? `No setup: ${market.shadeReason}` : undefined),
 });
 
 function MarketRows({ market }) {
   const panels = useMarketPanels(market);
-  const shade = marketShade(market);
+  const setup = marketSetup(market);
   return <>
-    <tr className={`analyst-lines__row${panels.book || panels.curveOpen ? ' is-open' : ''}${shade.className ? ` ${shade.className}` : ''}`} title={shade.title}>
+    <tr className={`analyst-lines__row${panels.book || panels.curveOpen ? ' is-open' : ''}${setup.framed ? ' is-setup' : ''}`} title={setup.title}>
       <td><span className="analyst-lines__head">
         <MarketToggles market={market} panels={panels} className="is-inline" />
         <span className="analyst-lines__name">{market.market}</span></span></td>

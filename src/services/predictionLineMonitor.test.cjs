@@ -20,7 +20,7 @@ const ladder = ({ event = 'KXSILVERD-26NOV1317', centre = 50, sigma = 1, half = 
 const shortRow = { id: 'silver', label: 'Silver', group: 'metals', events: [{ eventTicker: 'KXSILVERD-26NOV1317' }],
   tick: { direction: 'BEARISH' }, trade: { direction: 'BEARISH' }, trend: 'BEARISH', position: 0.95, setup: { side: 'SHORT', reason: null } };
 
-test('shading: Trade and Trend agree and price sits in the matching third of the Risk Range', () => {
+test('setup: Trade and Trend agree and price sits in the matching third of the Risk Range', () => {
   const row = (trade, trend, position) => ({ trade: trade && { direction: trade }, trend, position, tick: { direction: 'NEUTRAL' } });
   // Tick plays no part.
   assert.deepEqual(shadeOf(row('BEARISH', 'BEARISH', 0.7)), { side: 'SHORT' });
@@ -32,7 +32,7 @@ test('shading: Trade and Trend agree and price sits in the matching third of the
   assert.deepEqual(shadeOf(row('BULLISH', 'BEARISH', 0.9)), { side: null, reason: 'Trade Bullish, Trend Bearish' });
   assert.deepEqual(shadeOf(row(null, 'BEARISH', 0.9)), { side: null, reason: 'No Trade' });
   assert.deepEqual(shadeOf(row('BEARISH', 'NEUTRAL', 0.9)), { side: null, reason: 'Trend Neutral' });
-  // Outside the range is never shaded.
+  // Outside the range is never a setup.
   assert.deepEqual(shadeOf(row('BEARISH', 'BEARISH', 1.05)), { side: null, reason: 'Above range' });
   assert.deepEqual(shadeOf(row('BULLISH', 'BULLISH', -0.1)), { side: null, reason: 'Below range' });
   assert.deepEqual(shadeOf(row('BULLISH', 'BULLISH', null)), { side: null, reason: 'No range position' });
@@ -158,7 +158,7 @@ test('book: at risk, sections, flags, and the board blocks', () => {
   const marketsByEvent = new Map([['KXSILVERD-26NOV1317', silver], ['KXBTCD-26NOV1317', btc]]);
   applyLineMonitor(board, { balance: { balance_dollars: '1000', portfolio_value: 50000 }, positions, marketsByEvent, now: NOW });
   const [silverRow, btcRow, goldRow, wtiRow, cpiRow] = board.rows;
-  // Shading is read from Trade, Trend and the range, whatever the row's own setup field says.
+  // The setup is read from Trade, Trend and the range, whatever the row's own setup field says.
   assert.equal(silverRow.kalshiLines.shade, 'SHORT');
   assert.equal(silverRow.kalshiLines.lines.buy, 'NO');
   assert.equal(silverRow.kalshiLines.held.length, 1);
@@ -194,7 +194,7 @@ test('book: at risk, sections, flags, and the board blocks', () => {
   assert.equal(book.unmapped.length, 1);
   assert.equal(book.sections.find((section) => section.id === 'other').atRisk, 5);
   assert.equal(book.sections.find((section) => section.id === 'metals').direction, 'SHORT');
-  assert.match(book.flags[0].text, /^Bitcoin: Shaded long; line is held No; 1 line \(\$100\)\.$/);
+  assert.match(book.flags[0].text, /^Bitcoin: Long setup; line is held No; 1 line \(\$100\)\.$/);
   assert.equal(book.flags[0].tone, 'red');
   // Bankroll limits: each bet over 1% of the roll, and the day's settlements over 8%.
   const texts = book.flags.map((flag) => flag.text);

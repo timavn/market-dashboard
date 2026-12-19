@@ -1003,3 +1003,26 @@ test('a saved historical report never takes live Inbox alerts', () => {
   render(<AnalystPortfolioBrief historical message={{ portfolioBrief: data }} inboxFindings={[inboxAlert('EFX', -40, [{ label: 'Action', text: 'Removed → exit Short' }])]} />);
   expect(screen.getByRole('table', { name: 'Action required' })).not.toHaveTextContent('EFX');
 });
+
+test('options are named, never sized or ordered as shares', () => {
+  const data = brief();
+  const puts = { label: 'Long puts', contracts: 3, side: 'SHORT', weightPct: 5 };
+  data.holdings = [
+    sizedRow('QQQ', { heldSide: 'SHORT', trade: 'BEARISH', trend: 'BEARISH', weightPct: 4, option: puts }),
+    row('NVDA', { heldSide: 'SHORT', instrument: 'option', trade: 'BEARISH', trend: 'BEARISH', weightPct: 0.4, option: { ...puts, label: 'Long put', contracts: 1 } }),
+    row('USO', { heldSide: 'SHORT', instrument: 'option', trade: 'BULLISH', trend: 'BULLISH', weightPct: 40, option: { ...puts, contracts: 2 } }),
+  ];
+  render(<AnalystPortfolioBrief message={{ portfolioBrief: data }} />);
+  const urgent = screen.getByRole('table', { name: 'Action required' });
+  expect(within(urgent).getByRole('row', { name: /USO/ })).toHaveTextContent('Close 2 long puts');
+  expect(urgent).not.toHaveTextContent(/NVDA|QQQ/);
+  expect(screen.getByRole('table', { name: 'Corrections' })).not.toHaveTextContent(/NVDA|USO/);
+  expect(screen.getByRole('note', { name: 'Options held' })).toHaveTextContent('Options held: QQQ 3 long puts / NVDA 1 long put / USO 2 long puts');
+});
+
+test('a red Inbox alert on an option joins Action required on the side the option bets on', () => {
+  const data = brief(); data.holdings = [];
+  render(<AnalystPortfolioBrief message={{ portfolioBrief: data }} inboxFindings={[
+    inboxAlert('NVDA', 0, [{ label: 'Action', text: 'Removed → exit Short' }], { option: { label: 'Long put', contracts: 1, side: 'SHORT' } })]} />);
+  expect(within(screen.getByRole('table', { name: 'Action required' })).getByRole('row', { name: /NVDA/ })).toHaveTextContent('1 long put');
+});

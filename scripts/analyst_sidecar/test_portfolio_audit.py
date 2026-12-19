@@ -173,6 +173,16 @@ class PortfolioAuditRuleTests(unittest.TestCase):
         self.assertEqual([row["ticker"] for row in held["rows"]], ["TBIL"])
         self.assertEqual(sheet["headline"]["none"]["count"], 0)
 
+    def test_an_option_is_named_on_the_side_it_bets_on_without_share_limits(self):
+        puts = {"supported": False, "secType": "OPT", "category": "other"}
+        sheet = audit([holding("QQQ", "SHORT", 1.5), holding("QQQ", "SHORT", 5.6, option={"label": "Long puts", "side": "SHORT", "contracts": 4}, **puts),
+                       holding("NVDA", "SHORT", 0.5, option={"label": "Long put", "side": "SHORT", "contracts": 1}, **puts)],
+                      records={"QQQ": record(), "NVDA": record()})
+        stock, *options = sheet["rows"]
+        self.assertEqual((stock["status"], stock["side"], stock["sizing"]["maxPct"], "option" in stock), ("none", "short", 4.5, False))
+        self.assertEqual([(row["ticker"], row["side"], row["status"], row["option"], row["sizing"]) for row in options], [
+            ("QQQ", "short", "not-covered", "Long puts", None), ("NVDA", "short", "not-covered", "Long put", None)])
+
     def test_labels_roll_up_by_asset_class_with_unlabelled_named(self):
         sheet = audit([holding("AAA", "LONG", 5.0), holding("BBB", "SHORT", 3.0), holding("NEW", "SHORT", 2.0)],
                       records={"AAA": record(asset_class="Fixed income", group="Rates"), "BBB": record(), "NEW": record(asset_class=None)})

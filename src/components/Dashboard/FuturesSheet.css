@@ -1,0 +1,59 @@
+/* The dock's Futures window: a dense spreadsheet that scales its type to the window instead of scrolling sideways. */
+.futures-sheet {
+  --futures-ink: #2e3640;
+  --futures-muted: #586573;
+  --futures-line: #c5ccd3;
+  --futures-group-line: #526171;
+  --futures-rule: #85909c;
+  --futures-head: #f5f6f7;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #fff;
+  color: var(--futures-ink);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.futures-sheet__header { display: flex; align-items: center; gap: 10px; flex: 0 0 28px; padding: 0 0 0 8px; background: var(--futures-head); border-bottom: 1px solid var(--futures-rule); }
+.futures-sheet__header h2 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.futures-sheet__missing { overflow: hidden; color: var(--dashboard-negative, #dc2626); text-overflow: ellipsis; white-space: nowrap; }
+.futures-sheet__tabs { display: flex; align-self: stretch; margin-left: auto; }
+.futures-sheet__tabs button { padding: 0 11px; border: 0; border-radius: 0; background: transparent; color: var(--futures-muted); font: inherit; cursor: pointer; }
+.futures-sheet__tabs button:hover { color: var(--futures-ink); }
+.futures-sheet__tabs button.is-active { background: #e1e6eb; color: var(--futures-ink); }
+.futures-sheet__tabs button:focus-visible { outline: 2px solid #2f6fb3; outline-offset: -2px; }
+.futures-sheet__empty { display: grid; flex: 1; place-items: center; color: var(--futures-muted); }
+/* Rows share the window's height, 58 of them on the All tab, so the whole sheet shows without scrolling on a full-size screen. */
+.futures-sheet__body { container-type: size; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+
+.futures-sheet table { --futures-row: clamp(15px, round(down, calc(100cqh / 58), 0.5px), 19px); width: 100%; border-spacing: 0; border-collapse: separate; table-layout: fixed; font-size: clamp(8px, 0.66cqw, 11px); }
+.futures-sheet :is(th, td) { height: var(--futures-row); padding: 0 0.45em; overflow: hidden; border-right: 1px solid var(--futures-line); border-bottom: 1px solid var(--futures-line); font-size: inherit; font-weight: 400; line-height: calc(var(--futures-row) - 1px); text-align: right; white-space: nowrap; }
+.futures-sheet :is(th, td).is-left { text-align: left; }
+.futures-sheet :is(th, td).is-center { padding: 0; text-align: center; }
+.futures-sheet :is(th, td).closes-group { border-right-color: var(--futures-group-line); }
+.futures-sheet tr > :last-child { border-right: 0; }
+
+.futures-sheet thead th { position: sticky; z-index: 1; background: var(--futures-head); color: var(--futures-muted); font-size: 0.82em; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
+.futures-sheet thead .futures-sheet__bands th { top: 0; color: var(--futures-ink); text-align: center; }
+.futures-sheet thead .futures-sheet__labels th { top: var(--futures-row); border-bottom-color: var(--futures-group-line); }
+.futures-sheet__class th { border-right: 0; border-bottom-color: var(--futures-rule); background: #eceff2; font-size: 0.91em; font-weight: 700; letter-spacing: 0.04em; text-align: left; text-transform: uppercase; }
+/* The rule above a class is the last row's own bottom line, so it adds no height. */
+.futures-sheet tbody:not(:last-child) tr:last-child > * { border-bottom-color: var(--futures-rule); }
+.futures-sheet .dashboard-delayed-data-marker-wrap { line-height: 1; }
+.futures-sheet .security-range-meter { height: calc(var(--futures-row) - 1px); vertical-align: top; }
+
+.futures-sheet tbody .is-positive { color: var(--dashboard-positive, #059669); }
+.futures-sheet tbody .is-negative { color: var(--dashboard-negative, #dc2626); }
+.futures-sheet tbody .is-empty { color: #8993a2; }
+.futures-sheet tbody .is-extreme { box-shadow: inset 0 0 0 1px var(--dashboard-negative, #dc2626); }
+.futures-sheet tbody tr.is-long > * { background: #e9f7f1; }
+.futures-sheet tbody tr.is-short > * { background: #fdeeee; }
+.futures-sheet td[data-column="published"] i { margin-left: 4px; color: var(--futures-muted); font-size: 0.82em; font-style: normal; }
+.futures-sheet td[data-column="position"] { padding: 0 0.4em; }
+.futures-sheet .security-range-meter { gap: 4px; }
+.futures-sheet .security-range-meter__reading { width: 3.1em; text-align: right; }

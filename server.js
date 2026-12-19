@@ -1433,6 +1433,28 @@ app.get('/api/options-review/board', async (req, res) => {
     res.status(503).json({ error: 'Options board unavailable' });
   }
 });
+// Futures window: one row per contract, each on its most-traded delivery month, beside the same Hedgeye readings the
+// Predictive Markets board uses. Prices are Yahoo's exchange-delayed quotes. Read-only.
+const loadIbkrFuturesHistory = require('./src/services/providers/ibkrFuturesHistory.cjs').createIbkrFuturesHistory({ request: sidecarRequest });
+const loadFuturesBoard = require('./src/services/futuresBoard.cjs').createFuturesBoardLoader({
+  ...predictionBoardInputs,
+  loadContractQuotes: (symbols) => require('./src/services/providers/yahooSparkQuotes.cjs').fetchYahooSparkQuotes({ symbols, httpClient: axios }),
+  // Enough sessions for a six-month change; the loader keeps its own hourly cache. Crypto and Micro natural gas read
+  // IBKR's: Yahoo keeps none for those micros, and its Bitcoin highs and lows are wrong.
+  loadHistory: (symbol, contract) => (contract.history === 'ibkr' ? loadIbkrFuturesHistory(symbol) : fetchYahooAdjustedHistoryData({ symbol, httpClient: axios, period1: String(Math.floor(Date.now() / 1000) - 250 * 86400) })),
+  loadCftc: () => queryLatestSnapshotsByType('cftc-positioning', { limit: 1 }).then((rows) => rows[0] || null),
+});
+// One read at a time: a second window asking while a board loads shares it.
+let futuresBoardLoading = null;
+app.get('/api/futures/board', async (req, res) => {
+  try {
+    futuresBoardLoading ||= loadFuturesBoard({ now: new Date() }).finally(() => { futuresBoardLoading = null; });
+    res.json(await futuresBoardLoading);
+  } catch (error) {
+    console.error('[futures-board]', error.message);
+    res.status(503).json({ error: 'Futures board unavailable' });
+  }
+});
 // The market day's Alpha Code lines with live prices, for the Analyst's line watch. The
 // levels are re-read every few minutes as the morning's products arrive; prices on every call.
 const ALPHA_CODE_LEVELS_MS = 5 * 60_000;

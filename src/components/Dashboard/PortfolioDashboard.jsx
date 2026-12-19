@@ -41,6 +41,7 @@ import DashboardBookReader from './workspace/DashboardBookReader';
 import DashboardPerformancePanel from './workspace/DashboardPerformancePanel';
 import DashboardPortfolioPanel from './workspace/DashboardPortfolioPanel';
 import DashboardRecordsPanel from './workspace/DashboardRecordsPanel';
+import DashboardFuturesPanel from './workspace/DashboardFuturesPanel';
 import DashboardExposurePanel from './workspace/DashboardExposurePanel';
 import DashboardAnalystPanel from './workspace/DashboardAnalystPanel';
 import DashboardSignalStrengthPanel from './workspace/DashboardSignalStrengthPanel';
@@ -61,6 +62,7 @@ const loadSystemReadinessModule = () => import('./SystemReadinessPanel');
 const loadWorkflowStatusModule = () => import('./WorkflowStatus');
 const loadPerformanceTrackingModule = () => import('./PerformanceTracking');
 const loadPerformanceRecordsModule = () => import('./PerformanceRecords');
+const loadFuturesSheetModule = () => import('./FuturesSheet');
 const loadPortfolioBreakdownModule = () => import('./PortfolioBreakdown');
 const loadExposureLabModule = () => import('./PcaRiskWorkspace');
 const loadSignalStrengthModule = () => import('./SignalStrengthPanel');
@@ -76,6 +78,7 @@ const SystemReadinessPanel = lazy(loadSystemReadinessModule);
 const WorkflowStatus = lazy(loadWorkflowStatusModule);
 const PerformanceTracking = lazy(loadPerformanceTrackingModule);
 const PerformanceRecords = lazy(loadPerformanceRecordsModule);
+const FuturesSheet = lazy(loadFuturesSheetModule);
 const PortfolioBreakdown = lazy(loadPortfolioBreakdownModule);
 const PcaRiskWorkspace = lazy(loadExposureLabModule);
 const SignalStrengthPanel = lazy(loadSignalStrengthModule);
@@ -91,6 +94,7 @@ const DASHBOARD_LAZY_WARMUPS = Object.freeze([
   Object.freeze({ key: 'chunk:workflow', run: loadWorkflowStatusModule }),
   Object.freeze({ key: 'chunk:performance', run: loadPerformanceTrackingModule }),
   Object.freeze({ key: 'chunk:portfolio', run: loadPortfolioBreakdownModule }),
+  Object.freeze({ key: 'chunk:futures', run: loadFuturesSheetModule }),
   Object.freeze({ key: 'chunk:exposure-lab', run: loadExposureLabModule }),
   Object.freeze({ key: 'chunk:signal-strength', run: loadSignalStrengthModule }),
   Object.freeze({ key: 'chunk:etf-pro', run: loadEtfProModule }),
@@ -110,6 +114,7 @@ const PANEL_WARMUP_TASK_KEYS = Object.freeze({
   analytics: Object.freeze(['chunk:workflow']),
   performance: Object.freeze(['chunk:performance']),
   portfolio: Object.freeze(['chunk:portfolio']),
+  futures: Object.freeze(['chunk:futures']),
   exposureLab: Object.freeze(['chunk:exposure-lab']),
   ss: Object.freeze(['chunk:signal-strength']),
   etfPro: Object.freeze(['chunk:etf-pro', 'resource:etf-pro']),
@@ -233,6 +238,8 @@ const PortfolioDashboard = ({
     setShowPortfolioBreakdown,
     showExposureLab,
     setShowExposureLab,
+    showFutures,
+    setShowFutures,
     recordsView,
     setRecordsView,
     sidebarPanelStack,
@@ -448,6 +455,7 @@ const PortfolioDashboard = ({
       showExposureLab && 'exposureLab',
       showPortfolioBalance && 'balance',
       recordsView && `${recordsView.section}-${recordsView.account}`,
+      showFutures && 'futures',
     ].filter(Boolean);
   }, [
     recordsView,
@@ -459,6 +467,7 @@ const PortfolioDashboard = ({
     showPortfolioBalance,
     showPortfolioBreakdown,
     showExposureLab,
+    showFutures,
     showSystemReadiness,
   ]);
 
@@ -621,7 +630,14 @@ const PortfolioDashboard = ({
       title: 'Kalshi research',
       onSelect: () => openRecords({ section: 'research', account: 'kalshi' }),
     },
-  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown]);
+    {
+      id: 'futures',
+      group: 'markets',
+      label: 'Futures',
+      title: 'Futures by asset class',
+      onSelect: () => toggleSidebarPanel('futures', setShowFutures),
+    },
+  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown, setShowFutures]);
 
 
   const handleSystemReadinessStatus = useCallback((status) => {
@@ -931,6 +947,7 @@ const PortfolioDashboard = ({
     ['performance', showPerformanceTracking, setShowPerformanceTracking],
     ['portfolio', showPortfolioBreakdown, setShowPortfolioBreakdown],
     ['records', Boolean(recordsView), () => setRecordsView(null)],
+    ['futures', showFutures, setShowFutures],
     ['exposureLab', showExposureLab, setShowExposureLab],
     ['analyst', showAnalyst, setShowAnalyst],
     ['ss', showSignalStrength, setShowSignalStrength],
@@ -1111,6 +1128,12 @@ const PortfolioDashboard = ({
           <PerformanceRecords view={recordsView} onChangeView={(view) => setRecordsView(view)} />
         </Suspense>}
       </DashboardRecordsPanel>
+
+      <DashboardFuturesPanel showFutures={showFutures} getSidebarPanelZIndex={getSidebarPanelZIndex}>
+        <Suspense fallback={<LazyPanelFallback label="Loading futures..." />}>
+          <FuturesSheet />
+        </Suspense>
+      </DashboardFuturesPanel>
 
       {/* Portfolio Breakdown Panel */}
       <DashboardPortfolioPanel

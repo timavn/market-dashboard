@@ -49,6 +49,8 @@ class PortfolioRefreshIntegrationTests(unittest.IsolatedAsyncioTestCase):
                                       session_id="portfolio-refresh-owner", request_id=request_id)
         await coordinator.tasks[run["runId"]]
         result = self.store.get(run["runId"])
+        # A finished report records that its options were told apart from shares.
+        self.assertTrue(any(section.get("optionRules") for section in result["sections"]))
         self.assertEqual(result["state"], "succeeded", result.get("errorMessage"))
         return result
 

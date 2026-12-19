@@ -105,6 +105,19 @@ test('keeps multiple panel states, focus refs, warm intent and system readiness 
   expect(onItemIntent).toHaveBeenCalledWith('exposureLab');
 });
 
+test('Futures opens directly from its own button, right after Market Events', () => {
+  const futures = { id: 'futures', label: 'Futures', group: 'markets', onSelect: jest.fn() };
+  render(<DashboardTopNavigation activeItemIds={['futures']} items={[futures, { id: 'process', label: 'Process', group: 'primary', onSelect: jest.fn() },
+    { id: 'dashboardGuide', label: 'Dashboard', group: 'primary', onSelect: jest.fn() }, { id: 'analyst', label: 'The Analyst', group: 'utility', onSelect: jest.fn() }]} />);
+  expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent))
+    .toEqual(['Market Events', 'Futures', 'The Analyst', 'Playbook']);
+  const button = screen.getByRole('button', { name: 'Futures' });
+  expect(button).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(button);
+  expect(futures.onSelect).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
+
 test('supports keyboard opening, wraparound, Home/End, typeahead, selection and focus restoration', () => {
   const items = portfolioWindows();
   render(<DashboardTopNavigation items={items} />);

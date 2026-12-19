@@ -8,7 +8,8 @@ export function portfolioReviewOutlook(brief) {
   if (!outlook?.citation || ![1, 2, 3, 4].includes(outlook.to)) return null;
   const key = `q${outlook.to}`;
   const priorKey = [1, 2, 3, 4].includes(outlook.from) ? `q${outlook.from}` : null;
-  const evaluated = (brief.holdings || []).map(holding => {
+  // Options pointing both ways have no side to score.
+  const evaluated = (brief.holdings || []).filter(holding => holding.instrument !== 'option' || holding.heldSide).map(holding => {
     const side = holding.heldSide === 'SHORT' ? -1 : 1;
     const values = expectedValues.getExpectedValueForTicker(holding.holding);
     if (values) return { ...holding, label: values.name, fit: values[key] * side,

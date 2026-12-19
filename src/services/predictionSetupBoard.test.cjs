@@ -390,6 +390,10 @@ test('counts consecutive higher lows and lower highs of the Risk Range, ending t
   assert.equal(structure.sessions, 5);
   assert.deepEqual(structure.low, { steps: '+++++', direction: 1, run: 5 });
   assert.deepEqual(structure.high, { steps: '-++--', direction: -1, run: 2 });
+  // The ranges behind the steps ride along, oldest to today, so every tick can show its session.
+  assert.equal(structure.ranges.length, structure.high.steps.length + 1);
+  assert.deepEqual(structure.ranges[0], { date: '2026-10-14', low: 88.94, high: 97.34 });
+  assert.deepEqual(structure.ranges.at(-1), { date: '2026-10-21', low: 94.33, high: 102.97 });
   assert.deepEqual(structure.allTimeHigh, { value: 147.27, date: '2008-07-11', symbol: 'CL=F', rangeTopAbove: false });
 });
 
@@ -715,6 +719,22 @@ const goldTrade = (() => {
 })();
 goldShort.publishedStatements = goldTrade;
 
+test('a Tick, Trade or Trend published over a month before the market date is dropped, and the setup with it', () => {
+  const on = (marketDate) => {
+    const board = buildSetupBoard({ ...goldShort, marketDate });
+    const gold = board.rows.find((row) => row.id === 'gold');
+    return [gold.tick?.direction ?? null, gold.trade?.direction ?? null, gold.trend, gold.setup.side, board.usd.trend];
+  };
+  // Published Nov 10: still read on Dec 10, gone on Dec 11.
+  assert.deepEqual(on('2026-12-10'), ['BEARISH', 'BEARISH', 'BEARISH', 'SHORT', 'BULLISH']);
+  assert.deepEqual(on('2026-12-11'), [null, null, null, null, null]);
+  // A month back from a longer month stops at the shorter one's last day: Feb 28, not Mar 3.
+  const tick = (marketDate) => buildSetupBoard({ marketDate, hedgai: { book: { rows: [
+    { ticker: 'GLD', position: 'Short', publicationDate: '2027-02-28' }] } } }).rows.find((row) => row.id === 'gold').tick;
+  assert.equal(tick('2027-03-31')?.direction, 'BEARISH');
+  assert.equal(tick('2027-04-01'), null);
+});
+
 test('a setup in a ladder market is sized; other rows are not', () => {
   const board = buildSetupBoard(goldShort);
   const gold = board.rows.find((row) => row.id === 'gold');
@@ -802,7 +822,7 @@ test('the loader adds every market\'s Kalshi lines, checks held lines and adds t
   const board = await createSetupBoardLoader(options)({ now: new Date('2026-11-11T16:00:00Z') });
   assert.deepEqual(asked.sort(), ['KXGOLDD-26NOV1117', 'KXGOLDW-26NOV1317']);
   const gold = board.rows.find((row) => row.id === 'gold').kalshiLines;
-  // No Trade is published, so there is no setup: the row is unshaded and shows its ladder.
+  // No Trade is published, so there is no setup and the row shows its ladder.
   assert.equal(board.rows.find((row) => row.id === 'gold').setup.side, null);
   assert.equal(gold.shade, null);
   assert.equal(gold.shadeReason, 'No Trade');
@@ -811,7 +831,7 @@ test('the loader adds every market\'s Kalshi lines, checks held lines and adds t
   assert.ok(Math.abs(gold.summary.centre - 4000) < 1);
   // Held lines from the daily and the weekly event both land on Gold.
   assert.deepEqual(gold.held.map((line) => line.ticker).sort(), ['KXGOLDD-26NOV1117-T4020', 'KXGOLDW-26NOV1317-T4000']);
-  // The row is unshaded, so the held weekly line reads Unshaded.
+  // The row is no setup, so the held weekly line reads No setup.
   assert.equal(gold.held.find((line) => line.ticker === 'KXGOLDW-26NOV1317-T4000').state, 'SETUP_LAPSED');
   assert.equal(board.kalshiBook.atRisk, 95);
   assert.equal(board.kalshiBook.account, 6000);

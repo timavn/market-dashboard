@@ -189,12 +189,11 @@
 /* A range top above the all-time high reads blue, apart from the green and red moves. */
 .analyst-prediction-structure-move.is-record { border-color: #93c5fd; background: #eff6ff; color: var(--portfolio-review-blue, #2563eb); }
 .analyst-prediction-structure-record { color: var(--portfolio-review-blue, #2563eb); }
-.analyst-prediction-structure-distance { color: var(--analyst-ink, #172033); white-space: pre; }
-/* Clicking the ATH line shows the record's date just beneath it. */
-.analyst-prediction-structure-ath { position: relative; display: block; }
+/* Clicking the ATH line shows the record's date just beneath it; clicking a tick shows its session's range under the ticks. */
+:is(.analyst-prediction-structure-ath, .analyst-prediction-structure-runs) { position: relative; display: block; }
 .analyst-prediction-structure-ath__toggle { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 .analyst-prediction-structure-ath__toggle:focus-visible { outline: 1px solid var(--portfolio-review-blue, #2563eb); outline-offset: 1px; }
-.analyst-prediction-structure-ath__date {
+.analyst-prediction-structure-note {
   position: absolute; top: calc(100% + 2px); left: 50%; z-index: 2; transform: translateX(-50%);
   padding: 1px 6px; border: 1px solid var(--analyst-border, #dbe1e8); border-radius: 3px;
   background: #fff; color: var(--analyst-ink, #172033); white-space: nowrap; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
@@ -204,6 +203,12 @@
 .analyst-prediction-structure-count { flex: 0 0 30px; text-align: left; }
 .analyst-prediction-structure-steps { display: inline-flex; gap: 1.5px; }
 .analyst-prediction-structure-steps i { flex: none; width: 4px; height: 10px; border-radius: 1px; background: #d1d5db; }
+/* A clickable tick takes half the gap on each side and the row's height, so the thin bars are easy to hit. */
+.analyst-prediction-structure-steps:has(> button) { gap: 0; }
+.analyst-prediction-structure-tick { display: block; flex: none; padding: 2px 0.75px; border: 0; background: none; cursor: pointer; }
+.analyst-prediction-structure-tick i { display: block; }
+.analyst-prediction-structure-tick:focus { outline: none; }
+.analyst-prediction-structure-tick:is([aria-expanded="true"], :focus-visible) i { box-shadow: 0 0 0 1px #fff, 0 0 0 2px var(--portfolio-review-blue, #2563eb); }
 .analyst-prediction-structure-steps i.is-higher { background: #10b981; }
 .analyst-prediction-structure-steps i.is-lower { background: #ef4444; }
 .analyst-prediction-alpha-line { display: flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
@@ -452,9 +457,8 @@ table[aria-label="Correlation with the US Dollar"] .analyst-drivers__name-col { 
 .analyst-lines__no { font-weight: 600; color: var(--dashboard-negative, #dc2626); }
 .analyst-panel-v2 .analyst-prediction-report table.analyst-lines__markets > tbody > tr > td { overflow: visible; }
 .analyst-lines__row.is-open > td { background: #f8fafc; }
-/* Shading: red = short (Trade and Trend Bearish, top third of the Risk Range), green = long (both Bullish, bottom third). */
-.analyst-lines__row.is-shade-short > td { background: #fde8e8; }
-.analyst-lines__row.is-shade-long > td { background: #e3f5ec; }
+/* A setup: bordered blue, no fill (user-specified 2026-12-18). */
+.analyst-lines__row.is-setup > td { outline: 1px solid var(--portfolio-review-blue, #2563eb); outline-offset: -1px; }
 .analyst-lines__toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-weight: 500;
   color: var(--analyst-ink, #172033); cursor: pointer; }
 .analyst-lines__toggle.is-off { cursor: default; color: var(--dashboard-muted-text, #667085); font-weight: 400; }
@@ -537,8 +541,15 @@ table[aria-label="Correlation with the US Dollar"] .analyst-drivers__name-col { 
 /* On a Structure board the switch sits under the name, all centered. */
 .analyst-prediction-report .is-range-board.has-structure .analyst-board-market__body { flex-direction: column; justify-content: center; gap: 4px; }
 .analyst-prediction-report .is-range-board.has-structure .analyst-board-market__name { order: -1; text-align: center; }
-.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame td.analyst-board-market.is-shade-short { background: #fde8e8; }
-.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame td.analyst-board-market.is-shade-long { background: #e3f5ec; }
+/* A setup (Trade and Trend Bearish in the top third of the Risk Range, or both Bullish in the bottom third) is bordered
+   blue round its whole block, with no fill (user-specified 2026-12-18, replaces the red and green shading). The cells that
+   run the block's full height sit in its first row, so that row draws the sides and their share of the bottom edge. One
+   pixel of `double` draws as a solid line, and at equal width a collapsed `double` border wins over its neighbour's grey. */
+.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame tr.is-setup-top > td { border-top: 1px double var(--portfolio-review-blue, #2563eb); }
+.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame tr.is-setup-top > td:first-child { border-left: 1px double var(--portfolio-review-blue, #2563eb); }
+.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame tr.is-setup-top > td:last-child { border-right: 1px double var(--portfolio-review-blue, #2563eb); }
+.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame table tbody tr.is-setup-bottom > td,
+.analyst-panel-v2 .analyst-prediction-report .analyst-table-frame table tbody tr.is-setup-top > td[rowspan] { border-bottom: 1px double var(--portfolio-review-blue, #2563eb); }
 /* The market column widens for the buttons; boards with Structure and Z set every table's widths above. */
 .analyst-panel-v2 .analyst-prediction-report .analyst-table-frame td.analyst-board-market { padding-left: 4px; padding-right: 4px; }
 .analyst-board-market__name { overflow-wrap: normal; word-break: normal; hyphens: none; }

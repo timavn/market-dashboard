@@ -23,6 +23,13 @@ test('research candidates need bullish Trade/Trend and positive improving histor
   expect(portfolioReviewOutlook({ quadOutlook: { ...outlook, citation: null } })).toBeNull();
 });
 
+test('each Treasury fund reads the +EV row of the maturities it holds', () => {
+  const result = portfolioReviewOutlook({ quadOutlook: { ...outlook, from: 1, to: 4 }, holdings: ['SHY', 'IEF', 'TLH', 'TLT']
+    .map((holding, index) => ({ holding, heldSide: 'LONG', weightPct: 4 - index })) });
+  expect(result.support.map(row => [row.holding, row.label])).toEqual([['SHY', '1-3yr Treasurys'], ['IEF', '3-10yr Treasurys'],
+    ['TLH', '10-20yr Treasurys'], ['TLT', '20+ Year Treasurys']]);
+});
+
 test('held securities use their exact +EV chart row before broader exposure profiles', () => {
   const result = portfolioReviewOutlook({ quadOutlook: { ...outlook, from: 1, to: 2 }, holdings: [
     { holding: 'HYG', heldSide: 'LONG', weightPct: 4 },

@@ -47,7 +47,7 @@ const BASIS = { 'ibkr-account': 'IBKR account daily P&L', positions: 'Sum of pos
 const PCT_BASIS = { 'prior-close-nlv': 'On NLV at the previous close', nlv: 'As a share of current NLV' };
 // Short names keep each market cell on one line at the report's width.
 const MARKET_LABEL = { NDX: 'Nasdaq', RUT: 'Russell', USD: 'Dollar', CL: 'WTI', UST2Y: '2Y', UST10Y: '10Y' };
-const KALSHI_STATE = { CLOSED: 'Closed', CONTRADICTS: 'Contradicts', THROUGH_LINE: 'Through line', SETUP_LAPSED: 'Unshaded', CLOSING: 'Closing', HOLD: 'Hold' };
+const KALSHI_STATE = { CLOSED: 'Closed', CONTRADICTS: 'Contradicts', THROUGH_LINE: 'Through line', SETUP_LAPSED: 'No setup', CLOSING: 'Closing', HOLD: 'Hold' };
 
 const Figure = ({ label, value, valueTone = '', title }) => <div className="analyst-daily__figure" title={title}>
   <dt>{label}</dt><dd className={valueTone.trim()}>{value}</dd>

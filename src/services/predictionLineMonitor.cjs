@@ -4,11 +4,11 @@ const { expectedMoveReading } = require('./predictionExpectedMove.cjs');
 const { bankroll, settleDay, trackSettlementDays } = require('./predictionBankroll.cjs');
 
 // Kalshi line monitor: every rule is an ordered list of conditions, first match wins.
-//   Shade    (per market)     Long (green) / Short (red) / none: Trade and Trend agree and price is in the matching
+//   Setup    (per market)     Long / Short / none, bordered blue on the board: Trade and Trend agree and price is in the matching
 //                              third of the Risk Range (user-specified 2026-11-13).
 //   Lines    (per line)       Both sides at the price our bet size actually fills at (walking the order book), the lines
 //                              on the sizing ticket marked; Illiquid when the book cannot take the bet.
-//   Held     (per owned line) Closed / Contradicts / Through line / Unshaded / Closing / Hold.
+//   Held     (per owned line) Closed / Contradicts / Through line / No setup / Closing / Hold.
 //   Book     (whole account)  At risk, max payout, exposure by section, the roll against its bankroll limits
 //                              (predictionBankroll.cjs) and the book's flags.
 // Read-only: nothing here sizes or places an order.
@@ -33,9 +33,9 @@ function marketIdForTicker(ticker, markets = UNIVERSE.markets) {
 const word = (value) => `${value[0]}${value.slice(1).toLowerCase()}`;
 
 /**
- * The row's shading. Short (light red): Trade and Trend both Bearish and price in the top third of the Risk Range.
- * Long (light green): both Bullish and price in the bottom third. Anything else, including price outside the range,
- * is unshaded, with the first input that kept it so.
+ * The row's setup, bordered blue on the board. Short: Trade and Trend both Bearish and price in the top third of the
+ * Risk Range. Long: both Bullish and price in the bottom third. Anything else, including price outside the range,
+ * is no setup, with the first input that kept it so.
  */
 function shadeOf(row, rule = UNIVERSE.setupRule) {
   const position = finite(row.position);
@@ -95,11 +95,11 @@ function heldState(held, row, market, { now = new Date(), config = MONITOR, clos
   // Its event was read and the line is no longer open: trading is over, it only waits to settle.
   if (closed) return result('CLOSED', 'Closed; awaiting settlement');
   if (setupSide && direction && setupSide !== direction) {
-    return result('CONTRADICTS', `Shaded ${setupSide === 'LONG' ? 'long' : 'short'}; line is held ${held.side === 'YES' ? 'Yes' : 'No'}`);
+    return result('CONTRADICTS', `${setupSide === 'LONG' ? 'Long' : 'Short'} setup; line is held ${held.side === 'YES' ? 'Yes' : 'No'}`);
   }
   if (sideMid !== null && sideMid < 0.5) return result('THROUGH_LINE', `Kalshi has the held side at ${pct(sideMid)}`);
   // CPI carries no setup rule, so it never lapses.
-  if (row && 'setup' in row && !setupSide) return result('SETUP_LAPSED', row.setup?.reason || 'Unshaded');
+  if (row && 'setup' in row && !setupSide) return result('SETUP_LAPSED', row.setup?.reason || 'No setup');
   if (hoursLeft !== null && hoursLeft >= 0 && hoursLeft <= config.closingHours) {
     return result('CLOSING', `Closes in ${hoursLeft < 1 ? `${Math.max(1, Math.round(hoursLeft * 60))} min` : `${hoursLeft.toFixed(1)} h`}`);
   }

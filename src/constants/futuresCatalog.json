@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "note": "Futures window contracts. pointValue is the US dollar value of a one-point move in the quoted price (grains, softs and livestock are quoted in cents). months are the listed delivery month codes. published names what Hedgeye prints its range and signals on: market borrows that market's mappings from predictionMarketUniverse.json, hedgeye carries its own, and inverse marks a yield or a dollar cross that moves opposite to the contract. format.thirtySeconds is the parts each 1/32 is quoted in. history ibkr marks a contract whose daily bars come from IBKR: Yahoo keeps none for the crypto micros or Micro natural gas and has wrong highs and lows for Bitcoin.",
+  "groups": [
+    {
+      "id": "equity", "label": "Equity indexes", "tab": "Equity",
+      "contracts": [
+        {"root": "ES", "name": "S&P 500", "suffix": ".CME", "months": "HMUZ", "pointValue": 50, "format": {"digits": 2}, "cftc": {"code": "13874A", "seriesType": "legacy-noncommercial-combined", "metric": "SPX (Index + E-mini)"}, "published": {"label": "SPX", "market": "sp500"}, "impliedVolatility": "VIX"},
+        {"root": "NQ", "name": "Nasdaq-100", "suffix": ".CME", "months": "HMUZ", "pointValue": 20, "format": {"digits": 2}, "cftc": {"code": "209742", "seriesType": "legacy-noncommercial-combined", "metric": "Nasdaq (mini)"}, "published": {"label": "Nasdaq Comp", "market": "nasdaq100"}, "impliedVolatility": "NazVol"},
+        {"root": "RTY", "name": "Russell 2000", "suffix": ".CME", "months": "HMUZ", "pointValue": 50, "format": {"digits": 1}, "cftc": {"code": "239742", "seriesType": "legacy-noncommercial-combined", "metric": "Russell 2000 (mini)"}, "published": {"label": "RUT", "price": {"symbol": "^RUT"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "RUT", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "RUT"}, "tick": {"product": "hedgai-signals", "ticker": "IWM", "fit": "proxy", "inverse": false}}}, "impliedVolatility": "RVX"},
+        {"root": "M2K", "name": "Micro Russell 2000", "suffix": ".CME", "months": "HMUZ", "pointValue": 5, "format": {"digits": 1}, "cftc": null, "published": {"label": "RUT", "price": {"symbol": "^RUT"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "RUT", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "RUT"}, "tick": {"product": "hedgai-signals", "ticker": "IWM", "fit": "proxy", "inverse": false}}}, "impliedVolatility": "RVX"},
+        {"root": "YM", "name": "Dow", "suffix": ".CBT", "months": "HMUZ", "pointValue": 5, "format": {"digits": 0}, "cftc": {"code": "124603", "seriesType": "legacy-noncommercial-combined", "metric": "Dow Jones (mini)"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "DJI"}}}},
+        {"root": "NKD", "name": "Nikkei 225 (USD)", "suffix": ".CME", "months": "HMUZ", "pointValue": 5, "format": {"digits": 0}, "cftc": null, "published": {"label": "Nikkei 225", "price": {"symbol": "^N225"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "NIKK", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "N225"}}}}
+      ]
+    },
+    {
+      "id": "rates", "label": "Rates", "tab": "Rates",
+      "contracts": [
+        {"root": "ZQ", "name": "Fed funds 30D", "suffix": ".CBT", "months": "FGHJKMNQUVXZ", "pointValue": 4166.67, "format": {"digits": 3}, "cftc": {"code": "045601", "seriesType": "legacy-noncommercial-combined", "metric": "30D Fed Funds"}, "published": null},
+        {"root": "ZT", "name": "2Y Treasury", "suffix": ".CBT", "months": "HMUZ", "pointValue": 2000, "format": {"thirtySeconds": 8}, "cftc": {"code": "042601", "seriesType": "legacy-noncommercial-combined", "metric": "2Y UST"}, "published": {"label": "2Y yield", "market": "ust2y", "inverse": true}},
+        {"root": "ZF", "name": "5Y Treasury", "suffix": ".CBT", "months": "HMUZ", "pointValue": 1000, "format": {"thirtySeconds": 4}, "cftc": {"code": "044601", "seriesType": "legacy-noncommercial-combined", "metric": "5Y UST"}, "published": null},
+        {"root": "ZN", "name": "10Y Treasury", "suffix": ".CBT", "months": "HMUZ", "pointValue": 1000, "format": {"thirtySeconds": 2}, "cftc": {"code": "043602", "seriesType": "legacy-noncommercial-combined", "metric": "10Y UST"}, "published": {"label": "10Y yield", "market": "ust10y", "inverse": true}},
+        {"root": "TN", "name": "Ultra 10Y", "suffix": ".CBT", "months": "HMUZ", "pointValue": 1000, "format": {"thirtySeconds": 2}, "cftc": null, "published": null},
+        {"root": "ZB", "name": "30Y Treasury bond", "suffix": ".CBT", "months": "HMUZ", "pointValue": 1000, "format": {"thirtySeconds": 1}, "cftc": {"code": "020601", "seriesType": "legacy-noncommercial-combined", "metric": "UST Bonds"}, "published": {"label": "30Y yield", "market": "ust30y", "inverse": true}},
+        {"root": "UB", "name": "Ultra bond", "suffix": ".CBT", "months": "HMUZ", "pointValue": 1000, "format": {"thirtySeconds": 1}, "cftc": null, "published": null}
+      ]
+    },
+    {
+      "id": "currencies", "label": "Currencies", "tab": "Currencies",
+      "contracts": [
+        {"root": "DX", "name": "US Dollar Index", "suffix": ".NYB", "months": "HMUZ", "pointValue": 1000, "format": {"digits": 3}, "cftc": {"code": "098662", "seriesType": "legacy-noncommercial-combined", "metric": "$USD"}, "published": {"label": "DXY", "price": {"symbol": "DX-Y.NYB"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "DXY", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "DXY"}, "tick": {"product": "hedgai-signals", "ticker": "UUP", "fit": "proxy", "inverse": false}}}},
+        {"root": "6E", "name": "Euro", "suffix": ".CME", "months": "HMUZ", "pointValue": 125000, "format": {"digits": 4}, "cftc": {"code": "099741", "seriesType": "legacy-noncommercial-combined", "metric": "EUR"}, "published": {"label": "EUR/USD", "price": {"symbol": "EURUSD=X"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "EUR/USD", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "EURUSD"}, "tick": {"product": "hedgai-signals", "ticker": "ULE", "fit": "proxy", "inverse": false}}}},
+        {"root": "6J", "name": "Japanese yen", "suffix": ".CME", "months": "HMUZ", "pointValue": 12500000, "format": {"digits": 6}, "cftc": {"code": "097741", "seriesType": "legacy-noncommercial-combined", "metric": "JPY"}, "published": {"label": "USD/JPY", "inverse": true, "price": {"symbol": "JPY=X"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "USD/YEN", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "USDJPY"}, "tick": {"product": "hedgai-signals", "ticker": "YCS", "fit": "proxy", "inverse": false}}}},
+        {"root": "6B", "name": "British pound", "suffix": ".CME", "months": "HMUZ", "pointValue": 62500, "format": {"digits": 4}, "cftc": {"code": "096742", "seriesType": "legacy-noncommercial-combined", "metric": "GBP"}, "published": {"label": "GBP/USD", "price": {"symbol": "GBPUSD=X"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "GBP/USD", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "GBPUSD"}, "tick": {"product": "hedgai-signals", "ticker": "FXB", "fit": "proxy", "inverse": false}}}},
+        {"root": "6C", "name": "Canadian dollar", "suffix": ".CME", "months": "HMUZ", "pointValue": 100000, "format": {"digits": 4}, "cftc": {"code": "090741", "seriesType": "legacy-noncommercial-combined", "metric": "CAD"}, "published": {"label": "CAD/USD", "price": {"symbol": "CADUSD=X"}, "hedgeye": {"riskRange": {"product": "risk-ranges", "ticker": "CAD/USD", "fit": "exact"}, "trade": {"source": "published-trade", "ticker": "CADUSD"}, "tick": {"product": "hedgai-signals", "ticker": "FXC", "fit": "proxy", "inverse": false}}}},
+        {"root": "6A", "name": "Australian dollar", "suffix": ".CME", "months": "HMUZ", "pointValue": 100000, "format": {"digits": 4}, "cftc": {"code": "232741", "seriesType": "legacy-noncommercial-combined", "metric": "AUD"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "AUDUSD"}}}},
+        {"root": "6S", "name": "Swiss franc", "suffix": ".CME", "months": "HMUZ", "pointValue": 125000, "format": {"digits": 4}, "cftc": {"code": "092741", "seriesType": "legacy-noncommercial-combined", "metric": "CHF"}, "published": null},
+        {"root": "6M", "name": "Mexican peso", "suffix": ".CME", "months": "HMUZ", "pointValue": 500000, "format": {"digits": 5}, "cftc": {"code": "095741", "seriesType": "legacy-noncommercial-combined", "metric": "MXN"}, "published": null},
+        {"root": "6N", "name": "New Zealand dollar", "suffix": ".CME", "months": "HMUZ", "pointValue": 100000, "format": {"digits": 4}, "cftc": {"code": "112741", "seriesType": "legacy-noncommercial-combined", "metric": "NZD"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "NZDUSD"}}}}
+      ]
+    },
+    {
+      "id": "energy", "label": "Energy", "tab": "Energy",
+      "contracts": [
+        {"root": "CL", "name": "WTI crude", "suffix": ".NYM", "months": "FGHJKMNQUVXZ", "pointValue": 1000, "format": {"digits": 2}, "cftc": {"code": "067651", "seriesType": "legacy-noncommercial-combined", "metric": "CRUDE OIL"}, "published": {"label": "Front month", "market": "wti"}, "impliedVolatility": "OVX"},
+        {"root": "BZ", "name": "Brent crude", "suffix": ".NYM", "months": "FGHJKMNQUVXZ", "pointValue": 1000, "format": {"digits": 2}, "cftc": null, "published": {"label": "Front month", "market": "brent"}, "impliedVolatility": "OVX"},
+        {"root": "NG", "name": "Natural gas", "suffix": ".NYM", "months": "FGHJKMNQUVXZ", "pointValue": 10000, "format": {"digits": 3}, "cftc": {"code": "023651", "seriesType": "legacy-noncommercial-combined", "metric": "Natural Gas"}, "published": {"label": "Front month", "market": "natgas"}},
+        {"root": "MNG", "name": "Micro natural gas", "suffix": ".NYM", "months": "FGHJKMNQUVXZ", "pointValue": 1000, "format": {"digits": 3}, "cftc": null, "published": {"label": "Front month", "market": "natgas"}, "history": "ibkr"},
+        {"root": "RB", "name": "RBOB gasoline", "suffix": ".NYM", "months": "FGHJKMNQUVXZ", "pointValue": 42000, "format": {"digits": 4}, "cftc": {"code": "111659", "seriesType": "legacy-noncommercial-combined", "metric": "RBOB Gasoline"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "RB"}}}},
+        {"root": "HO", "name": "Heating oil", "suffix": ".NYM", "months": "FGHJKMNQUVXZ", "pointValue": 42000, "format": {"digits": 4}, "cftc": {"code": "022651", "seriesType": "legacy-noncommercial-combined", "metric": "ULSD Heating Oil"}, "published": null}
+      ]
+    },
+    {
+      "id": "metals", "label": "Metals", "tab": "Metals",
+      "contracts": [
+        {"root": "GC", "name": "Gold", "suffix": ".CMX", "months": "GJMQVZ", "pointValue": 100, "format": {"digits": 1}, "cftc": {"code": "088691", "seriesType": "disaggregated-managed-money-combined", "metric": "GOLD"}, "published": {"label": "Spot", "market": "gold"}, "impliedVolatility": "GVZ"},
+        {"root": "SI", "name": "Silver", "suffix": ".CMX", "months": "FHKNUZ", "pointValue": 5000, "format": {"digits": 3}, "cftc": {"code": "084691", "seriesType": "legacy-noncommercial-combined", "metric": "SILVER"}, "published": {"label": "Spot", "market": "silver"}, "impliedVolatility": "VXSLV"},
+        {"root": "HG", "name": "Copper", "suffix": ".CMX", "months": "FHKNUZ", "pointValue": 25000, "format": {"digits": 4}, "cftc": {"code": "085692", "seriesType": "legacy-noncommercial-combined", "metric": "COPPER"}, "published": {"label": "Spot", "market": "copper"}},
+        {"root": "PL", "name": "Platinum", "suffix": ".NYM", "months": "FJNV", "pointValue": 50, "format": {"digits": 1}, "cftc": {"code": "076651", "seriesType": "legacy-noncommercial-combined", "metric": "Platinum"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "PL"}, "tick": {"product": "hedgai-signals", "ticker": "PPLT", "fit": "proxy", "inverse": false}}}},
+        {"root": "PA", "name": "Palladium", "suffix": ".NYM", "months": "HMUZ", "pointValue": 100, "format": {"digits": 1}, "cftc": null, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "PA"}, "tick": {"product": "hedgai-signals", "ticker": "PALL", "fit": "proxy", "inverse": false}}}}
+      ]
+    },
+    {
+      "id": "grains", "label": "Grains & oilseeds", "tab": "Grains",
+      "contracts": [
+        {"root": "ZC", "name": "Corn", "suffix": ".CBT", "months": "HKNUZ", "pointValue": 50, "format": {"digits": 2}, "cftc": {"code": "002602", "seriesType": "legacy-noncommercial-combined", "metric": "Corn"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "ZC"}, "tick": {"product": "hedgai-signals", "ticker": "CORN", "fit": "proxy", "inverse": false}}}},
+        {"root": "ZW", "name": "Chicago wheat", "suffix": ".CBT", "months": "HKNUZ", "pointValue": 50, "format": {"digits": 2}, "cftc": {"code": "001602", "seriesType": "legacy-noncommercial-combined", "metric": "Wheat"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "ZW"}, "tick": {"product": "hedgai-signals", "ticker": "WEAT", "fit": "proxy", "inverse": false}}}},
+        {"root": "KE", "name": "KC wheat", "suffix": ".CBT", "months": "HKNUZ", "pointValue": 50, "format": {"digits": 2}, "cftc": null, "published": null},
+        {"root": "ZS", "name": "Soybeans", "suffix": ".CBT", "months": "FHKNQUX", "pointValue": 50, "format": {"digits": 2}, "cftc": {"code": "005602", "seriesType": "legacy-noncommercial-combined", "metric": "Soybeans"}, "published": {"label": null, "hedgeye": {"trade": {"source": "published-trade", "ticker": "ZS"}, "tick": {"product": "hedgai-signals", "ticker": "SOYB", "fit": "proxy", "inverse": false}}}},
+        {"root": "ZM", "name": "Soybean meal", "suffix": ".CBT", "months": "FHKNQUVZ", "pointValue": 100, "format": {"digits": 1}, "cftc": null, "published": null},
+        {"root": "ZL", "name": "Soybean oil", "suffix": ".CBT", "months": "FHKNQUVZ", "pointValue": 600, "format": {"digits": 2}, "cftc": null, "published": null}
+      ]
+    },
+    {
+      "id": "livestock", "label": "Livestock", "tab": "Livestock",
+      "contracts": [
+        {"root": "LE", "name": "Live cattle", "suffix": ".CME", "months": "GJMQVZ", "pointValue": 400, "format": {"digits": 3}, "cftc": {"code": "057642", "seriesType": "legacy-noncommercial-combined", "metric": "Live Cattle"}, "published": null},
+        {"root": "GF", "name": "Feeder cattle", "suffix": ".CME", "months": "FHJKQUVX", "pointValue": 500, "format": {"digits": 3}, "cftc": null, "published": null},
+        {"root": "HE", "name": "Lean hogs", "suffix": ".CME", "months": "GJKMNQVZ", "pointValue": 400, "format": {"digits": 3}, "cftc": {"code": "054642", "seriesType": "legacy-noncommercial-combined", "metric": "Lean Hogs"}, "published": null}
+      ]
+    },
+    {
+      "id": "softs", "label": "Softs", "tab": "Softs",
+      "contracts": [
+        {"root": "SB", "name": "Sugar #11", "suffix": ".NYB", "months": "HKNV", "pointValue": 1120, "format": {"digits": 2}, "cftc": {"code": "080732", "seriesType": "legacy-noncommercial-combined", "metric": "Sugar"}, "published": {"label": null, "hedgeye": {"tick": {"product": "hedgai-signals", "ticker": "CANE", "fit": "proxy", "inverse": false}}}},
+        {"root": "KC", "name": "Coffee", "suffix": ".NYB", "months": "HKNUZ", "pointValue": 375, "format": {"digits": 2}, "cftc": {"code": "083731", "seriesType": "legacy-noncommercial-combined", "metric": "Coffee"}, "published": null},
+        {"root": "CC", "name": "Cocoa", "suffix": ".NYB", "months": "HKNUZ", "pointValue": 10, "format": {"digits": 0}, "cftc": {"code": "073732", "seriesType": "legacy-noncommercial-combined", "metric": "Cocoa"}, "published": null},
+        {"root": "CT", "name": "Cotton", "suffix": ".NYB", "months": "HKNVZ", "pointValue": 500, "format": {"digits": 2}, "cftc": {"code": "033661", "seriesType": "legacy-noncommercial-combined", "metric": "Cotton"}, "published": null},
+        {"root": "OJ", "name": "Orange juice", "suffix": ".NYB", "months": "FHKNUX", "pointValue": 150, "format": {"digits": 2}, "cftc": {"code": "040701", "seriesType": "legacy-noncommercial-combined", "metric": "Orange Juice"}, "published": null}
+      ]
+    },
+    {
+      "id": "crypto", "label": "Crypto", "tab": "Crypto",
+      "contracts": [
+        {"root": "BTC", "name": "Bitcoin", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 5, "format": {"digits": 0}, "cftc": {"code": "133741", "seriesType": "legacy-noncommercial-combined", "metric": "CME BITCOIN"}, "published": {"label": "Spot", "market": "bitcoin"}, "impliedVolatility": "BITVX", "history": "ibkr"},
+        {"root": "MBT", "name": "Micro Bitcoin", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 0.1, "format": {"digits": 0}, "cftc": null, "published": {"label": "Spot", "market": "bitcoin"}, "impliedVolatility": "BITVX", "history": "ibkr"},
+        {"root": "ETH", "name": "Ether", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 50, "format": {"digits": 1}, "cftc": null, "published": {"label": "Spot", "market": "ethereum"}, "history": "ibkr"},
+        {"root": "MET", "name": "Micro Ether", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 0.1, "format": {"digits": 1}, "cftc": null, "published": {"label": "Spot", "market": "ethereum"}, "history": "ibkr"},
+        {"root": "MSL", "name": "Micro Solana", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 25, "format": {"digits": 2}, "cftc": null, "published": {"label": "Spot", "market": "solana"}, "history": "ibkr"},
+        {"root": "MXP", "name": "Micro XRP", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 2500, "format": {"digits": 4}, "cftc": null, "published": {"label": "Spot", "market": "xrp"}, "history": "ibkr"},
+        {"root": "MLN", "name": "Micro Chainlink", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 250, "format": {"digits": 3}, "cftc": null, "published": null, "history": "ibkr"},
+        {"root": "MXL", "name": "Micro Stellar", "suffix": ".CME", "months": "FGHJKMNQUVXZ", "pointValue": 12500, "format": {"digits": 4}, "cftc": null, "published": null, "history": "ibkr"}
+      ]
+    }
+  ]
+}

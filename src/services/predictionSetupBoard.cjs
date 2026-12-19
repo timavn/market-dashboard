@@ -155,6 +155,19 @@ function usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedg
     tick: tickReading({ hedgeye: { tick: { ticker: spec.tickTicker, fit: 'proxy' } } }, hedgai) };
 }
 
+/** The same day one calendar month earlier, held to that month's last day (Mar 31 → Feb 28). */
+function monthBefore(day) {
+  const [year, month, date] = String(day || '').split('-').map(Number);
+  if (!year || !month || !date) return null;
+  const lastDay = new Date(Date.UTC(year, month - 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month - 2, Math.min(date, lastDay))).toISOString().slice(0, 10);
+}
+/** A signal published over a month before the market date is dropped, so it reads N/A everywhere (user-specified 2026-12-18). */
+const unexpired = (marketDate) => {
+  const oldest = monthBefore(marketDate);
+  return (reading) => (oldest && reading?.date && String(reading.date).slice(0, 10) < oldest ? null : reading);
+};
+
 // A published Trade or Trend whose Alpha Code line the price has crossed since reads
 // Neutral until the price is back on its side. The call it replaced is kept beside it.
 const easternDate = value => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
@@ -245,6 +258,8 @@ function structureReading(range, history, allTimeHigh) {
   return {
     sessions: sessions.length - 1,
     since: sessions[0].date,
+    // The ranges behind the steps, oldest first: one more than the steps that compare them.
+    ranges: sessions.map(({ date, low, high }) => ({ date, low, high })),
     high: structureLeg(sessions.map((item) => item.high)),
     low: structureLeg(sessions.map((item) => item.low)),
     allTimeHigh: ath === null ? null : { value: ath, date: allTimeHigh.date || null, symbol: allTimeHigh.symbol || null,
@@ -577,6 +592,7 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
   const withStructure = Boolean(riskRangeHistory || cryptoQuantHistory);
   const structureFor = (market, range) => (withStructure && range ? structureReading(range,
     rangeHistory(market, { riskRangeHistory, cryptoQuantHistory }), allTimeHighs?.[allTimeHighSymbol(market)]) : null);
+  const current = unexpired(marketDate);
   const rows = UNIVERSE.markets.map((market) => {
     const events = selectEvents(market, eventsBySeries);
     const weeklyEvent = selectWeeklyEvent(market, eventsBySeries, events[0]?.eventTicker);
@@ -600,9 +616,10 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
     const mismatch = rangePrice && range
       && (rangePrice.value < (range.low + range.high) / 4 || rangePrice.value > (range.low + range.high));
     const position = mismatch ? null : rangePosition(rangePrice, range);
-    const tick = tickReading(market, hedgai);
+    const tick = current(tickReading(market, hedgai));
     const broken = alphaCodeBreaks(alphaCodeWatch, market.price?.symbol, {
-      trade: tradeReading(market, securityIntelligence, marketDate, publishedStatements), trend: range?.trend || null, trendDate: range?.date });
+      trade: current(tradeReading(market, securityIntelligence, marketDate, publishedStatements)),
+      trend: current(range)?.trend || null, trendDate: range?.date });
     const { trade, trend } = broken;
     return {
       id: market.id, label: market.label, group: market.group, cadence: market.cadence, events,
@@ -625,6 +642,7 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
   });
   const usd = usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedgai, marketDate });
   if (usd) {
+    Object.assign(usd, { trade: current(usd.trade), tick: current(usd.tick), trend: current({ date: usd.rangeDate }) && usd.trend });
     const broken = alphaCodeBreaks(alphaCodeWatch, UNIVERSE.usd.symbol, { trade: usd.trade, trend: usd.trend, trendDate: usd.rangeDate });
     Object.assign(usd, { trade: broken.trade, trend: broken.trend }, broken.alphaBreaks ? { alphaBreaks: broken.alphaBreaks } : {});
   }

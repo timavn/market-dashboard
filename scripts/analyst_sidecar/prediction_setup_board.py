@@ -416,12 +416,30 @@ def _level(value: Any, unit: str | None) -> str:
     return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
+def _structure_ranges(ranges: Any) -> str:
+    """The sessions behind the ticks, oldest first, as the token's last field: ;SDec 4/4.84/5.12 · Dec 7/4.86/5.09."""
+    number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
+    sessions = []
+    for item in ranges if isinstance(ranges, list) else []:
+        match = re.match(r"^\d{4}-(\d{2})-(\d{2})$", str(item.get("date") or ""))
+        if not match or not number(item.get("low")) or not number(item.get("high")):
+            # A tick is matched to its session by position, so a partial list is never sent.
+            return ""
+        sessions.append((f"{MONTHS[int(match[1]) - 1]} {int(match[2])}", item["low"], item["high"]))
+    if not sessions:
+        return ""
+    # The range bar's own precision.
+    decimals = 0 if max(abs(value) for _, low, high in sessions for value in (low, high)) >= 1000 else 2
+    return ";S" + " · ".join(f"{date}/{low:,.{decimals}f}/{high:,.{decimals}f}" for date, low, high in sessions)
+
+
 def _structure_cell(row: dict[str, Any]) -> str:
     """Token the report UI stacks as today's range moves, the run counts and the all-time high check.
 
-    STRUCT(lowSteps;lowRun;highSteps;highRun;ath;athDate;athPct;topAbove;unit[;volume;tone;direction]) — steps oldest
-    first as + (higher), - (lower) or = (unchanged); runs signed (+8 = eight higher in a row ending today). Boards with
-    volume add DV/AV, how it reads for the Trend (supports, warns or confirms), and the day's direction (+/-).
+    STRUCT(lowSteps;lowRun;highSteps;highRun;ath;athDate;athPct;topAbove;unit[;volume;tone;direction][;Ssessions]) —
+    steps oldest first as + (higher), - (lower) or = (unchanged); runs signed (+8 = eight higher in a row ending today).
+    Boards with volume add DV/AV, how it reads for the Trend (supports, warns or confirms), and the day's direction (+/-).
+    Boards that carry the ranges end with each session's date, low and high, shown when its tick is clicked.
     """
     structure = row.get("structure")
     if not isinstance(structure, dict):
@@ -446,7 +464,7 @@ def _structure_cell(row: dict[str, Any]) -> str:
     direction = {"up": "+", "down": "-"}.get((signal or {}).get("direction"), "")
     volume = "" if signal is None else f";{signal.get('move') or ''};{signal.get('tone') or ''};{direction}"
     return (f"STRUCT({low.get('steps', '')};{run(low)};{high.get('steps', '')};{run(high)};"
-            f"{ath};{ath_date};{ath_pct};{top_above};{unit}{volume})")
+            f"{ath};{ath_date};{ath_pct};{top_above};{unit}{volume}{_structure_ranges(structure.get('ranges'))})")
 
 
 def _volume_cell(row: dict[str, Any]) -> str:
