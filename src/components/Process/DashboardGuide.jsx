@@ -198,7 +198,7 @@ const DashboardGuide = () => (
       <MethodStatement label="Dashboard heuristic">
         <p>
           The clocks convert the current time into configured local time and classify regular, pre-market,
-          post-market, weekend, and maintained-holiday periods. They are schedule indicators—not exchange-status
+          post-market, U.S. overnight (9:00p–4:00a New York time), weekend, and maintained-holiday periods. They are schedule indicators—not exchange-status
           feeds. Hong Kong and Tokyo lunch breaks are intentionally omitted from the simplified display.
         </p>
       </MethodStatement>

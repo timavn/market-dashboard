@@ -613,7 +613,8 @@ function attachDailyWorkflow({ workspace, request, now = () => new Date(), canGe
   let collectorTimer;
   let collectorTick = 0;
   // Hermes only tries at 4:30, 5:30 and 6:30pm ET, but holdings stay frozen
-  // until the 4:00am ET pre-market open. Keep retrying the capture here for
+  // until 8:00pm ET on the evening before the next trading day (Sunday, after a
+  // Friday close), when overnight fills can begin. Keep retrying here for
   // that whole span, so an IB Gateway outage at the close cannot leave the
   // close unverified once the Gateway answers again. start() is a no-op before
   // the capture time, while a run is in flight, once captured, and until the

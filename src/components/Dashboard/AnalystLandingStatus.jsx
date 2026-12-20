@@ -50,14 +50,14 @@ export const closeProblem = close => {
   if (!close?.reason) return undefined;
   const gateway = GATEWAY_ERRORS[close.errorCode];
   if (close.reason === 'review_failed' && gateway) {
-    return `Live holdings were never read: ${gateway} at every try from the 4:05pm ET capture until the 4:00am ET pre-market open.`;
+    return `Live holdings were never read: ${gateway} at every try from the 4:05pm ET capture until overnight trading opened at 8:00pm ET.`;
   }
   return CLOSE_PROBLEMS[close.reason] || `The 4:05pm ET holdings capture did not verify (${close.reason}).`;
 };
-// Holdings cannot change before the next pre-market open, so a later read is that close's holdings.
+// Holdings cannot change before overnight trading opens at 8:00pm ET, so a later read is that close's holdings.
 const closeVerifiedNote = close => {
   const read = close.capturedAt ? clockLabel(new Date(close.capturedAt)) : null;
-  return read ? `Live IBKR holdings read ${read}; positions are unchanged from the ${close.sessionDate} close until the next pre-market open.` : 'Live IBKR holdings verified.';
+  return read ? `Live IBKR holdings read ${read}; positions are unchanged from the ${close.sessionDate} close until overnight trading opens at 8:00pm ET.` : 'Live IBKR holdings verified.';
 };
 const sessionLabel = date => (/^\d{4}-(\d{2})-(\d{2})$/.exec(date || '') || []).slice(1).join('/');
 

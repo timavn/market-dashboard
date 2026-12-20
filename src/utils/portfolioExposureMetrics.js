@@ -133,7 +133,7 @@ export function isUsEquitySessionActive(now = new Date()) {
   if (!NYSE_MARKET) return false;
   const nyTime = new Date(now.toLocaleString('en-US', { timeZone: NYSE_MARKET.timezone }));
   const status = getMarketStatus(NYSE_MARKET, nyTime);
-  return status === 'open' || status === 'pre-market' || status === 'post-market';
+  return ['open', 'pre-market', 'post-market', 'overnight'].includes(status);
 }
 
 export function resolvePortfolioHeaderSnapshot({

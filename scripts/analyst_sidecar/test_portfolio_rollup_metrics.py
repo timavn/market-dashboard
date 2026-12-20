@@ -170,6 +170,19 @@ class ReviewComparisonTests(unittest.TestCase):
                 self.assertEqual(result["baselineSessionDate"], "2026-10-16")
                 self.assertEqual(result["status"], status)
 
+    def test_holdings_read_after_overnight_fills_can_begin_are_not_the_previous_close(self):
+        for review, rows in (
+            ("2026-12-16T15:00:00Z", (("2026-12-16T00:59:00Z", "available"), ("2026-12-16T01:00:00Z", "unavailable"),
+                                      ("2026-12-16T03:42:00Z", "unavailable"), ("2026-12-16T08:00:00Z", "unavailable"))),
+            ("2026-12-21T15:00:00Z", (("2026-12-20T18:00:00Z", "available"), ("2026-12-21T01:00:00Z", "unavailable"))),
+        ):
+            current = {**self.current, "observedAt": review}
+            session = previous_session_baseline(review)
+            for observed, status in rows:
+                with self.subTest(observed=observed):
+                    result = build_review_comparison(current, {**self.previous, "observedAt": observed}, session_baseline=session)
+                    self.assertEqual(result["status"], status)
+
     def rebuild_inputs(self, *, executions=0, prior_date="2026-10-30", dpnl=-150, short_count=1):
         current = self.account_metrics(observed="2026-11-02T14:09:05Z", long_value=600, short_value=-400)
         current["observedAt"] = "2026-11-02T14:09:04Z"

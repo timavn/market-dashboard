@@ -26,16 +26,16 @@ def _observed(value, now):
 
 
 @lru_cache(maxsize=8)
-def _frozen_session(minute):
-    """The session whose close the book is frozen at, or None while it can trade.
+def _close_session(minute):
+    """The session whose official close still values an unquoted holding, or None.
 
-    Holdings and prices hold from a session's close to the next 4:00am ET
-    pre-market open (analystPolicy.portfolioCaptureSession).
+    It holds from a session's close to the next 4:00am ET pre-market open
+    (analystPolicy.officialCloseSession). Overnight trading sets no official
+    close; the quantity is always the live one, so an overnight fill is counted.
     """
     script = (
         "const p=require('./src/services/analyst/analystPolicy.cjs');"
-        "const n=new Date(process.argv[1]);const s=p.portfolioCaptureSession(n);"
-        "process.stdout.write(p.marketSession(n)==='closed'||s.date!==p.easternDate(n)?s.date:'');"
+        "process.stdout.write(p.officialCloseSession(new Date(process.argv[1]))||'');"
     )
     try:
         result = subprocess.run(["node", "-e", script, minute], cwd=ROOT, text=True,
@@ -46,8 +46,8 @@ def _frozen_session(minute):
 
 
 def session_close_marks(response, accounts, now):
-    """IBKR official daily closes by (account, conId), for the frozen session only."""
-    session = _frozen_session(now.strftime("%Y-%m-%dT%H:%MZ"))
+    """IBKR official daily closes by (account, conId), for the last closed session only."""
+    session = _close_session(now.strftime("%Y-%m-%dT%H:%MZ"))
     if (not session or not isinstance(response, dict) or response.get("ok") is not True
             or response.get("connected") is not True or response.get("source") != "ibkr_portfolio_reference_marks"
             or response.get("account") not in accounts or _observed(response.get("observed_at"), now) is None):
@@ -69,7 +69,7 @@ def current_holding_weights(source, now=None, closes=None):
 
     This uses only values already verified by the broker reader. A missing
     position mark, currency, account summary, or observation withholds weight,
-    except that while the book is frozen after a close a position without a
+    except that between a close and the next pre-market open a position without a
     live mark is valued at IBKR's official close for that session (``closes``,
     from ``session_close_marks``).
     """

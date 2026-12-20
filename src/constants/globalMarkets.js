@@ -270,6 +270,7 @@ export const GLOBAL_MARKETS = [
     // Follows NYSE hours in local time
     marketOpen: { hour: 6, minute: 30 },
     marketClose: { hour: 13, minute: 0 },
+    overnightOpen: { hour: 18, minute: 0 },
     preMarketOpen: { hour: 1, minute: 0 },
     postMarketClose: { hour: 17, minute: 0 }
   },
@@ -281,6 +282,7 @@ export const GLOBAL_MARKETS = [
     // CME Globex has extended hours, using core equity hours
     marketOpen: { hour: 8, minute: 30 },
     marketClose: { hour: 15, minute: 0 },
+    overnightOpen: { hour: 20, minute: 0 },
     preMarketOpen: { hour: 3, minute: 0 },
     postMarketClose: { hour: 19, minute: 0 }
   },
@@ -291,6 +293,7 @@ export const GLOBAL_MARKETS = [
     timezone: 'America/New_York',
     marketOpen: { hour: 9, minute: 30 },
     marketClose: { hour: 16, minute: 0 },
+    overnightOpen: { hour: 21, minute: 0 },
     preMarketOpen: { hour: 4, minute: 0 },
     postMarketClose: { hour: 20, minute: 0 }
   },
@@ -360,15 +363,30 @@ const getMarketHolidays = (market) => {
   }
 };
 
+// The overnight session runs from the evening before a trading day to that
+// day's pre-market, so it is read before the weekend and holiday rules: Sunday
+// and holiday evenings trade when the next day does.
+const isOvernightSession = (market, zonedTime, currentMinutes) => {
+  if (!market.overnightOpen) return false;
+  const today = localDateKey(zonedTime);
+  if (currentMinutes >= market.overnightOpen.hour * 60 + market.overnightOpen.minute) {
+    return usEquityCalendar.hasUsEquityOvernightSession(usEquityCalendar.addCalendarDays(today, 1));
+  }
+  return currentMinutes < market.preMarketOpen.hour * 60 + market.preMarketOpen.minute
+    && usEquityCalendar.hasUsEquityOvernightSession(today);
+};
+
 /**
  * Get market status based on current time
  * @param {Object} market - Market configuration object
  * @param {Date} zonedTime - Current time in the market's timezone
- * @returns {'open' | 'pre-market' | 'post-market' | 'closed' | 'holiday'}
+ * @returns {'open' | 'pre-market' | 'post-market' | 'overnight' | 'closed' | 'holiday'}
  */
 export const getMarketStatus = (market, zonedTime) => {
   const currentMinutes = zonedTime.getHours() * 60 + zonedTime.getMinutes();
   const dayOfWeek = zonedTime.getDay();
+
+  if (isOvernightSession(market, zonedTime, currentMinutes)) return 'overnight';
 
   // Weekend check (0 = Sunday, 6 = Saturday)
   if (dayOfWeek === 0 || dayOfWeek === 6) {

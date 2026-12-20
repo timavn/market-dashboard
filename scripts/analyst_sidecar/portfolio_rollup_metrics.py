@@ -209,31 +209,37 @@ def previous_session_baseline(review_as_of: Any) -> dict[str, Any]:
 def _holdings_frozen_until_from_calendar(session_day: str) -> datetime:
     script = (
         "const c=require('./src/utils/usEquityMarketCalendar.cjs');"
-        "process.stdout.write(c.nextTradingDateKey(process.argv[1]));"
+        "process.stdout.write(JSON.stringify(c.usEquityHoldingsFrozenUntil(process.argv[1])));"
     )
     result = subprocess.run(["node", "-e", script, session_day], cwd=ROOT, text=True,
                             capture_output=True, timeout=1, check=True)
-    next_day = datetime.strptime(result.stdout.strip(), "%Y-%m-%d").date()
-    return datetime.combine(next_day, time(4, 0), EASTERN)
+    end = json.loads(result.stdout)
+    day = datetime.strptime(end["date"], "%Y-%m-%d").date()
+    return datetime.combine(day, time(end["minutes"] // 60, end["minutes"] % 60), EASTERN)
 
 
 def _holdings_frozen_until(session_day: str) -> datetime | None:
-    """Holdings cannot change until the next session's 4:00am ET pre-market open."""
+    """When holdings can next change: 8:00pm ET on the evening before the next trading day.
+
+    Closes before overnight trading began (2026-12-07) keep the 4:00am ET pre-market open.
+    """
     try:
         return _holdings_frozen_until_from_calendar(session_day)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return None
 
 
 def is_previous_session_close(metrics: Any, baseline: dict[str, Any]) -> bool:
-    """A verified read after the close and before the next pre-market open."""
+    """A verified read after the close and before holdings could next change."""
     observed, close = _time(comparison_observed_at(metrics)), _time(baseline.get("baselineSessionCloseAt"))
     if not observed or not close or observed < close:
         return False
-    if observed.astimezone(EASTERN).date().isoformat() == baseline.get("baselineSessionDate"):
-        return True
     frozen_until = _holdings_frozen_until(baseline.get("baselineSessionDate") or "")
-    return bool(frozen_until and observed < frozen_until)
+    if frozen_until:
+        return observed < frozen_until
+    # Without the calendar, only the evening of the close itself is certain.
+    local = observed.astimezone(EASTERN)
+    return local.date().isoformat() == baseline.get("baselineSessionDate") and local.hour < 20
 
 
 def rebuilt_session_close(current_metrics: Any, portfolio: Any, balance: Any, baseline: dict[str, Any]) -> dict[str, Any] | None:
