@@ -106,11 +106,13 @@ function createMarketQuoteReferenceStore({
   dataDir = path.join(process.cwd(), 'data', 'market-quotes-reference'),
   fileSystem = fs,
   now = () => Date.now(),
+  log = console,
 } = {}) {
   const resolvedDataDir = path.resolve(dataDir);
   const filePath = path.join(resolvedDataDir, FILE_NAME);
   let snapshot = safeReadSnapshot(fileSystem, filePath);
   let dirty = false;
+  let writeFailing = false;
   // The readings as last written to (or read from) disk.
   let persistedModes = JSON.stringify(snapshot.modes);
 
@@ -129,6 +131,7 @@ function createMarketQuoteReferenceStore({
     incomingRows = [],
     expectedSymbols = [],
     retentionReason = 'provider_refresh_unavailable',
+    historyRows = [],
   } = {}) => {
     const currentTime = Number(now());
     const storedBySymbol = ensureScope(mode, scope);
@@ -136,6 +139,14 @@ function createMarketQuoteReferenceStore({
       (Array.isArray(incomingRows) ? incomingRows : [])
         .map((row) => [normalizeSymbol(row?.symbol || row?.ticker), row])
         .filter(([symbol, row]) => symbol && isVerifiedProviderRow(row, currentTime)),
+    );
+    // A refresh can deliver verified history for a symbol whose quote was briefly missing. That history is kept, on
+    // the last verified quote and under its own date; it never supplies a price.
+    const historyBySymbol = new Map(
+      (Array.isArray(historyRows) ? historyRows : [])
+        .map((row) => [normalizeSymbol(row?.symbol || row?.ticker), row])
+        .filter(([symbol, row]) => symbol && !incomingBySymbol.has(symbol) && row.periodReturnsStatus === 'historical'
+          && Number.isFinite(Date.parse(String(row.periodReturnsAsOf || '')))),
     );
     const orderedSymbols = [...new Set(
       (Array.isArray(expectedSymbols) ? expectedSymbols : [])
@@ -172,7 +183,13 @@ function createMarketQuoteReferenceStore({
       }
 
       if (storedIsValid) {
-        const merged = mergeLatestPeriodObservation(stored, [...storedCandidates, incoming].filter(Boolean), currentTime);
+        const history = historyBySymbol.get(symbol);
+        const historyOnStored = history ? { ...stored } : null;
+        if (historyOnStored) {
+          PERIOD_FIELDS.forEach((field) => delete historyOnStored[field]);
+          PERIOD_FIELDS.forEach((field) => { if (history[field] != null) historyOnStored[field] = history[field]; });
+        }
+        const merged = mergeLatestPeriodObservation(stored, [...storedCandidates, incoming, historyOnStored].filter(Boolean), currentTime);
         const nextStored = sanitizeStoredRow(merged);
         if (JSON.stringify(storedBySymbol[symbol]) !== JSON.stringify(nextStored)) {
           storedBySymbol[symbol] = nextStored;
@@ -200,18 +217,28 @@ function createMarketQuoteReferenceStore({
     }
     const persistedAt = new Date(Number(now())).toISOString();
     snapshot.updatedAt = persistedAt;
-    fileSystem.mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });
-    try {
-      fileSystem.chmodSync(resolvedDataDir, 0o700);
-    } catch {
-      // Some filesystems do not support POSIX permissions.
-    }
     const temporaryPath = `${filePath}.${process.pid}.tmp`;
-    fileSystem.writeFileSync(temporaryPath, `${JSON.stringify(snapshot, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    fileSystem.renameSync(temporaryPath, filePath);
+    // A full or unwritable disk must not fail the response that carries these readings: they stay in memory, still
+    // marked unsaved, and the next refresh tries again. The first failure of a run is logged, and the recovery.
+    try {
+      fileSystem.mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });
+      try {
+        fileSystem.chmodSync(resolvedDataDir, 0o700);
+      } catch {
+        // Some filesystems do not support POSIX permissions.
+      }
+      fileSystem.writeFileSync(temporaryPath, `${JSON.stringify(snapshot, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      fileSystem.renameSync(temporaryPath, filePath);
+    } catch (error) {
+      if (!writeFailing) log.warn?.(`[market-quote-reference] last verified quotes not saved: ${error.message}`);
+      writeFailing = true;
+      return false;
+    }
+    if (writeFailing) log.warn?.('[market-quote-reference] last verified quotes saved again');
+    writeFailing = false;
     try {
       fileSystem.chmodSync(filePath, 0o600);
     } catch {

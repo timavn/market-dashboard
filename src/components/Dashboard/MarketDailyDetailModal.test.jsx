@@ -1,4 +1,13 @@
-import { getMarketDailyExpansionPosition } from './MarketDailyDetailModal';
+import React from 'react';
+import { act, render } from '@testing-library/react';
+import MarketDailyDetailModal, { getMarketDailyExpansionPosition } from './MarketDailyDetailModal';
+import { buildMarketDailyDetail } from '../../utils/marketDailyNarrative';
+
+jest.mock('../../utils/marketDailyNarrative', () => {
+  const actual = jest.requireActual('../../utils/marketDailyNarrative');
+  return { ...actual, buildMarketDailyDetail: jest.fn(actual.buildMarketDailyDetail) };
+});
+jest.mock('../../hooks/useMarketCardNote', () => ({ __esModule: true, default: () => ({ note: null, loading: false }) }));
 
 const rectangle = (left, width, bottom = 120) => ({
   left, right: left + width, width, top: 40, bottom, height: bottom - 40,
@@ -63,4 +72,27 @@ test('opens directly under the card header band, over the compact rows, and uses
   jest.spyOn(dock, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 1000, width: 1000, top: 700, bottom: 760, height: 60 });
 
   expect(getMarketDailyExpansionPosition(card)).toMatchObject({ left: 40, top: 58, width: 300, height: 640, maxHeight: 640 });
+});
+
+test('scrolling a list that does not hold the card, or one that moves nothing, rebuilds nothing', () => {
+  const strip = document.createElement('div');
+  const anchor = document.createElement('article');
+  const list = document.createElement('div');
+  strip.append(anchor);
+  document.body.append(strip, list);
+  let left = 20;
+  anchor.getBoundingClientRect = () => rectangle(left, 200);
+  render(<MarketDailyDetailModal id="detail" section="rates" snapshot={null} rotationSnapshot={null} macroSnapshot={null} anchor={anchor} />);
+  const built = buildMarketDailyDetail.mock.calls.length;
+  const dialog = document.getElementById('detail');
+  // Another window's own list scrolls: this card cannot have moved.
+  act(() => { list.dispatchEvent(new Event('scroll')); });
+  // The page scrolls but the card is where it was.
+  act(() => { document.dispatchEvent(new Event('scroll')); });
+  expect(buildMarketDailyDetail).toHaveBeenCalledTimes(built);
+  // A scroller that holds the card moves it, and the window follows without rebuilding its readings.
+  left = 60;
+  act(() => { strip.dispatchEvent(new Event('scroll')); });
+  expect(dialog.style.left).toBe('60px');
+  expect(buildMarketDailyDetail).toHaveBeenCalledTimes(built);
 });

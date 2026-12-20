@@ -330,7 +330,14 @@ test('clicking a Structure tick shows that session’s date, low and high', () =
   const [ust10y, noVolume, saved, partial] = container.querySelectorAll('td');
   const tick = name => within(ust10y).getByRole('button', { name });
   fireEvent.click(tick('Dec 18 high, higher'));
-  expect(within(ust10y).getByRole('tooltip')).toHaveTextContent('Dec 18 · Low 4.78% · High 5.02%');
+  expect(within(ust10y).getByRole('tooltip')).toHaveTextContent('Dec 18 · Low 4.78% · High 5.02% · Width 24 bp');
+  // Under the ticks, one bar a session as tall as its range was wide: a yield's width in basis points, today's the tallest here.
+  const bars = within(ust10y).getByRole('img', { name: 'Range width, oldest to today: Dec 17 20 bp · Dec 18 24 bp' });
+  expect([...bars.querySelectorAll('i')].map(bar => bar.style.height)).toEqual(['30%', '100%']);
+  // Dec 16 was 21 bp: Dec 17 narrower (red), Dec 18 wider (green).
+  expect([...bars.querySelectorAll('i')].map(bar => bar.className)).toEqual(['is-lower', 'is-higher']);
+  expect(bars).toHaveTextContent('');
+  expect(within(saved).queryByRole('img', { name: /Range width/ })).toBeNull();
   expect(tick('Dec 18 high, higher')).toHaveAttribute('aria-expanded', 'true');
   // Another tick moves the note, as the arrow keys do; a second click, Escape or leaving the ticks closes it.
   fireEvent.click(tick('Dec 18 low, lower'));

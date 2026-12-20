@@ -45,7 +45,6 @@
 /* The rule above a class is the last row's own bottom line, so it adds no height. */
 .futures-sheet tbody:not(:last-child) tr:last-child > * { border-bottom-color: var(--futures-rule); }
 .futures-sheet .dashboard-delayed-data-marker-wrap { line-height: 1; }
-.futures-sheet .security-range-meter { height: calc(var(--futures-row) - 1px); vertical-align: top; }
 
 .futures-sheet tbody .is-positive { color: var(--dashboard-positive, #059669); }
 .futures-sheet tbody .is-negative { color: var(--dashboard-negative, #dc2626); }
@@ -53,7 +52,23 @@
 .futures-sheet tbody .is-extreme { box-shadow: inset 0 0 0 1px var(--dashboard-negative, #dc2626); }
 .futures-sheet tbody tr.is-long > * { background: #e9f7f1; }
 .futures-sheet tbody tr.is-short > * { background: #fdeeee; }
+/* The month is a control that reads as plain text until it is pointed at; blue marks one picked over the most-traded. */
+.futures-sheet td.is-select { padding: 0; }
+.futures-sheet td.is-select button { display: block; padding: 0 0.45em; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: inherit; font: inherit; line-height: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.futures-sheet td.is-select button:is(:hover, [aria-expanded="true"]) { background: #e1e6eb; }
+.futures-sheet td.is-select button:focus-visible { outline: 2px solid #2f6fb3; outline-offset: -2px; }
+.futures-sheet tbody .is-picked { color: #2f6fb3; }
+.futures-sheet-months { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
+.futures-sheet-months button { display: block; padding: 3px 10px; font-size: 12px; line-height: 16px; white-space: nowrap; }
 .futures-sheet td[data-column="published"] i { margin-left: 4px; color: var(--futures-muted); font-size: 0.82em; font-style: normal; }
-.futures-sheet td[data-column="position"] { padding: 0 0.4em; }
-.futures-sheet .security-range-meter { gap: 4px; }
-.futures-sheet .security-range-meter__reading { width: 3.1em; text-align: right; }
+/* Range structure: a run label and one tick a session, sized in ems so they shrink with the sheet's type. */
+.futures-sheet__leg { display: flex; align-items: center; gap: 0.4em; }
+.futures-sheet__leg b { flex: 0 0 2.5em; font-weight: 400; }
+.futures-sheet__ticks { display: inline-flex; flex: none; gap: 0.1em; }
+.futures-sheet__ticks i { width: 0.3em; height: 0.9em; border-radius: 1px; background: #d1d5db; }
+.futures-sheet__ticks i.is-higher { background: #10b981; }
+.futures-sheet__ticks i.is-lower { background: #ef4444; }
+.futures-sheet__widths { display: inline-flex; align-items: flex-end; gap: 0.1em; height: calc(var(--futures-row) - 5px); vertical-align: middle; }
+.futures-sheet__widths i { width: 0.3em; border-radius: 1px 1px 0 0; background: #d1d5db; }
+.futures-sheet__widths i.is-higher { background: #10b981; }
+.futures-sheet__widths i.is-lower { background: #ef4444; }

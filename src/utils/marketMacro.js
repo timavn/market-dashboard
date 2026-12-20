@@ -115,7 +115,8 @@ export function buildMarketMacro(quotes, now = Date.now()) {
     gaps[definition.id] = { id: definition.id, gapBp: (legs[0].value - legs[1].value) * 100, asOf: oldest(legs) };
   }
   const majorRows = MAJORS.map(definition => rows[definition.id]);
-  const majors = together(majorRows, MARKET_MACRO_MAX_GROUP_SKEW_MS) ? {
+  // One ranking, one session: six readings close together that straddle a date change are not ranked.
+  const majors = together(majorRows, MARKET_MACRO_MAX_GROUP_SKEW_MS) && majorRows.every(row => row.marketDate === majorRows[0].marketDate) ? {
     ranked: [...majorRows].sort((left, right) => right.changePercent - left.changePercent || left.ticker.localeCompare(right.ticker)),
     up: majorRows.filter(row => row.changePercent > 0).length, down: majorRows.filter(row => row.changePercent < 0).length,
     total: majorRows.length, asOf: oldest(majorRows), marketDate: majorRows[0].marketDate, status: 'delayed', source: majorRows[0].source,
@@ -132,15 +133,20 @@ const retainRow = row => row ? { ...row, retained: true } : row;
 export function mergeMarketMacro(previous, incoming) {
   if (!incoming) return retainMarketMacro(previous);
   if (!previous) return incoming;
+  // A reading that arrives older than the one held (a late reply, a provider serving an earlier observation)
+  // never replaces it.
+  const older = (before, after) => Date.parse(after?.asOf) < Date.parse(before?.asOf);
   const keep = (before = {}, after = {}, mark) => ({
-    ...Object.fromEntries(Object.entries(before).map(([id, value]) => [id, mark(value)])), ...after,
+    ...Object.fromEntries(Object.entries(before).map(([id, value]) => [id, mark(value)])),
+    ...Object.fromEntries(Object.entries(after).filter(([id, value]) => !older(before[id], value))),
   });
+  const heldMajors = previous.majors ? { ...retain(previous.majors), ranked: previous.majors.ranked.map(retainRow) } : null;
   return {
     schemaVersion: 1, asOf: incoming.asOf,
     rows: keep(previous.rows, incoming.rows, retainRow),
     curves: keep(previous.curves, incoming.curves, curve => ({ ...retain(curve), short: retainRow(curve.short), long: retainRow(curve.long) })),
     gaps: keep(previous.gaps, incoming.gaps, retain),
-    majors: incoming.majors || (previous.majors ? { ...retain(previous.majors), ranked: previous.majors.ranked.map(retainRow) } : null),
+    majors: incoming.majors && !older(previous.majors, incoming.majors) ? incoming.majors : heldMajors,
   };
 }
 
@@ -159,8 +165,13 @@ export function restoreMarketMacro(value, now = Date.now()) {
   if (!Object.keys(rows).length) return null;
   const curves = Object.fromEntries(Object.entries(value.curves || {})
     .filter(([, curve]) => finite(curve?.levelBp) && finite(curve?.changeBp) && validRow(curve.short, now) && validRow(curve.long, now)));
-  const gaps = Object.fromEntries(Object.entries(value.gaps || {}).filter(([, gap]) => finite(gap?.gapBp)));
+  // A gap is kept only for a market this page knows, with both of its yields among the restored rows.
+  const gaps = Object.fromEntries(Object.entries(value.gaps || {})
+    .filter(([id, gap]) => finite(gap?.gapBp) && GLOBAL.some(definition => definition.id === id) && rows.ust10y && rows[id]));
+  // A ranking is the six majors, each once.
   const majors = Array.isArray(value.majors?.ranked) && value.majors.ranked.length === MAJORS.length
-    && value.majors.ranked.every(row => validRow(row, now)) ? value.majors : null;
+    && value.majors.ranked.every(row => validRow(row, now))
+    && MAJORS.every(definition => value.majors.ranked.filter(row => row.id === definition.id).length === 1)
+    && Number.isFinite(Date.parse(value.majors.asOf)) ? value.majors : null;
   return retainMarketMacro({ schemaVersion: 1, asOf: value.asOf, rows, curves, gaps, majors });
 }

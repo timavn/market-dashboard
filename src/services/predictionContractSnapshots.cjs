@@ -364,6 +364,9 @@ function createContractSnapshots({ dynamodb, loadKalshiMarkets, loadFills, loadB
   /** The day's opening snapshot of every event on a live board; later boards that day leave it as it was. */
   async function recordBoard(board, { now = clock() } = {}) {
     if (!board?.rows || !board.marketDate) return 0;
+    // The first snapshot of the day is the one kept. A board that could not read the account's positions sized
+    // nothing, so it is left for the next board to open the day.
+    if (board.sourceStatus?.kalshiPositions === 'failed') return 0;
     latest = { at: now.getTime(), board };
     return (await recordTargets(board, boardTargets(board), { kind: 'open', now })).written;
   }

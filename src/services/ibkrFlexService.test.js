@@ -100,6 +100,25 @@ describe('IBKR Flex service', () => {
     expect(readAccountPositions('U3')).toBeNull();
   });
 
+  test('a later statement file is noticed, and deposits older than the statement come from the kept history', () => {
+    const dir = path.join(dataDir, 'snapshots');
+    fs.mkdirSync(dir, { recursive: true });
+    const write = (name, fromDate, toDate, quantity, funds = []) => fs.writeFileSync(path.join(dir, name), JSON.stringify({ fromDate, toDate, fetchedAt: `${toDate}T22:00:00.000Z`,
+      accounts: [{ accountId: 'U2', fromDate, toDate, reportDate: toDate, positions: [{ symbol: 'RSP', quantity, marketValue: quantity * 200 }],
+        statementOfFunds: funds.map(([occurredAt, amount, transactionId]) => ({ lineType: 'DEP', occurredAt, amount, transactionId })) }] }));
+    write('2026-11-16.json', '2025-11-17', '2026-11-16', 1);
+    write('2026-11-17.json', '2025-11-18', '2026-11-17', 2);
+    expect(readAccountPositions('U2').positions[0].quantity).toBe(2);
+    write('2026-11-18.json', '2025-11-19', '2026-11-18', 3, [['2026-06-01T15:00:00Z', 500, 'T2']]);
+    // Kept at earlier syncs: one deposit from before this statement's first day, and the statement's own again.
+    fs.writeFileSync(path.join(dataDir, 'flow-history.json'), JSON.stringify({ version: 1, accounts: { U2: {
+      'id:T1': { date: '2025-05-18', amount: 195000 }, 'id:T2': { date: '2026-06-01', amount: 500 } } } }));
+    const book = readAccountPositions('U2');
+    expect(book.asOf).toBe('2026-11-18');
+    expect(book.positions[0].quantity).toBe(3);
+    expect(book.flows).toEqual([{ date: '2025-05-18', amount: 195000 }, { date: '2026-06-01', amount: 500 }]);
+  });
+
   test('publishes Flex configuration status without exposing the token', () => {
     const status = publicConfigStatus();
 

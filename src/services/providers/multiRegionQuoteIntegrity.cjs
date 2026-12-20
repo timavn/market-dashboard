@@ -215,7 +215,39 @@ function isDisplayableQuoteRow(row) {
   }) !== 'unavailable';
 }
 
+/**
+ * A refresh's rows, split for the last-verified store: those with a verified quote, and those whose quote was missing
+ * but whose history was read. The second kind carries no price and is never shown by itself.
+ */
+function splitQuoteRows(rows) {
+  const displayable = [];
+  const historyOnly = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (isDisplayableQuoteRow(row)) displayable.push(row);
+    else if (row?.symbol && row.periodReturnsStatus === 'historical'
+      && Number.isFinite(Date.parse(String(row.periodReturnsAsOf || '')))) historyOnly.push(row);
+  }
+  return { displayable, historyOnly };
+}
+
+/**
+ * What a multi-region quotes request asks for. Sparklines are off unless asked for by name: nothing on the dashboard
+ * or in The Analyst reads them, and each one is an intraday fetch inside the request.
+ */
+function parseMultiRegionQuotesQuery(query = {}, allRegions = []) {
+  const { regions, includeSparklines = 'false', includePeriodReturns = 'false' } = query;
+  const requestedRegions = regions ? String(regions).split(',') : [...allRegions];
+  const wantPeriodReturns = includePeriodReturns === 'true' || includePeriodReturns === true || includePeriodReturns === '1';
+  const wantSparklines = includeSparklines === 'true';
+  return {
+    requestedRegions, wantPeriodReturns, wantSparklines,
+    requestKey: `GET /api/multi-region-quotes?regions=${requestedRegions.join(',')}&includeSparklines=${wantSparklines}&includePeriodReturns=${wantPeriodReturns}`,
+  };
+}
+
 module.exports = {
+  parseMultiRegionQuotesQuery,
+  splitQuoteRows,
   IBKR_MAX_QUOTE_AGE_MS,
   YAHOO_CRYPTO_MAX_QUOTE_AGE_MS,
   YAHOO_MAX_QUOTE_AGE_MS,

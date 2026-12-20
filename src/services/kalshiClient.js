@@ -69,7 +69,8 @@ async function kalshiFetch(endpointPath, query = {}, options = {}) {
   const baseUrl = process.env.KALSHI_API_BASE_URL || DEFAULT_BASE;
   const apiKeyId = process.env.KALSHI_API_KEY_ID;
   const privateKeyPem = loadPrivateKey();
-  const method = options.method || 'GET';
+  // Read-only by construction: no caller can turn this into an order.
+  const method = 'GET';
   const { url, signPath } = parseUrl(baseUrl, endpointPath, query);
 
   const headers = { Accept: 'application/json' };
@@ -123,4 +124,22 @@ async function paginateKalshi(endpointPath, query = {}, itemsKey = 'markets', ma
   return all;
 }
 
-module.exports = { kalshiFetch, paginateKalshi, loadPrivateKey, parseUrl, signRequest };
+/**
+ * Every page of the account's open positions as one response. A page that fails rejects the whole
+ * read: part of a book would be sized and reported as if it were all of it.
+ */
+async function loadKalshiPositions(query = {}, { fetchPage = kalshiFetch, maxPages = 20, pauseMs = 150 } = {}) {
+  const all = { market_positions: [], event_positions: [] };
+  let cursor = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    const data = await fetchPage('/portfolio/positions', { ...query, limit: query.limit || 1000, ...(cursor ? { cursor } : {}) });
+    all.market_positions.push(...(data?.market_positions || []));
+    all.event_positions.push(...(data?.event_positions || []));
+    cursor = data?.cursor || null;
+    if (!cursor) return all;
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+  }
+  throw Object.assign(new Error('Kalshi positions did not end within the page limit'), { code: 'KALSHI_POSITIONS_INCOMPLETE' });
+}
+
+module.exports = { kalshiFetch, loadKalshiPositions, paginateKalshi, loadPrivateKey, parseUrl, signRequest };

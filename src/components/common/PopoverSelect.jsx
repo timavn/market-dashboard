@@ -16,6 +16,7 @@ const PopoverSelect = ({
   showSelectionMark = false,
   menuMatchButtonWidth = false,
   menuOffset = 8,
+  menuMinWidth = 200,
   preferredPlacement = 'bottom',
 }) => {
   const surfaceActive = useSurfaceActivity();
@@ -81,7 +82,7 @@ const PopoverSelect = ({
     if (!buttonRef.current || typeof window === 'undefined') return;
     const rect = buttonRef.current.getBoundingClientRect();
     const buttonWidth = rect.width || buttonRef.current.offsetWidth || 200;
-    const width = menuMatchButtonWidth ? buttonWidth : Math.max(200, buttonWidth);
+    const width = menuMatchButtonWidth ? buttonWidth : Math.max(menuMinWidth, buttonWidth);
     const viewportPadding = 8;
     const measuredHeight = menuRef.current?.getBoundingClientRect?.().height;
     const estimatedHeight = Math.min(256, Math.max(40, options.length * 36 + 8));
@@ -122,7 +123,7 @@ const PopoverSelect = ({
     );
 
     setMenuPos({ top, left, width, placement });
-  }, [menuMatchButtonWidth, menuOffset, options.length, preferredPlacement]);
+  }, [menuMatchButtonWidth, menuMinWidth, menuOffset, options.length, preferredPlacement]);
 
   useEffect(() => {
     if (!surfaceActive || !open) return undefined;
@@ -230,7 +231,7 @@ const PopoverSelect = ({
             top: menuPos.top,
             left: menuPos.left,
             width: menuMatchButtonWidth ? `${menuPos.width}px` : undefined,
-            minWidth: menuMatchButtonWidth ? `${menuPos.width}px` : '200px',
+            minWidth: `${menuMatchButtonWidth ? menuPos.width : menuMinWidth}px`,
             overscrollBehavior: 'contain',
             ...(preferredPlacement === 'top' ? {
               width: menuMatchButtonWidth ? `${menuPos.width}px` : 'max-content',

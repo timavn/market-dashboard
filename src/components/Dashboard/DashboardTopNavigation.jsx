@@ -8,6 +8,8 @@ import MarketEventsQuickReference from './MarketEventsQuickReference';
 import './DashboardTopNavigation.css';
 
 const PORTFOLIO_ITEM_IDS = new Set(['portfolio', 'exposureLab', 'balance']);
+// Twelve five-second ticks: a failed draft upload is retried once a minute.
+const DRAFT_SYNC_EVERY_TICKS = 12;
 const OCCLUDING_ITEM_IDS = ['process', 'dashboardGuide', 'exposureGuide'];
 const NAMED_MENUS = new Set(['performance', 'records-research']);
 const MENU_LABELS = { research: 'Playbook', portfolio: 'Portfolio', performance: 'Performance', 'records-research': 'Research' };
@@ -61,21 +63,32 @@ const DashboardTopNavigation = ({
     let closed = false;
     let revision = 0;
     let pending = false;
-    const refresh = async () => {
+    let ticks = 0;
+    // A saved draft uploads when it is saved. This pass only retries one that failed, so it runs when the page
+    // opens, when the connection returns and once a minute, not on every five-second tick.
+    const syncDrafts = (always) => { if (always || ticks % DRAFT_SYNC_EVERY_TICKS === 0) synchronizeProcessDrafts(); };
+    const refresh = async ({ always = false } = {}) => {
       if (closed || pending) return;
-      if (analystOpen) { synchronizeProcessDrafts(); return; }
+      // Nobody is looking: the dock badge catches up the moment the tab is shown again.
+      if (document.hidden && !always) return;
+      if (analystOpen) { syncDrafts(always); return; }
       pending = true;
       const requestRevision = ++revision;
       try {
         const result = await analystWorkspaceApi.request('/inbox');
         if (!closed && requestRevision === revision && Array.isArray(result?.findings)) {
-          setAnalystNotificationIds(inboxNotificationIds(result));
+          const ids = inboxNotificationIds(result);
+          // The same notifications are the same array, so an unchanged Inbox re-renders nothing.
+          setAnalystNotificationIds(current => (current.length === ids.length && current.every((id, index) => id === ids[index]) ? current : ids));
           setAnalystActionRequired(actionRequiredCount(result));
         }
       } catch { /* Keep the pending notification visible during an outage. */ }
       finally { pending = false; }
-      synchronizeProcessDrafts();
+      syncDrafts(always);
     };
+    const tick = () => { ticks += 1; refresh(); };
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    const onOnline = () => synchronizeProcessDrafts();
     const update = (event) => {
       if (Array.isArray(event.detail?.findings)) {
         revision += 1;
@@ -86,11 +99,15 @@ const DashboardTopNavigation = ({
       }
     };
     window.addEventListener('analyst-inbox', update);
-    refresh();
-    const timer = setInterval(refresh, 5000);
+    refresh({ always: true });
+    const timer = setInterval(tick, 5000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
     return () => {
       closed = true;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('analyst-inbox', update);
     };
   }, [analystOpen]);

@@ -1,6 +1,7 @@
 const CATALOG = require('../constants/futuresCatalog.json');
 const UNIVERSE = require('../constants/predictionMarketUniverse.json');
-const { alphaCodeBreaks, contractRoll, evaluateSetup, riskRangeReading, tickReading, tradeReading } = require('./predictionSetupBoard.cjs');
+const { alphaCodeBreaks, contractRoll, evaluateSetup, rangeHistory, riskRangeReading, structureReading, tickReading, tradeReading,
+  STRUCTURE_SESSIONS } = require('./predictionSetupBoard.cjs');
 const { calendarMonthsBefore } = require('../utils/marketPeriodReturns.cjs');
 const { selectCftcSeriesRow } = require('../utils/cftcSnapshot.cjs');
 
@@ -20,6 +21,10 @@ const ACTIVE_VOLUME_SESSIONS = 3;
 const ACTIVE_VOLUME_SHARE = 0.2;
 // An expired month keeps its last price; only months quoted within a day of the newest are compared.
 const QUOTE_MAX_LAG_MS = DAY_MS;
+// Months the row can be switched to. One nearer than the active month may have expired, which shows as trading stopping
+// hours before the rest; a later one cannot have, so it only has to have traded since before a long weekend.
+const NEARER_MONTH_MAX_LAG_MS = DAY_MS / 4;
+const LATER_MONTH_MAX_LAG_MS = 4 * DAY_MS;
 // A next month that barely trades has a stale price, so it gives no reading.
 const NEXT_MONTH_MIN_VOLUME = 100;
 const ATR_SESSIONS = 14;
@@ -64,12 +69,25 @@ function contractCandidates(contract, now = new Date()) {
   return found;
 }
 
-/** The delivery months quoted now, nearest first, without any that has expired. */
-function liveCandidates(contract, quotes, now) {
+/** The delivery months with a price, nearest first, each with how long before the newest one it last traded. */
+function quotedCandidates(contract, quotes, now) {
   const quoted = contractCandidates(contract, now).map((candidate) => ({ ...candidate, quote: quotes?.[candidate.symbol] }))
     .filter((candidate) => quotePrice(candidate.quote) !== null && Number.isFinite(Date.parse(candidate.quote.timestamp)));
   const newest = Math.max(...quoted.map((candidate) => Date.parse(candidate.quote.timestamp)));
-  return quoted.filter((candidate) => newest - Date.parse(candidate.quote.timestamp) < QUOTE_MAX_LAG_MS);
+  return quoted.map((candidate) => ({ ...candidate, lagMs: newest - Date.parse(candidate.quote.timestamp) }));
+}
+
+/** The delivery months quoted now, nearest first, without any that has expired. */
+const liveCandidates = (contract, quotes, now) => quotedCandidates(contract, quotes, now)
+  .filter((candidate) => candidate.lagMs < QUOTE_MAX_LAG_MS);
+
+/** The months a row can show, nearest first: the active one and any other still trading. */
+function selectableMonths(contract, quotes, active, now) {
+  if (!active) return [];
+  const quoted = quotedCandidates(contract, quotes, now);
+  const at = quoted.findIndex((candidate) => candidate.symbol === active.symbol);
+  return quoted.filter((candidate, index) => index === at
+    || candidate.lagMs < (index < at ? NEARER_MONTH_MAX_LAG_MS : LATER_MONTH_MAX_LAG_MS));
 }
 
 /** The months worth reading history for: the busiest now, and any near enough to it to be the active one. */
@@ -143,11 +161,25 @@ function impliedReading(key, volatility) {
   return value === null ? null : { symbol: key, value, asOf: row.asOf || null };
 }
 
+/**
+ * Today's range against its earlier publications, as the Predictive Markets board counts them: higher and lower highs
+ * and lows, and how wide each session's range was. A yield's width is in basis points; any other is a percent of the
+ * range's midpoint. Read on the published instrument, so a yield's higher high is a lower note price.
+ */
+function rangeStructure(contract, market, range, { riskRangeHistory, cryptoQuantHistory }) {
+  if (!range || !(riskRangeHistory || cryptoQuantHistory)) return null;
+  const reading = structureReading(range, rangeHistory(market, { riskRangeHistory, cryptoQuantHistory }));
+  if (!reading) return null;
+  const unit = contract.group === 'rates' ? 'bp' : '%';
+  return { high: reading.high, low: reading.low, unit, sessions: reading.ranges.map(({ date, low, high }) => ({ date, low, high,
+    width: unit === 'bp' ? Math.round((high - low) * 100) : ((high - low) / ((high + low) / 2)) * 100 })) };
+}
+
 /** Hedgeye's readings for a contract, where price sits in the published range, and the setup for the contract itself. */
-function researchReading(contract, active, { live, quotes, riskRanges, cryptoQuant, hedgai, securityIntelligence, publishedStatements,
-  alphaCodeWatch, marketDate, now }) {
+function researchReading(contract, active, { shown, live, quotes, riskRanges, cryptoQuant, hedgai, securityIntelligence, publishedStatements,
+  alphaCodeWatch, riskRangeHistory, cryptoQuantHistory, marketDate, now }) {
   const market = publishedMarket(contract);
-  const empty = { published: null, tick: null, trade: null, trend: null, range: null, rangePrice: null, position: null, setup: { side: null, reason: null } };
+  const empty = { published: null, tick: null, trade: null, trend: null, range: null, structure: null, rangePrice: null, position: null, setup: { side: null, reason: null } };
   if (!market) return empty;
   const inverse = contract.published.inverse === true;
   const range = riskRangeReading(market, { riskRanges, cryptoQuant });
@@ -167,17 +199,22 @@ function researchReading(contract, active, { live, quotes, riskRanges, cryptoQua
     label = `${month.month.slice(0, 3)} contract`;
     rangePrice = { value: roll.range.price, symbol: roll.range.symbol, asOf: month.quote.timestamp };
   }
+  // The range stays on its own month whichever one the row shows; a picked month is held to the same gap.
+  const picked = roll && shown.symbol !== active.symbol;
+  const mismatch = picked ? shown.symbol !== roll.range.symbol
+    && Math.abs(change(quotePrice(shown.quote), roll.range.price)) >= (market.roll.minGapPct ?? 2) : roll?.mismatch;
   // A price far from its own published range belongs to another instrument, never a reading to place in it.
   const comparable = rangePrice && range && rangePrice.value >= (range.low + range.high) / 4 && rangePrice.value <= range.low + range.high;
   const position = comparable ? (rangePrice.value - range.low) / (range.high - range.low) : null;
   const setup = !range ? { side: null, reason: null }
-    : roll?.mismatch ? { side: null, reason: `Risk Range is on the ${roll.range.month} contract; ${roll.trading.month} is trading` }
+    : mismatch ? { side: null, reason: `Risk Range is on the ${roll.range.month} contract; ${picked ? `${shown.month} is shown` : `${roll.trading.month} is trading`}` }
       : evaluateSetup({ trend: read.trend, trade: read.trade, position });
   const flipped = { LONG: 'SHORT', SHORT: 'LONG' };
   return { published: label ? { label, inverse } : null, tick: tickReading(market, hedgai), trade: read.trade,
     trend: read.trend ? { direction: read.trend, date: range?.date || null, source: range?.product === 'crypto-quant' ? 'Crypto Quant' : 'Risk Ranges' } : null,
     ...(read.alphaBreaks ? { alphaBreaks: read.alphaBreaks } : {}),
     range: range ? { low: range.low, high: range.high, date: range.date, ticker: range.ticker, product: range.product } : null,
+    structure: rangeStructure(contract, market, range, { riskRangeHistory, cryptoQuantHistory }),
     rangePrice: comparable ? rangePrice : null, position,
     setup: { side: inverse && setup.side ? flipped[setup.side] : setup.side, reason: setup.reason } };
 }
@@ -189,27 +226,36 @@ function positioningReading(contract, cftc) {
     cohort: contract.cftc.seriesType === 'disaggregated-managed-money-combined' ? 'Managed money' : 'Non-commercial' } : null;
 }
 
-/** The whole sheet from loaded inputs. `quotes` holds every contract month and range instrument; `histories` daily bars by month. */
-function buildFuturesBoard({ quotes, histories, volatility, cftc, now = new Date(), ...research }) {
+/**
+ * The whole sheet from loaded inputs. `quotes` holds every contract month and range instrument; `histories` daily bars by month.
+ * `months` names the months picked in place of the active one; a pick that no longer trades falls back to the active month.
+ */
+function buildFuturesBoard({ quotes, histories, volatility, cftc, months = new Set(), now = new Date(), ...research }) {
   const asOf = new Date(now);
   const rows = contracts().map((contract) => {
     const live = liveCandidates(contract, quotes, asOf);
     const active = activeContract(live, histories);
-    const bars = histories?.[active?.symbol];
-    const price = quotePrice(active?.quote);
-    const next = active ? live[live.indexOf(active) + 1] : null;
+    const selectable = selectableMonths(contract, quotes, active, asOf);
+    const shown = selectable.find((candidate) => months.has(candidate.symbol)) || active;
+    const bars = histories?.[shown?.symbol];
+    const price = quotePrice(shown?.quote);
+    // The next month is compared only with a price from the same day.
+    const at = live.findIndex((candidate) => candidate.symbol === shown?.symbol);
+    const next = at < 0 ? null : live[at + 1];
     const { atr, realized, through } = volatilityStats(bars);
     const perPoint = contract.pointValue;
     return {
       id: contract.root, group: contract.group, name: contract.name, format: contract.format,
-      contract: active ? { symbol: active.symbol, month: active.month } : null,
-      price: price === null ? null : { value: price, asOf: active.quote.timestamp },
-      changes: priceChanges(active?.quote, bars),
-      ...researchReading(contract, active, { ...research, live, quotes, now: asOf }),
+      contract: shown ? { symbol: shown.symbol, month: shown.month } : null,
+      activeContract: active?.symbol || null,
+      months: selectable.map(({ symbol, month }) => ({ symbol, month })),
+      price: price === null ? null : { value: price, asOf: shown.quote.timestamp },
+      changes: priceChanges(shown?.quote, bars),
+      ...researchReading(contract, active, { ...research, shown, live, quotes, now: asOf }),
       volatility: { atr, atrPct: atr !== null && price !== null ? (atr / price) * 100 : null, realized, through,
         implied: impliedReading(contract.impliedVolatility, volatility) },
       perContract: { point: perPoint, notional: price === null ? null : price * perPoint, atr: atr === null ? null : atr * perPoint },
-      volume: finite(active?.quote.volume),
+      volume: finite(shown?.quote.volume),
       next: next && finite(next.quote.volume) >= NEXT_MONTH_MIN_VOLUME
         ? { symbol: next.symbol, month: next.month, pct: change(quotePrice(next.quote), price) } : null,
       positioning: positioningReading(contract, cftc),
@@ -242,7 +288,8 @@ function remembered(load, ttlMs) {
 }
 
 function createFuturesBoardLoader({ loadContractQuotes, loadHistory, loadQuotes, loadRiskRanges, loadCryptoQuant, loadHedgai,
-  loadSecurityIntelligence, loadPublishedStatements, loadAlphaCodeWatch, loadVolatility, loadCftc, marketDateFor,
+  loadSecurityIntelligence, loadPublishedStatements, loadAlphaCodeWatch, loadVolatility, loadCftc, loadRiskRangeHistory,
+  loadCryptoQuantHistory, marketDateFor,
   historyTtlMs = 60 * 60_000, researchTtlMs = 5 * 60_000, historyConcurrency = 8 }) {
   const settle = (load) => Promise.resolve().then(load).then((value) => ({ value }), (error) => ({ error }));
   // The last reading of every month keeps its own time, so a failed request shows its age instead of a blank.
@@ -259,8 +306,9 @@ function createFuturesBoardLoader({ loadContractQuotes, loadHistory, loadQuotes,
     for (const symbol of [...lastQuotes.keys()]) if (!symbols.includes(symbol)) lastQuotes.delete(symbol);
     return { value: Object.fromEntries(lastQuotes), error };
   };
-  const readHistories = async (quotes, now) => {
-    const wanted = new Map(contracts().flatMap((contract) => activeContenders(liveCandidates(contract, quotes, now))
+  const readHistories = async (quotes, months, now) => {
+    const wanted = new Map(contracts().flatMap((contract) => [...activeContenders(liveCandidates(contract, quotes, now)),
+      ...quotedCandidates(contract, quotes, now).filter((candidate) => months.has(candidate.symbol))]
       .map((candidate) => [candidate.symbol, contract])));
     const due = [...wanted.keys()].filter((symbol) => !(now.getTime() - historyCache.get(symbol)?.at < historyTtlMs));
     let failed = 0;
@@ -278,22 +326,28 @@ function createFuturesBoardLoader({ loadContractQuotes, loadHistory, loadQuotes,
         }
       }
     }));
-    for (const symbol of [...historyCache.keys()]) if (!wanted.has(symbol)) historyCache.delete(symbol);
+    // A month picked and then left keeps its bars for the hour, so going back to it reads nothing again.
+    for (const [symbol, item] of [...historyCache]) if (!wanted.has(symbol) && !(now.getTime() - item.at < historyTtlMs)) historyCache.delete(symbol);
     return { value: Object.fromEntries([...historyCache].map(([symbol, item]) => [symbol, item.bars])),
       error: failed ? new Error(`${failed} contract histories unavailable`) : null };
   };
   // Risk Ranges and prices are read every time; the slower research at the dashboard's own five-minute pace.
   const slow = Object.fromEntries(Object.entries({ cryptoQuant: loadCryptoQuant, hedgai: loadHedgai, cftc: loadCftc,
+    ...(loadCryptoQuantHistory ? { cryptoQuantHistory: () => loadCryptoQuantHistory({ sessions: STRUCTURE_SESSIONS + 1 }) } : {}),
     securityIntelligence: ({ now }) => loadSecurityIntelligence({ symbols: tradeTickers(), now }),
     publishedStatements: ({ now }) => loadPublishedStatements({ date: marketDateFor(now) }) })
     .map(([key, load]) => [key, remembered(load, researchTtlMs)]));
-  return async function loadFuturesBoard({ now = new Date() } = {}) {
+  return async function loadFuturesBoard({ months = new Set(), now = new Date() } = {}) {
     const contractQuotes = readQuotes(now);
+    const ranges = settle(() => loadRiskRanges({ now }));
     const loaded = Object.fromEntries(await Promise.all(Object.entries({
       contractQuotes: contractQuotes,
-      histories: contractQuotes.then(({ value }) => readHistories(value, now)),
+      histories: contractQuotes.then(({ value }) => readHistories(value, months, now)),
       rangeQuotes: settle(() => loadQuotes(rangeSymbols())),
-      riskRanges: settle(() => loadRiskRanges({ now })),
+      riskRanges: ranges,
+      // Earlier publications than the one on the sheet, for the highs, lows and widths; a past one never changes.
+      ...(loadRiskRangeHistory ? { riskRangeHistory: ranges.then(({ value }) => settle(() => loadRiskRangeHistory({
+        before: value?.manifest?.publicationDate || null, sessions: STRUCTURE_SESSIONS, now }))) } : {}),
       volatility: settle(() => loadVolatility()),
       alphaCodeWatch: settle(() => loadAlphaCodeWatch()),
       ...Object.fromEntries(Object.entries(slow).map(([key, load]) => [key, settle(() => load({ now }))])),
@@ -302,11 +356,29 @@ function createFuturesBoardLoader({ loadContractQuotes, loadHistory, loadQuotes,
     const board = buildFuturesBoard({ quotes: { ...value('rangeQuotes'), ...value('contractQuotes') }, histories: value('histories'),
       volatility: value('volatility'), cftc: value('cftc'), riskRanges: value('riskRanges'), cryptoQuant: value('cryptoQuant'),
       hedgai: value('hedgai'), securityIntelligence: value('securityIntelligence'), publishedStatements: value('publishedStatements'),
-      alphaCodeWatch: value('alphaCodeWatch'), marketDate: marketDateFor(now), now });
+      alphaCodeWatch: value('alphaCodeWatch'), marketDate: marketDateFor(now), months, now,
+      // With a history loader, a failed read still gives a sheet, with the structure columns as dashes.
+      ...(loadRiskRangeHistory ? { riskRangeHistory: value('riskRangeHistory') || [], cryptoQuantHistory: loaded.cryptoQuantHistory?.value || [] } : {}) });
     board.sourceStatus = Object.fromEntries(Object.entries(loaded).map(([key, result]) => [key, result.error ? 'failed' : 'ready']));
     return board;
   };
 }
 
-module.exports = { activeContract, buildFuturesBoard, contractCandidates, createFuturesBoardLoader, liveCandidates, priceChanges,
-  rangeSymbols, tradeTickers, volatilityStats };
+/** GET /api/futures/board?months=ESM27.CME,CLJ27.NYM. A second window asking for the same months while they load shares the read. */
+function createFuturesBoardHandler(load) {
+  const loading = new Map();
+  return async (req, res) => {
+    const months = String(req.query?.months || '').split(',').filter(Boolean).sort();
+    const key = months.join(',');
+    try {
+      if (!loading.has(key)) loading.set(key, load({ months: new Set(months), now: new Date() }).finally(() => loading.delete(key)));
+      res.json(await loading.get(key));
+    } catch (error) {
+      console.error('[futures-board]', error.message);
+      res.status(503).json({ error: 'Futures board unavailable' });
+    }
+  };
+}
+
+module.exports = { activeContract, buildFuturesBoard, contractCandidates, createFuturesBoardHandler, createFuturesBoardLoader,
+  liveCandidates, priceChanges, rangeSymbols, tradeTickers, volatilityStats };

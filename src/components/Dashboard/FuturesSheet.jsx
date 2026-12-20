@@ -1,10 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import LoadingIndicator from '../common/LoadingIndicator';
+import PopoverSelect from '../common/PopoverSelect';
 import { useSurfaceActivity } from '../common/PersistentSurface';
 import useFuturesBoard from '../../hooks/useFuturesBoard';
 import { delayedMarkerMarketContext } from '../../utils/delayedMarkerMarketContext';
+import AnalystSpinner from './AnalystSpinner';
 import DelayedDataMarker from './DelayedDataMarker';
-import SecurityRangeMeter from './SecurityRangeMeter';
 import './FuturesSheet.css';
 
 // The dock's Futures window: one spreadsheet row per contract, grouped by asset class. Figures come from /api/futures/board
@@ -16,7 +17,7 @@ const FUTURES_MARKET = delayedMarkerMarketContext({ symbol: 'ES=F' });
 const CRYPTO_MARKET = delayedMarkerMarketContext({ secType: 'CRYPTO' });
 const ARROWS = { BULLISH: ['↑', 'Bullish', 'is-positive'], BEARISH: ['↓', 'Bearish', 'is-negative'], NEUTRAL: ['→', 'Neutral', ''] };
 const SOURCE_LABELS = { contractQuotes: 'Prices', histories: 'Price history', rangeQuotes: 'Range prices', riskRanges: 'Risk Ranges',
-  cryptoQuant: 'Crypto Quant', hedgai: 'Tick', securityIntelligence: 'Trade', publishedStatements: 'Metals Trade',
+  riskRangeHistory: 'Range history', cryptoQuantHistory: 'Crypto Quant history', cryptoQuant: 'Crypto Quant', hedgai: 'Tick', securityIntelligence: 'Trade', publishedStatements: 'Metals Trade',
   alphaCodeWatch: 'Alpha Codes', volatility: 'Implied volatility', cftc: 'CFTC' };
 
 const known = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -56,12 +57,56 @@ const signal = (name, reading, detail) => {
     title: [`${name}: ${arrow[1]}`, ...detail, reading.date].filter(Boolean).join(' · ') };
 };
 
+// Range structure reads the published range against its earlier publications, as the Predictive Markets board does.
+const RUNS = { high: { 1: 'HH', '-1': 'LH' }, low: { 1: 'HL', '-1': 'LL' } };
+const STEPS = { '+': ['is-higher', 'higher'], '-': ['is-lower', 'lower'], '=': ['', 'unchanged'] };
+const sessionDay = (value) => new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const widthText = (value, unit) => (unit === 'bp' ? `${value} bp` : `${value.toFixed(1)}%`);
+
+/** One leg's run (HH 2, LL 3) and its session-to-session ticks, oldest to today. */
+const leg = (row, side) => {
+  const reading = row.structure?.[side];
+  if (!reading) return { text: DASH, tone: 'is-empty' };
+  const name = RUNS[side][reading.direction];
+  const levels = row.structure.sessions.map((session) => `${sessionDay(session.date)} ${formatRangeLevel(session[side])}`).join(' · ');
+  return { title: levels, label: `${side === 'high' ? 'Highs' : 'Lows'}: ${name ? `${name} ${reading.run}` : 'no run'}; ${[...reading.steps].map((step) => STEPS[step][1]).join(', ')}`,
+    text: <span className="futures-sheet__leg">
+      <b className={reading.direction > 0 ? 'is-positive' : reading.direction < 0 ? 'is-negative' : 'is-empty'}>{name ? `${name} ${reading.run}` : DASH}</b>
+      <span className="futures-sheet__ticks">{[...reading.steps].map((step, index) => <i key={index} className={STEPS[step][0] || undefined} />)}</span>
+    </span> };
+};
+
+/** One bar a session, each as tall as that range was wide against the others shown: green wider than the session before, red narrower. */
+const widthBars = (row) => {
+  const sessions = row.structure?.sessions;
+  if (!sessions?.length) return { text: DASH, tone: 'is-empty' };
+  const widths = sessions.map((session) => session.width);
+  const low = Math.min(...widths);
+  const spread = Math.max(...widths) - low;
+  const listed = sessions.map((session) => `${sessionDay(session.date)} ${widthText(session.width, row.structure.unit)}`).join(' · ');
+  return { title: listed, label: `Range width, oldest to today: ${listed}`,
+    text: <span className="futures-sheet__widths">{widths.map((width, index) => <i key={sessions[index].date}
+      className={index === 0 || width === widths[index - 1] ? undefined : width > widths[index - 1] ? 'is-higher' : 'is-lower'}
+      style={{ height: `${Math.round(20 + 80 * (spread > 0 ? (width - low) / spread : 0))}%` }} />)}</span> };
+};
+
+/** The row's delivery month; a click lists the others still trading and the row follows the one picked. */
+const monthCell = (row, { pick, loading }) => {
+  if (!row.contract) return { text: DASH, tone: 'is-empty' };
+  const { symbol, month } = row.contract;
+  if (!(row.months?.length > 1)) return { text: month, title: symbol };
+  return { title: symbol, tone: `is-select${symbol === row.activeContract ? '' : ' is-picked'}`,
+    text: <PopoverSelect ariaLabel={`${row.name} month`} value={symbol} onChange={(value) => pick(row, value)}
+      options={row.months.map((item) => ({ value: item.symbol, label: `${item.month}${item.symbol === row.activeContract ? ' · most volume' : ''}` }))}
+      buttonLabel={loading ? <AnalystSpinner size={10} elapsed label="Loading month" /> : month}
+      menuClassName="futures-sheet-months" menuMinWidth={64} menuOffset={1} /> };
+};
+
 const COLUMNS = [
   { title: 'Contract', columns: [
     { key: 'name', label: 'Name', width: 116, align: 'left', read: (row) => ({ text: row.name }) },
     { key: 'symbol', label: 'Sym', width: 38, align: 'left', read: (row) => ({ text: row.id }) },
-    { key: 'month', label: 'Month', width: 46, align: 'left', help: 'The delivery month with the most volume over the last three sessions',
-      read: (row) => (row.contract ? { text: row.contract.month, title: row.contract.symbol } : { text: DASH, tone: 'is-empty' }) },
+    { key: 'month', label: 'Month', width: 46, align: 'left', help: 'The delivery month with the most volume over the last three sessions. Click one to show another month; a picked month is blue', read: monthCell },
   ] },
   { title: 'Price', columns: [
     { key: 'last', label: 'Last', width: 74, read: (row) => (row.price ? { text: <>{formatContractPrice(row.price.value, row.format)}
@@ -85,9 +130,14 @@ const COLUMNS = [
   { title: 'Risk Range', columns: [
     { key: 'low', label: 'Low', width: 54, read: (row) => ({ ...plain(row.range?.low, formatRangeLevel(row.range?.low)), title: row.range?.date }) },
     { key: 'high', label: 'High', width: 54, read: (row) => ({ ...plain(row.range?.high, formatRangeLevel(row.range?.high)), title: row.range?.date }) },
-    { key: 'position', label: 'In range', width: 96, align: 'center', help: 'Where the instrument in Published on sits in its range',
-      read: (row) => (row.range && row.rangePrice ? { text: <SecurityRangeMeter compact format={formatRangeLevel}
-        range={{ low: row.range.low, high: row.range.high, price: row.rangePrice.value }} /> } : { text: DASH, tone: 'is-empty' }) },
+  ] },
+  { title: 'Range structure', columns: [
+    { key: 'highs', label: 'Highs', width: 100, align: 'left', help: 'Range top against the session before: run of higher or lower highs, then each session, oldest to today',
+      read: (row) => leg(row, 'high') },
+    { key: 'lows', label: 'Lows', width: 100, align: 'left', help: 'Range bottom against the session before: run of higher or lower lows, then each session, oldest to today',
+      read: (row) => leg(row, 'low') },
+    { key: 'width', label: 'Width', width: 72, align: 'center', help: "Each session's range width, oldest to today: a taller bar is a wider range, green when wider than the session before and red when narrower. Percent of the midpoint; basis points on a yield",
+      read: widthBars },
   ] },
   { title: '', columns: [
     { key: 'setup', label: 'Setup', width: 46, align: 'center', help: 'Long: Trade and Trend both Bullish in the bottom third of the range. Short: both Bearish in the top third.',
@@ -135,10 +185,10 @@ const pacificTime = (value) => {
   return `${parts.month} ${parts.day} ${parts.hour}:${parts.minute} PT`;
 };
 
-function ContractRow({ row }) {
+function ContractRow({ row, month }) {
   return <tr data-contract={row.id} className={row.setup.side ? `is-${row.setup.side.toLowerCase()}` : undefined}>
     {CELLS.map((column, index) => {
-      const { text, tone = '', title, label } = column.read(row);
+      const { text, tone = '', title, label } = column.read(row, month);
       const Cell = index === 0 ? 'th' : 'td';
       return <Cell key={column.key} scope={index === 0 ? 'row' : undefined} title={title} aria-label={label} data-column={column.key}
         className={`is-${column.align || 'right'}${column.closes ? ' closes-group' : ''}${tone ? ` ${tone}` : ''}`}>{text}</Cell>;
@@ -147,7 +197,13 @@ function ContractRow({ row }) {
 }
 
 export default function FuturesSheet() {
-  const { board, failed } = useFuturesBoard(useSurfaceActivity());
+  // Months picked in place of the most-traded one, by contract; a row without one keeps following the volume.
+  const [picked, setPicked] = useState({});
+  const months = Object.values(picked).sort().join(',');
+  const { board, failed, months: answered } = useFuturesBoard(useSurfaceActivity(), months);
+  const pick = (row, symbol) => setPicked(({ [row.id]: _previous, ...others }) => (
+    symbol === row.activeContract ? others : { ...others, [row.id]: symbol }));
+  const isLoading = (row) => answered !== months && (picked[row.id] || row.activeContract) !== row.contract?.symbol;
   const [tab, setTab] = useState('all');
   const bodyRef = useRef(null);
   const groups = useMemo(() => (board?.groups || []).filter((group) => tab === 'all' || group.id === tab)
@@ -179,7 +235,7 @@ export default function FuturesSheet() {
           </thead>
           {groups.map((group) => <tbody key={group.id}>
             <tr className="futures-sheet__class"><th colSpan={CELLS.length} scope="rowgroup">{group.label}</th></tr>
-            {group.rows.map((row) => <ContractRow key={row.id} row={row} />)}
+            {group.rows.map((row) => <ContractRow key={row.id} row={row} month={{ pick, loading: isLoading(row) }} />)}
           </tbody>)}
         </table>
       </div>}

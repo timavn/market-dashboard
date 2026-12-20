@@ -27,7 +27,10 @@ function createMarketDailyReferenceStore({ referencePath = DEFAULT_REFERENCE_PAT
         const temporary = `${referencePath}.${process.pid}.${threadId}.tmp`;
         fs.writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, snapshot: verified }), { mode: 0o600 });
         fs.renameSync(temporary, referencePath);
-      } catch { /* An unwritable reference store must not hide verified data. */ }
+      } catch (error) {
+        // An unwritable reference store must not hide verified data.
+        console.warn(`[market-daily-reference] snapshot not saved: ${error.message}`);
+      }
     },
   };
 }

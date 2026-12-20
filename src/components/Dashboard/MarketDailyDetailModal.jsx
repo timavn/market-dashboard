@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useState } from 'react';
 import useMarketCardNote from '../../hooks/useMarketCardNote';
 import { createPortal } from 'react-dom';
 import { buildMarketDailyDetail, formatMarketDailyTime } from '../../utils/marketDailyNarrative';
@@ -136,23 +136,34 @@ export const getMarketDailyExpansionPosition = anchor => {
   return { left, top, width, height, maxHeight: height };
 };
 
+const POSITION_KEYS = ['left', 'top', 'width', 'height', 'maxHeight'];
+
 export default function MarketDailyDetailModal({ id, section, snapshot, rotationSnapshot, macroSnapshot, anchor }) {
-  const detail = buildMarketDailyDetail(section, snapshot, rotationSnapshot, Date.now(), macroSnapshot);
+  // Rebuilt when a reading changes, or the minute does (ages are judged against the clock); not on every render.
+  const minute = Math.floor(Date.now() / 60_000);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const detail = useMemo(() => buildMarketDailyDetail(section, snapshot, rotationSnapshot, Date.now(), macroSnapshot), [section, snapshot, rotationSnapshot, macroSnapshot, minute]);
   const title = detailHeading(detail);
   const subtitle = detailSubtitle(detail);
   const titleId = useId();
   const [position, setPosition] = useState(() => getMarketDailyExpansionPosition(anchor));
 
   useLayoutEffect(() => {
-    const reposition = () => setPosition(getMarketDailyExpansionPosition(anchor));
+    // The same place is the same state: a scroll that moves nothing renders nothing.
+    const reposition = () => setPosition(current => {
+      const next = getMarketDailyExpansionPosition(anchor);
+      return current && next && POSITION_KEYS.every(key => current[key] === next[key]) ? current : next;
+    });
+    // Only a scroller that holds the card can move it; a window scrolling its own list cannot.
+    const onScroll = event => { if (!anchor || event.target === document || event.target?.contains?.(anchor)) reposition(); };
     reposition();
     window.addEventListener('resize', reposition);
-    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('scroll', onScroll, true);
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(reposition) : null;
     if (anchor) observer?.observe(anchor);
     return () => {
       window.removeEventListener('resize', reposition);
-      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('scroll', onScroll, true);
       observer?.disconnect();
     };
   }, [anchor]);

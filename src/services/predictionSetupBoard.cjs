@@ -850,6 +850,8 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       const ticketFor = (row, event) => {
         const markets = marketsByEvent.get(event);
         if (!markets) return { event, lines: [], reason: 'Kalshi lines unavailable' };
+        // Unread positions are not an empty book: a ticket sized as if nothing were held would be kept as the day's record.
+        if (loadKalshiPositions && !positions) return { event, lines: [], reason: 'Kalshi positions unavailable' };
         const rangePrice = (row.rangePrice || row.price)?.value;
         const closes = markets.find((market) => market.close_time)?.close_time || null;
         const room = ticketRoom(roll, { marketId: row.id, day: settleDay(closes), side: row.sizing.side });
@@ -891,4 +893,4 @@ const extraCboeSeries = () => UNIVERSE.markets.map((market) => market.volatility
 module.exports = { contractRoll, rollContracts, gdpEventQuarter, gdpForecasts, readGdpOutlook, allTimeHighSymbols, alphaCodeBreaks, volumeSymbols, zScoreSymbols, buildSetupBoard, extraCboeSeries, createSetupBoardLoader, emailPublishedAt, evaluateSetup, eventSortKey, selectEvents, selectWeeklyEvent,
   priceSymbols, seriesNames, tradeTickers,
   // Shared with the Options Review board (src/services/optionsReviewBoard.cjs).
-  riskRangeReading, tickReading, tradeReading, volumeReading };
+  riskRangeReading, tickReading, tradeReading, volumeReading, rangeHistory, structureReading, STRUCTURE_SESSIONS };

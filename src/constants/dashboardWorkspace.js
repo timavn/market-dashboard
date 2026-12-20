@@ -22,6 +22,7 @@ export const PERSISTED_SIDEBAR_PANELS = new Set([
   'performance',
   'records',
   'futures',
+  'tree',
   'portfolio',
   'exposureLab',
   'tldr',

@@ -204,7 +204,8 @@ const {
   toQuoteInstrument,
   buildQuoteMetadata,
   buildPeriodReturnsMetadata,
-  isDisplayableQuoteRow,
+  parseMultiRegionQuotesQuery,
+  splitQuoteRows,
 } = require('./src/services/providers/multiRegionQuoteIntegrity.cjs');
 const { changeFromPrevious, latestObservationChange } = require('./src/services/providers/observationChange.cjs');
 const {
@@ -1323,7 +1324,7 @@ const predictionBoardInputs = {
   loadKalshiBalance: () => require('./src/services/kalshiClient').kalshiFetch('/portfolio/balance'),
   // Open positions for the line monitor's held lines and Kalshi book. Read-only.
   loadKalshiPositions: () => require('./src/services/kalshiClient')
-    .kalshiFetch('/portfolio/positions', { count_filter: 'position', limit: 1000 }),
+    .loadKalshiPositions({ count_filter: 'position', limit: 1000 }),
   // One line's full order book, so the line monitor can price a bet at what it would actually fill at. Read-only.
   // The Kalshi roll's high, for the bankroll limits that halve in a drawdown. Local and untracked.
   rollHighFile: path.join(__dirname, 'data', 'prediction-bankroll', 'roll-high.json'),
@@ -1433,10 +1434,13 @@ app.get('/api/options-review/board', async (req, res) => {
     res.status(503).json({ error: 'Options board unavailable' });
   }
 });
-// Futures window: one row per contract, each on its most-traded delivery month, beside the same Hedgeye readings the
+// The Tree window's fallback volatility for a held option with no price of its own (nights, weekends).
+app.get('/api/options/implied-volatility', require('./src/services/optionImpliedVolatility.cjs').createImpliedVolatilityHandler());
+// Futures window: one row per contract, each on its most-traded delivery month or the one picked, beside the same Hedgeye readings the
 // Predictive Markets board uses. Prices are Yahoo's exchange-delayed quotes. Read-only.
 const loadIbkrFuturesHistory = require('./src/services/providers/ibkrFuturesHistory.cjs').createIbkrFuturesHistory({ request: sidecarRequest });
-const loadFuturesBoard = require('./src/services/futuresBoard.cjs').createFuturesBoardLoader({
+const { createFuturesBoardHandler, createFuturesBoardLoader } = require('./src/services/futuresBoard.cjs');
+const loadFuturesBoard = createFuturesBoardLoader({
   ...predictionBoardInputs,
   loadContractQuotes: (symbols) => require('./src/services/providers/yahooSparkQuotes.cjs').fetchYahooSparkQuotes({ symbols, httpClient: axios }),
   // Enough sessions for a six-month change; the loader keeps its own hourly cache. Crypto and Micro natural gas read
@@ -1444,17 +1448,7 @@ const loadFuturesBoard = require('./src/services/futuresBoard.cjs').createFuture
   loadHistory: (symbol, contract) => (contract.history === 'ibkr' ? loadIbkrFuturesHistory(symbol) : fetchYahooAdjustedHistoryData({ symbol, httpClient: axios, period1: String(Math.floor(Date.now() / 1000) - 250 * 86400) })),
   loadCftc: () => queryLatestSnapshotsByType('cftc-positioning', { limit: 1 }).then((rows) => rows[0] || null),
 });
-// One read at a time: a second window asking while a board loads shares it.
-let futuresBoardLoading = null;
-app.get('/api/futures/board', async (req, res) => {
-  try {
-    futuresBoardLoading ||= loadFuturesBoard({ now: new Date() }).finally(() => { futuresBoardLoading = null; });
-    res.json(await futuresBoardLoading);
-  } catch (error) {
-    console.error('[futures-board]', error.message);
-    res.status(503).json({ error: 'Futures board unavailable' });
-  }
-});
+app.get('/api/futures/board', createFuturesBoardHandler(loadFuturesBoard));
 // The market day's Alpha Code lines with live prices, for the Analyst's line watch. The
 // levels are re-read every few minutes as the morning's products arrive; prices on every call.
 const ALPHA_CODE_LEVELS_MS = 5 * 60_000;
@@ -1647,8 +1641,11 @@ const predictionContractSnapshots = require('./src/services/predictionContractSn
     .paginateKalshi('/portfolio/fills', { ...(floor ? { min_ts: floor } : {}), limit: 200 }, 'fills', 100),
   loadBoard: ({ now }) => loadPredictionSetupBoard({ now }),
   marketDateFor: (now) => defaultResearchMarketDate(now) });
+// The paper tickets are scored on the same timer, so no board request waits on Kalshi's settled markets.
 const runPredictionSnapshots = () => predictionContractSnapshots.tick()
-  .catch((error) => console.error('[prediction-snapshots]', error.message));
+  .catch((error) => console.error('[prediction-snapshots]', error.message))
+  .then(() => predictionPaperLedger.settle())
+  .catch((error) => console.error('[prediction-paper-ledger] settle', error.message));
 setTimeout(() => {
   runPredictionSnapshots();
   setInterval(runPredictionSnapshots, 5 * 60_000).unref();
@@ -1770,7 +1767,7 @@ app.get('/api/prediction-markets/setup-board', async (req, res) => {
       // The day's opening contract snapshots, written in the background; a fault never costs the board.
       predictionContractSnapshots.recordBoard(board).catch((error) => console.error('[prediction-snapshots] open', error.message));
       // Paper record of the sized tickets; a ledger fault never costs the board.
-      board.paper = await predictionPaperLedger.record(board).then(() => predictionPaperLedger.settle())
+      board.paper = await predictionPaperLedger.record(board)
         .then(() => predictionPaperLedger.summary()).then(({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }) =>
           ({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }))
         .catch((error) => { console.error('[prediction-paper-ledger]', error.message); return null; });
@@ -7460,11 +7457,12 @@ async function buildRatesPayload(region, opts) {
       }
     }
 
-    const displayableRows = rows.filter(isDisplayableQuoteRow);
+    const { displayable: displayableRows, historyOnly } = splitQuoteRows(rows);
     out[tabKey] = marketQuoteReferenceStore.reconcileRows({
       mode: opts.wantPeriodReturns ? 'periods' : 'current',
       scope: `rates.${tabKey}`,
       incomingRows: displayableRows,
+      historyRows: historyOnly,
       expectedSymbols: [
         ...(tab.indices || []).map((index) => index.symbol),
         ...(tab.derived || []).map((index) => index.symbol),
@@ -7498,12 +7496,7 @@ app.get('/api/multi-region-quotes', async (req, res) => {
   const startTime = Date.now();
   if (ibkrStreamBridge.STREAM_ENABLED) overviewStreamSubscription.touch();
   try {
-    const { regions, includeSparklines = 'true', includePeriodReturns = 'false' } = req.query;
-    const requestedRegions = regions ? regions.split(',') : Object.keys(MARKET_REGIONS);
-    const wantPeriodReturns =
-      includePeriodReturns === 'true' || includePeriodReturns === true || includePeriodReturns === '1';
-    const wantSparklines = includeSparklines === 'true';
-    const requestKey = `GET /api/multi-region-quotes?regions=${requestedRegions.join(',')}&includeSparklines=${wantSparklines}&includePeriodReturns=${wantPeriodReturns}`;
+    const { requestedRegions, wantPeriodReturns, wantSparklines, requestKey } = parseMultiRegionQuotesQuery(req.query, Object.keys(MARKET_REGIONS));
 
     const results = await runInFlight(requestKey, async () => {
       const payload = {};
@@ -7531,11 +7524,12 @@ app.get('/api/multi-region-quotes', async (req, res) => {
         }
 
         const quotes = await Promise.all(region.indices.map((index) => buildQuoteRow(index, opts)));
-        const displayableQuotes = quotes.filter(isDisplayableQuoteRow);
+        const { displayable: displayableQuotes, historyOnly } = splitQuoteRows(quotes);
         payload[regionKey] = marketQuoteReferenceStore.reconcileRows({
           mode: wantPeriodReturns ? 'periods' : 'current',
           scope: regionKey,
           incomingRows: displayableQuotes,
+          historyRows: historyOnly,
           expectedSymbols: region.indices.map((index) => index.symbol),
           retentionReason: `${regionKey}_provider_refresh_unavailable`,
         });

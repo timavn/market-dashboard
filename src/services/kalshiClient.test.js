@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-const { kalshiFetch, parseUrl } = require('./kalshiClient');
+const { kalshiFetch, loadKalshiPositions, parseUrl } = require('./kalshiClient');
 
 describe('Kalshi client query serialization', () => {
   test('serializes orderbook ticker arrays as repeated query parameters', () => {
@@ -82,5 +82,34 @@ describe('Kalshi client request timeout', () => {
     const offline = new TypeError('fetch failed');
     global.fetch = jest.fn(async () => { throw offline; });
     await expect(kalshiFetch('/events')).rejects.toBe(offline);
+  });
+});
+
+describe('Kalshi positions', () => {
+  const page = (tickers, cursor) => ({ market_positions: tickers.map((ticker) => ({ ticker })), event_positions: [{ event_ticker: tickers[0] }], cursor });
+
+  test('every page is read and joined into one book', async () => {
+    const asked = [];
+    const fetchPage = async (path, query) => { asked.push([path, query.cursor || null, query.count_filter, query.limit]); return query.cursor ? page(['C'], '') : page(['A', 'B'], 'next'); };
+    const book = await loadKalshiPositions({ count_filter: 'position', limit: 1000 }, { fetchPage, pauseMs: 0 });
+    expect(asked).toEqual([['/portfolio/positions', null, 'position', 1000], ['/portfolio/positions', 'next', 'position', 1000]]);
+    expect(book.market_positions.map((item) => item.ticker)).toEqual(['A', 'B', 'C']);
+    expect(book.event_positions).toHaveLength(2);
+  });
+
+  test('a failed or endless page fails the whole read, never part of a book', async () => {
+    const failing = async (path, query) => { if (query.cursor) throw new Error('down'); return page(['A'], 'next'); };
+    await expect(loadKalshiPositions({}, { fetchPage: failing, pauseMs: 0 })).rejects.toThrow('down');
+    await expect(loadKalshiPositions({}, { fetchPage: async () => page(['A'], 'again'), pauseMs: 0, maxPages: 3 }))
+      .rejects.toMatchObject({ code: 'KALSHI_POSITIONS_INCOMPLETE' });
+  });
+
+  test('a request is always a read, whatever a caller passes', async () => {
+    const original = global.fetch;
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    try {
+      await kalshiFetch('/portfolio/orders', {}, { method: 'POST' });
+      expect(global.fetch.mock.calls[0][1].method).toBe('GET');
+    } finally { global.fetch = original; }
   });
 });

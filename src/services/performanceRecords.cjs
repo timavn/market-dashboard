@@ -8,6 +8,9 @@ const finite = (value) => (value === null || value === undefined || value === ''
 const round = (value, digits = 2) => (value === null ? null : Math.round(value * 10 ** digits) / 10 ** digits);
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 
+// A new account is funded within its first few stored days.
+const FUNDING_DAYS = 5;
+
 const etDay = (iso) => {
   const time = Date.parse(iso || '');
   return Number.isFinite(time) ? new Date(time).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null;
@@ -34,8 +37,10 @@ function accountPerformance({ nav = [], flows = [], asOf = null } = {}) {
   // An account counts from the day it was funded. Its first days (empty, or a few dollars of promotion) end where its
   // value jumps twentyfold, which only a transfer can do: positions moved in carry no deposit line to net out.
   let dates = [...byDay.keys()].sort();
+  // Only the account's opening days can be that: once it holds real money, a bad low reading or a withdrawal followed
+  // by a deposit is the same jump, and must not drop the history before it.
   const fundedAt = dates.reduce((start, date, index) => (
-    index > 0 && byDay.get(dates[index - 1]) < 0.05 * byDay.get(date) ? index : start), 0);
+    index > 0 && index <= FUNDING_DAYS && dates.slice(0, index).every((earlier) => byDay.get(earlier) < 0.05 * byDay.get(date)) ? index : start), 0);
   dates = dates.slice(fundedAt);
   const days = [];
   for (let index = 0; index < dates.length; index += 1) {
@@ -58,8 +63,14 @@ function accountPerformance({ nav = [], flows = [], asOf = null } = {}) {
     return { label, returnPct: (growth - 1) * 100, pnl: sum(span.map((day) => day.pnl)), from: span[0].date, partial: from < dates[0] };
   };
   const shift = (date, { days: dayCount = 0, months = 0, years = 0 }) => {
+    // A month back from the 31st is the last day of the shorter month (Dec 31 → Nov 30), never the 1st of this one:
+    // rolling over dropped the first days of the window, so 1M covered less than MTD.
     const moved = new Date(`${date}T12:00:00Z`);
-    moved.setUTCFullYear(moved.getUTCFullYear() - years, moved.getUTCMonth() - months, moved.getUTCDate() - dayCount);
+    const day = moved.getUTCDate();
+    moved.setUTCDate(1);
+    moved.setUTCFullYear(moved.getUTCFullYear() - years, moved.getUTCMonth() - months);
+    const monthEnd = new Date(Date.UTC(moved.getUTCFullYear(), moved.getUTCMonth() + 1, 0)).getUTCDate();
+    moved.setUTCDate(Math.min(day, monthEnd) - dayCount);
     return moved.toISOString().slice(0, 10);
   };
   const prior = days.length > 1 ? days.at(-2).date : last;
@@ -71,6 +82,9 @@ function accountPerformance({ nav = [], flows = [], asOf = null } = {}) {
     period('3M', shift(last, { months: 3 })),
     period('YTD', `${Number(last.slice(0, 4)) - 1}-12-31`),
     period('1Y', shift(last, { years: 1 })),
+    // Everything stored. While the account is younger than a window, that window already is this one and the two
+    // show as one tile; after a year of history this is the only tile that still reaches the funding day.
+    period('All', '0000-00-00'),
   ];
   const values = days.map((day) => day.value);
   let peak = -Infinity;

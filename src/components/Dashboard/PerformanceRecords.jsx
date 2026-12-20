@@ -353,12 +353,13 @@ function useBenchmarkChoice() {
   return [key, choose];
 }
 
-// The account reply carries the default benchmark; any other is fetched once per start date and kept.
+// The account reply carries the default benchmark; any other is fetched once for each stored day and kept, so a new
+// statement day brings its close. A failed read is never kept: the next day or the next opening asks again.
 const benchmarkCache = new Map();
 function useBenchmark(data, key) {
   const from = data?.curve?.[0]?.date;
   const given = data?.benchmark?.key === key ? data.benchmark : null;
-  const cacheKey = `${key}|${from}`;
+  const cacheKey = `${key}|${from}|${data?.curve?.at(-1)?.date || ''}`;
   const [, setLoaded] = useState(0);
   useEffect(() => {
     if (given || !from || benchmarkCache.has(cacheKey)) return undefined;
@@ -372,15 +373,15 @@ function useBenchmark(data, key) {
 }
 
 /** The benchmark's five-minute closes, fetched only when the window has intraday readings to set them against. */
-function useBenchmarkIntraday(key, from, wanted) {
-  const cacheKey = `intraday|${key}|${from}`;
+function useBenchmarkIntraday(key, from, wanted, through = '') {
+  const cacheKey = `intraday|${key}|${from}|${through}`;
   const [, setLoaded] = useState(0);
   useEffect(() => {
     if (!wanted || !from || benchmarkCache.has(cacheKey)) return undefined;
     let live = true;
     fetch(`/api/performance-benchmark/${encodeURIComponent(key)}/intraday?from=${from}`, { headers: { Accept: 'application/json' } })
       .then((response) => (response.ok ? response.json() : null)).catch(() => null)
-      .then((series) => { benchmarkCache.set(cacheKey, series); if (live) setLoaded((count) => count + 1); });
+      .then((series) => { if (series) benchmarkCache.set(cacheKey, series); if (live) setLoaded((count) => count + 1); });
     return () => { live = false; };
   }, [wanted, from, key, cacheKey]);
   return wanted ? benchmarkCache.get(cacheKey) || null : null;
@@ -401,7 +402,7 @@ function AccountPerformance({ data }) {
   const benchmark = useBenchmark(data, benchmarkKey);
   const intradayFrom = days[baseIndex]?.date;
   const hasIntraday = days.slice(baseIndex + 1).some((day) => (data.intraday?.[day.date] || []).length >= 2) && days.length - baseIndex - 1 <= 23;
-  const benchmarkIntraday = useBenchmarkIntraday(benchmarkKey, intradayFrom, hasIntraday);
+  const benchmarkIntraday = useBenchmarkIntraday(benchmarkKey, intradayFrom, hasIntraday, days.at(-1)?.date);
   const win = useMemo(() => windowPerformance(days, baseIndex, { benchmark, riskFree: data.riskFree }),
     [days, baseIndex, benchmark, data.riskFree]);
   if (!data.available) {

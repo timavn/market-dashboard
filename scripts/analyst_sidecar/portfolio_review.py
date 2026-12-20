@@ -992,7 +992,7 @@ def extract_market_fields(excerpts: Iterable[dict[str, Any]]) -> dict[str, Any]:
     for field, pattern in MARKET_FIELD_PATTERNS.items():
         selected = None
         for row in excerpts:
-            text = str((row or {}).get("excerpt") or "")
+            text = str((row or {}).get("text") or (row or {}).get("excerpt") or "")
             match = re.search(pattern, text, re.I)
             if match:
                 selected = {
@@ -1009,7 +1009,7 @@ def build_macro_topics(exact_documents: dict[str, Any]) -> dict[str, Any]:
     products = exact_documents.get("products") if isinstance(exact_documents, dict) else []
     products = products if isinstance(products, list) else []
     text_by_product = {
-        str(row.get("product")): "\n".join(str(item.get("excerpt") or "") for item in row.get("excerpts") or [])
+        str(row.get("product")): "\n".join(str(item.get("text") or item.get("excerpt") or "") for item in row.get("excerpts") or [])
         for row in products if isinstance(row, dict)
     }
     topic_terms = {
@@ -1033,7 +1033,8 @@ def build_macro_topics(exact_documents: dict[str, Any]) -> dict[str, Any]:
                 matches.append({
                     "product": row.get("product"),
                     "publicationDate": row.get("publicationDate"),
-                    "excerpts": row.get("excerpts") or [],
+                    # The matched sources are listed by their bounded excerpts; the full text stays with the documents.
+                    "excerpts": [{key: value for key, value in item.items() if key != "text"} for item in row.get("excerpts") or []],
                 })
         output.append({
             "topic": topic,

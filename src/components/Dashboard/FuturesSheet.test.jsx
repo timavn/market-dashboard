@@ -1,18 +1,22 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FuturesSheet, { formatContractPrice, formatRangeLevel } from './FuturesSheet';
 
 const AT = '2026-12-18T14:50:00.000Z';
 const empty = { contract: null, price: null, changes: { day: null, d15: null, m1: null, m3: null, m6: null }, published: null, tick: null, trade: null,
-  trend: null, range: null, rangePrice: null, position: null, setup: { side: null, reason: null },
+  trend: null, range: null, structure: null, rangePrice: null, position: null, setup: { side: null, reason: null },
   volatility: { atr: null, atrPct: null, realized: null, implied: null }, perContract: { point: 50, notional: null, atr: null }, volume: null, next: null, positioning: null };
 const board = () => ({ version: 1, groups: [{ id: 'rates', label: 'Rates', tab: 'Rates' }, { id: 'energy', label: 'Energy', tab: 'Energy' }], positioningDate: '2026-12-14',
   sourceStatus: { contractQuotes: 'ready', riskRanges: 'ready' }, rows: [
     { ...empty, id: 'ZN', group: 'rates', name: '10Y Treasury', format: { thirtySeconds: 2 }, contract: { symbol: 'ZNH27.CBT', month: 'Mar 27' }, price: { value: 106.15625, asOf: AT },
       changes: { day: -0.09, d15: 0.35, m1: 0, m3: 0.49, m6: -2.92 }, published: { label: '10Y yield', inverse: true },
       tick: { direction: 'NEUTRAL', ticker: 'UST', date: '2026-12-16' }, trade: { direction: 'BEARISH', date: '2026-12-08', source: 'Macro Show' }, trend: { direction: 'BEARISH', date: '2026-12-18', source: 'Risk Ranges' },
-      range: { low: 4.78, high: 5.02, date: '2026-12-18' }, rangePrice: { value: 4.99 }, position: 0.875, setup: { side: 'LONG', reason: null },
+      range: { low: 4.78, high: 5.02, date: '2026-12-18' },
+      structure: { unit: 'bp', high: { steps: '=++', direction: 1, run: 2 }, low: { steps: '+--', direction: -1, run: 2 }, sessions: [
+        { date: '2026-12-15', low: 4.79, high: 4.98, width: 19 }, { date: '2026-12-16', low: 4.8, high: 4.98, width: 18 },
+        { date: '2026-12-17', low: 4.79, high: 5, width: 21 }, { date: '2026-12-18', low: 4.78, high: 5.02, width: 24 }] },
+      rangePrice: { value: 4.99 }, position: 0.875, setup: { side: 'LONG', reason: null },
       volatility: { atr: 0.56, atrPct: 0.53, realized: 5.7, implied: null }, perContract: { point: 1000, notional: 106156, atr: 560 }, volume: 520483,
       next: { symbol: 'ZNM27.CBT', month: 'Jun 27', pct: -0.014 }, positioning: { net: -648385, weekChange: 171747, zScore1Y: 2.4, reportDate: '2026-12-14', cohort: 'Non-commercial' } },
     { ...empty, id: 'CL', group: 'energy', name: 'WTI crude', format: { digits: 2 }, setup: { side: null, reason: 'Above range' } }] });
@@ -47,7 +51,18 @@ test('a row shows its month, unsigned moves, signals as published and the setup 
   expect(cell('ZN', 'trade')).toHaveAttribute('title', 'Trade: Bearish · Macro Show · 2026-12-08');
   expect(cell('ZN', 'setup')).toHaveTextContent('Long');
   expect(cell('ZN', 'name').closest('tr')).toHaveClass('is-long');
-  expect(within(cell('ZN', 'position')).getByRole('img')).toHaveTextContent('88%');
+  expect(cell('ZN', 'highs')).toHaveTextContent('HH 2');
+  expect(cell('ZN', 'highs').querySelectorAll('i.is-higher')).toHaveLength(2);
+  expect(cell('ZN', 'highs').querySelectorAll('i')).toHaveLength(3);
+  expect(cell('ZN', 'lows')).toHaveTextContent('LL 2');
+  expect(cell('ZN', 'lows')).toHaveAttribute('title', 'Dec 15 4.79 · Dec 16 4.80 · Dec 17 4.79 · Dec 18 4.78');
+  // Width is bars only: the narrowest session is the shortest, the widest (today) the tallest.
+  expect(cell('ZN', 'width').textContent).toBe('');
+  expect([...cell('ZN', 'width').querySelectorAll('i')].map((bar) => bar.style.height)).toEqual(['33%', '20%', '60%', '100%']);
+  // Green is wider than the session before, red narrower; the first session has none to compare.
+  expect([...cell('ZN', 'width').querySelectorAll('i')].map((bar) => bar.className)).toEqual(['', 'is-lower', 'is-higher', 'is-higher']);
+  expect(cell('ZN', 'width')).toHaveAttribute('title', 'Dec 15 19 bp · Dec 16 18 bp · Dec 17 21 bp · Dec 18 24 bp');
+  expect(document.querySelector('[data-column="position"]')).toBeNull();
   expect(cell('ZN', 'atr2')).toHaveTextContent('1,120');
   expect(cell('ZN', 'next')).toHaveTextContent('-0.01%');
   expect(cell('ZN', 'next')).not.toHaveClass('is-negative');
@@ -60,10 +75,47 @@ test('a row shows its month, unsigned moves, signals as published and the setup 
 test('a reading nobody publishes is a dash, never a neutral arrow or a zero', async () => {
   render(<FuturesSheet />);
   await screen.findByText('WTI crude');
-  for (const column of ['month', 'last', 'day', 'm6', 'published', 'tick', 'trade', 'trend', 'low', 'high', 'position', 'setup', 'atrPct', 'realized', 'implied', 'notional', 'atr', 'atr2', 'volume', 'next', 'net', 'week', 'z']) {
+  for (const column of ['month', 'last', 'day', 'm6', 'published', 'tick', 'trade', 'trend', 'low', 'high', 'highs', 'lows', 'width', 'setup', 'atrPct', 'realized', 'implied', 'notional', 'atr', 'atr2', 'volume', 'next', 'net', 'week', 'z']) {
     expect(cell('CL', column).textContent).toBe('–');
   }
   expect(cell('CL', 'setup')).toHaveAttribute('title', 'Above range');
+});
+
+test('clicking a month lists the others, and picking one fills the row with that month', async () => {
+  const sheet = (symbol, month, value) => {
+    const body = board();
+    Object.assign(body.rows[0], { contract: { symbol, month }, activeContract: 'ZNH27.CBT', price: { value, asOf: AT },
+      months: [{ symbol: 'ZNH27.CBT', month: 'Mar 27' }, { symbol: 'ZNM27.CBT', month: 'Jun 27' }] });
+    return body;
+  };
+  let answer;
+  global.fetch.mockImplementation((url) => (url.includes('months=') ? new Promise((resolve) => {
+    answer = () => resolve({ ok: true, status: 200, json: async () => sheet('ZNM27.CBT', 'Jun 27', 107) });
+  }) : reply(sheet('ZNH27.CBT', 'Mar 27', 106.15625))));
+  render(<FuturesSheet />);
+  const month = await screen.findByRole('combobox', { name: '10Y Treasury month' });
+  expect(month).toHaveTextContent('Mar 27');
+  expect(cell('ZN', 'month')).not.toHaveClass('is-picked');
+  fireEvent.click(month);
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Mar 27 · most volume', 'Jun 27']);
+  fireEvent.click(screen.getByRole('option', { name: 'Jun 27' }));
+  await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith('/api/futures/board?months=ZNM27.CBT', expect.anything()));
+  // Until that month arrives the cell is loading, so March's figures never stand under June.
+  expect(screen.getByRole('status', { name: 'Loading month' })).toBeInTheDocument();
+  expect(cell('ZN', 'last')).toHaveTextContent("106'05.0");
+  await act(async () => { answer(); });
+  expect(cell('ZN', 'month')).toHaveTextContent('Jun 27');
+  expect(cell('ZN', 'month')).toHaveClass('is-picked');
+  expect(cell('ZN', 'last')).toHaveTextContent("107'00.0");
+  expect(screen.queryByRole('status', { name: 'Loading month' })).not.toBeInTheDocument();
+  // Picking the most-traded month goes back to following the volume.
+  fireEvent.click(month);
+  fireEvent.click(screen.getByRole('option', { name: 'Mar 27 · most volume' }));
+  await screen.findByText("106'05.0");
+  expect(global.fetch).toHaveBeenLastCalledWith('/api/futures/board', expect.anything());
+  expect(cell('ZN', 'month')).not.toHaveClass('is-picked');
+  // A contract with nothing else trading is plain text.
+  expect(cell('CL', 'month').querySelector('button')).toBeNull();
 });
 
 test('a micro worth a tenth of a coin shows that, not zero', async () => {

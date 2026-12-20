@@ -9,6 +9,7 @@ const {
   FEED_TABLES,
   FEED_LOOKBACK_DAYS,
   FEED_SCAN_PAGE_LIMIT,
+  mapInOrder,
   buildPdfUploadPostParams,
   collectAnalystResearchPipelineCoverage,
   createAnalystRoutes,
@@ -890,4 +891,20 @@ test('conversation reads preserve the sidecar status and typed code for the brow
     assert.equal(response.status, outcome.status, id);
     assert.deepEqual(await response.json(), outcome.data, id);
   }
+});
+
+test('a feed page reads its stored objects a few at a time and returns them in order', async () => {
+  let running = 0;
+  let most = 0;
+  const results = await mapInOrder(Array.from({ length: 40 }, (_, index) => index), 8, async (item) => {
+    running += 1;
+    most = Math.max(most, running);
+    await new Promise((resolve) => setTimeout(resolve, item % 3));
+    running -= 1;
+    return item * 2;
+  });
+  assert.deepEqual(results, Array.from({ length: 40 }, (_, index) => index * 2));
+  assert.equal(most, 8);
+  assert.deepEqual(await mapInOrder([], 8, async () => 1), []);
+  await assert.rejects(mapInOrder([1, 2], 8, async () => { throw new Error('read failed'); }), /read failed/);
 });

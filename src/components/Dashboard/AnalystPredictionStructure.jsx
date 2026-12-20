@@ -39,7 +39,32 @@ const VOLUME_READING = { supports: ' (against the Trend: setup)', warns: ' (agai
 /** "Dec 4/4.84/5.12 · Dec 7/4.86/5.09": the sessions behind the ticks, oldest first. */
 const parseSessions = text => (text || '').split(' · ').map(item => item.split('/'))
   .filter(parts => parts.length === 3).map(([date, low, high]) => ({ date, low, high }));
-/** The highs' and the lows' run count, each with its sessions oldest to today. */
+const level = text => Number(String(text).replace(/,/g, ''));
+/** A session's range width: basis points on a yield (unit %), otherwise a percent of the range's midpoint. */
+const sessionWidth = ({ low, high }, unit) => {
+  const [bottom, top] = [level(low), level(high)];
+  if (!(top > bottom)) return null;
+  return unit === '%' ? Math.round((top - bottom) * 100) : ((top - bottom) / ((top + bottom) / 2)) * 100;
+};
+const widthText = (width, unit) => (unit === '%' ? `${width} bp` : `${width.toFixed(1)}%`);
+/** One bar under each tick, as tall as that session's range was wide against the others shown: green wider than the session before, red narrower. */
+function WidthBars({ sessions, unit }) {
+  const all = sessions.map(session => sessionWidth(session, unit));
+  const widths = all.slice(1);
+  if (!widths.length || widths.some(width => width === null)) return null;
+  const low = Math.min(...widths);
+  const spread = Math.max(...widths) - low;
+  const listed = sessions.slice(1).map((session, index) => `${session.date} ${widthText(widths[index], unit)}`).join(' · ');
+  return <span className="analyst-prediction-stack analyst-prediction-structure-leg">
+    <span className="analyst-prediction-structure-count" />
+    <span className="analyst-prediction-structure-widths" role="img" aria-label={`Range width, oldest to today: ${listed}`} title={listed}>
+      {widths.map((width, index) => <i key={index}
+        className={all[index] === null || width === all[index] ? undefined : width > all[index] ? 'is-higher' : 'is-lower'}
+        style={{ height: `${Math.round(30 + 70 * (spread > 0 ? (width - low) / spread : 0))}%` }} />)}
+    </span>
+  </span>;
+}
+/** The highs' and the lows' run count, each with its sessions oldest to today, then the width of each session's range. */
 function StructureRuns({ low, high, sessions, unit }) {
   const [open, setOpen] = useState(null);
   const legs = [['high', ...high], ['low', ...low]];
@@ -75,8 +100,10 @@ function StructureRuns({ low, high, sessions, unit }) {
   return <span className="analyst-prediction-structure-runs"
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null); }}>
     {rows}
+    <WidthBars sessions={sessions} unit={unit} />
     {session && <span role="tooltip" className="analyst-prediction-structure-note">
-      {`${session.date} · Low ${session.low}${unit} · High ${session.high}${unit}`}</span>}
+      {`${session.date} · Low ${session.low}${unit} · High ${session.high}${unit}${sessionWidth(session, unit) === null ? ''
+        : ` · Width ${widthText(sessionWidth(session, unit), unit)}`}`}</span>}
   </span>;
 }
 

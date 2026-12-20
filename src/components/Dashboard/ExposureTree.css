@@ -1,0 +1,72 @@
+/* The dock's Tree window: a top-down tree that scales its type so every branch fits without scrolling on a full-size screen. */
+.exposure-tree {
+  --tree-ink: #2e3640;
+  --tree-muted: #586573;
+  --tree-line: #94a3b8;
+  --tree-rule: #85909c;
+  --tree-long: var(--dashboard-positive, #059669);
+  --tree-short: var(--dashboard-negative, #dc2626);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #fff;
+  color: var(--tree-ink);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.exposure-tree :where(ul, li) { margin: 0; padding: 0; list-style: none; }
+.exposure-tree i { font-style: normal; }
+.exposure-tree b { font-weight: 700; }
+.exposure-tree :is(b, i).is-long { color: var(--tree-long); }
+.exposure-tree :is(b, i).is-short { color: var(--tree-short); }
+.exposure-tree b.is-zero { color: var(--tree-muted); font-weight: 400; }
+
+.exposure-tree__header { display: flex; align-items: center; gap: 10px; flex: 0 0 28px; padding: 0 8px; background: #f5f6f7; border-bottom: 1px solid var(--tree-rule); white-space: nowrap; }
+.exposure-tree__header h2 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.exposure-tree__missing { overflow: hidden; color: var(--tree-short); text-overflow: ellipsis; }
+.exposure-tree__key { display: flex; gap: 16px; margin-left: auto; color: var(--tree-muted); }
+.exposure-tree__empty { display: grid; flex: 1; place-items: center; color: var(--tree-muted); }
+
+.exposure-tree__body { container-type: size; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.exposure-tree__canvas { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; width: 100%; padding: 1em 0.8em; font-size: clamp(8px, min(calc((100cqw - 4px) / var(--width-em)), calc(100cqh / var(--height-em))), 14px); line-height: 1.35; }
+
+.exposure-tree__box { position: relative; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; width: 13.4em; height: 4.9em; margin: 0 auto; border: 1px solid var(--tree-line); background: #fff; text-align: center; }
+.exposure-tree__box.is-root { background: #eef2f7; }
+.exposure-tree__box strong { font-weight: 700; }
+.exposure-tree__box span { display: flex; justify-content: center; gap: 0.8em; }
+
+/* A level: each child draws its half of the rule that joins it to its siblings, and the stub down to its own box. */
+.exposure-tree__level { display: flex; align-self: stretch; position: relative; }
+.exposure-tree__canvas > .exposure-tree__level, .exposure-tree__branch > .exposure-tree__level { padding-top: 1em; }
+.exposure-tree__level::before { content: ''; position: absolute; top: 0; left: 50%; height: 1em; border-left: 1px solid var(--tree-line); }
+.exposure-tree__branch { position: relative; flex: 1 1 0; min-width: 0; padding-top: 1em; }
+.exposure-tree__branch::before { content: ''; position: absolute; top: 0; left: 0; right: 0; border-top: 1px solid var(--tree-line); }
+.exposure-tree__branch:first-child::before { left: 50%; }
+.exposure-tree__branch:last-child::before { right: 50%; }
+.exposure-tree__branch::after { content: ''; position: absolute; top: 0; left: 50%; height: 1em; border-left: 1px solid var(--tree-line); }
+
+/* Groups hang from a spine that starts under their asset class and stops at the last group. */
+.exposure-tree__columns { position: relative; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); padding-top: 1.6em; }
+.exposure-tree__columns.is-split::before { content: ''; position: absolute; top: 0; left: 50%; height: 0.8em; border-left: 1px solid var(--tree-line); }
+.exposure-tree__columns.is-split::after { content: ''; position: absolute; top: 0.8em; left: 1em; right: calc(100% / var(--columns) - 1em - 1px); border-top: 1px solid var(--tree-line); }
+.exposure-tree__groups { min-width: 0; padding: 0 0.6em 0 1em; }
+.exposure-tree__groups > li { position: relative; padding: 0 0 0.8em 0.9em; }
+.exposure-tree__groups > li::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; border-left: 1px solid var(--tree-line); }
+.exposure-tree__groups > li:first-child::before { top: -1.6em; }
+.is-split > .exposure-tree__groups > li:first-child::before { top: -0.8em; }
+.exposure-tree__groups > li:last-child::before { bottom: auto; height: 0.95em; }
+.exposure-tree__groups > li:first-child:last-child::before { height: 2.55em; }
+.is-split > .exposure-tree__groups > li:first-child:last-child::before { height: 1.75em; }
+.exposure-tree__groups > li::after { content: ''; position: absolute; top: 0.95em; left: 0; width: 0.9em; border-top: 1px solid var(--tree-line); }
+
+.exposure-tree :is(.exposure-tree__group, .exposure-tree__line) { display: flex; align-items: center; justify-content: space-between; gap: 0.4em; box-sizing: border-box; height: 1.9em; padding: 0 0.55em; border: 1px solid #c5ccd3; white-space: nowrap; }
+.exposure-tree__group { background: #f1f5f9; }
+.exposure-tree :is(.exposure-tree__group, .exposure-tree__line) > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.exposure-tree__groups > li > ul { padding-left: 0.8em; }
+.exposure-tree .exposure-tree__line { margin-top: -1px; height: calc(1.9em + 1px); }
+.exposure-tree__line.is-empty { color: var(--tree-muted); }
+.exposure-tree .exposure-tree__line.is-long { border-color: color-mix(in srgb, var(--tree-long) 60%, white); background: color-mix(in srgb, var(--tree-long) var(--tint), white); }
+.exposure-tree .exposure-tree__line.is-short { border-color: color-mix(in srgb, var(--tree-short) 60%, white); background: color-mix(in srgb, var(--tree-short) var(--tint), white); }

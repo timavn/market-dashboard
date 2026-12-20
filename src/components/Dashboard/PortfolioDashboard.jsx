@@ -42,6 +42,7 @@ import DashboardPerformancePanel from './workspace/DashboardPerformancePanel';
 import DashboardPortfolioPanel from './workspace/DashboardPortfolioPanel';
 import DashboardRecordsPanel from './workspace/DashboardRecordsPanel';
 import DashboardFuturesPanel from './workspace/DashboardFuturesPanel';
+import DashboardTreePanel from './workspace/DashboardTreePanel';
 import DashboardExposurePanel from './workspace/DashboardExposurePanel';
 import DashboardAnalystPanel from './workspace/DashboardAnalystPanel';
 import DashboardSignalStrengthPanel from './workspace/DashboardSignalStrengthPanel';
@@ -63,6 +64,7 @@ const loadWorkflowStatusModule = () => import('./WorkflowStatus');
 const loadPerformanceTrackingModule = () => import('./PerformanceTracking');
 const loadPerformanceRecordsModule = () => import('./PerformanceRecords');
 const loadFuturesSheetModule = () => import('./FuturesSheet');
+const loadExposureTreeModule = () => import('./ExposureTree');
 const loadPortfolioBreakdownModule = () => import('./PortfolioBreakdown');
 const loadExposureLabModule = () => import('./PcaRiskWorkspace');
 const loadSignalStrengthModule = () => import('./SignalStrengthPanel');
@@ -79,6 +81,7 @@ const WorkflowStatus = lazy(loadWorkflowStatusModule);
 const PerformanceTracking = lazy(loadPerformanceTrackingModule);
 const PerformanceRecords = lazy(loadPerformanceRecordsModule);
 const FuturesSheet = lazy(loadFuturesSheetModule);
+const ExposureTree = lazy(loadExposureTreeModule);
 const PortfolioBreakdown = lazy(loadPortfolioBreakdownModule);
 const PcaRiskWorkspace = lazy(loadExposureLabModule);
 const SignalStrengthPanel = lazy(loadSignalStrengthModule);
@@ -95,6 +98,7 @@ const DASHBOARD_LAZY_WARMUPS = Object.freeze([
   Object.freeze({ key: 'chunk:performance', run: loadPerformanceTrackingModule }),
   Object.freeze({ key: 'chunk:portfolio', run: loadPortfolioBreakdownModule }),
   Object.freeze({ key: 'chunk:futures', run: loadFuturesSheetModule }),
+  Object.freeze({ key: 'chunk:tree', run: loadExposureTreeModule }),
   Object.freeze({ key: 'chunk:exposure-lab', run: loadExposureLabModule }),
   Object.freeze({ key: 'chunk:signal-strength', run: loadSignalStrengthModule }),
   Object.freeze({ key: 'chunk:etf-pro', run: loadEtfProModule }),
@@ -115,6 +119,7 @@ const PANEL_WARMUP_TASK_KEYS = Object.freeze({
   performance: Object.freeze(['chunk:performance']),
   portfolio: Object.freeze(['chunk:portfolio']),
   futures: Object.freeze(['chunk:futures']),
+  tree: Object.freeze(['chunk:tree']),
   exposureLab: Object.freeze(['chunk:exposure-lab']),
   ss: Object.freeze(['chunk:signal-strength']),
   etfPro: Object.freeze(['chunk:etf-pro', 'resource:etf-pro']),
@@ -240,6 +245,8 @@ const PortfolioDashboard = ({
     setShowExposureLab,
     showFutures,
     setShowFutures,
+    showTree,
+    setShowTree,
     recordsView,
     setRecordsView,
     sidebarPanelStack,
@@ -456,6 +463,7 @@ const PortfolioDashboard = ({
       showPortfolioBalance && 'balance',
       recordsView && `${recordsView.section}-${recordsView.account}`,
       showFutures && 'futures',
+      showTree && 'tree',
     ].filter(Boolean);
   }, [
     recordsView,
@@ -468,6 +476,7 @@ const PortfolioDashboard = ({
     showPortfolioBreakdown,
     showExposureLab,
     showFutures,
+    showTree,
     showSystemReadiness,
   ]);
 
@@ -637,7 +646,14 @@ const PortfolioDashboard = ({
       title: 'Futures by asset class',
       onSelect: () => toggleSidebarPanel('futures', setShowFutures),
     },
-  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown, setShowFutures]);
+    {
+      id: 'tree',
+      group: 'markets',
+      label: 'Tree',
+      title: 'Exposure tree: where the book is long and short',
+      onSelect: () => toggleSidebarPanel('tree', setShowTree),
+    },
+  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown, setShowFutures, setShowTree]);
 
 
   const handleSystemReadinessStatus = useCallback((status) => {
@@ -948,6 +964,7 @@ const PortfolioDashboard = ({
     ['portfolio', showPortfolioBreakdown, setShowPortfolioBreakdown],
     ['records', Boolean(recordsView), () => setRecordsView(null)],
     ['futures', showFutures, setShowFutures],
+    ['tree', showTree, setShowTree],
     ['exposureLab', showExposureLab, setShowExposureLab],
     ['analyst', showAnalyst, setShowAnalyst],
     ['ss', showSignalStrength, setShowSignalStrength],
@@ -1134,6 +1151,12 @@ const PortfolioDashboard = ({
           <FuturesSheet />
         </Suspense>
       </DashboardFuturesPanel>
+
+      <DashboardTreePanel showTree={showTree} getSidebarPanelZIndex={getSidebarPanelZIndex}>
+        <Suspense fallback={<LazyPanelFallback label="Loading tree..." />}>
+          <ExposureTree portfolioData={portfolioData} isLoading={portfolioLoading} />
+        </Suspense>
+      </DashboardTreePanel>
 
       {/* Portfolio Breakdown Panel */}
       <DashboardPortfolioPanel

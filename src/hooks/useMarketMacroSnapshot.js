@@ -33,18 +33,24 @@ export default function useMarketMacroSnapshot({ enabled = true } = {}) {
     let disposed = false;
     let timer;
     let controller;
+    // One request at a time: becoming visible mid-request starts no second one, and each request's timeout
+    // stops only that request.
+    let running = false;
     const refresh = async () => {
-      if (disposed) return;
+      if (disposed || running) return;
       clearTimeout(timer);
       if (document.visibilityState !== 'hidden') {
+        running = true;
         controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), MARKET_MACRO_REQUEST_TIMEOUT_MS);
+        const requestController = controller;
+        const timeout = setTimeout(() => requestController.abort(), MARKET_MACRO_REQUEST_TIMEOUT_MS);
         let incoming = null;
         try {
-          const response = await fetch(`/api/quotes?symbols=${encodeURIComponent(MARKET_MACRO_SYMBOLS.join(','))}`, { cache: 'no-store', signal: controller.signal });
+          const response = await fetch(`/api/quotes?symbols=${encodeURIComponent(MARKET_MACRO_SYMBOLS.join(','))}`, { cache: 'no-store', signal: requestController.signal });
           if (response.ok) incoming = buildMarketMacro(await response.json());
         } catch { /* A failed refresh leaves the last verified readings in place. */ }
         clearTimeout(timeout);
+        running = false;
         if (disposed) return;
         setSnapshot(current => {
           const next = incoming ? mergeMarketMacro(current, incoming) : retainMarketMacro(current);

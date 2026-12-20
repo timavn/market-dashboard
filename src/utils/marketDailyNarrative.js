@@ -308,7 +308,8 @@ function ratesGroups(snapshot) {
 function currencyGroups(snapshot) {
   const rows = snapshot?.rows || {};
   const fxEntry = row => ({
-    id: row.id, label: row.name, name: row.name, ticker: row.ticker, evidence: rows[row.id] || (row.value ? row : null),
+    id: row.id, label: row.name, name: row.name, ticker: row.ticker, // A retained ranking is the earlier calculation whole: its own row is the evidence, not a newer live one.
+    evidence: (snapshot?.majors?.retained && row.value ? row : rows[row.id]) || (row.value ? row : null),
     cells: [cell(levelText(row.value)), cell(signed(row.changePercent), row.changePercent)],
     definition: `${row.pair} exchange rate. Day is this currency’s move against the dollar${String(row.pair).startsWith('USD/') ? ', the opposite of the quoted pair’s move' : ''}.`,
   });

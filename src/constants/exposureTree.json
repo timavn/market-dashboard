@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "reviewedAt": "2026-12-19",
+  "inverseFunds": ["SPDN", "SH", "PSQ", "RWM"],
+  "regions": [
+    { "id": "us", "label": "United States", "assets": [
+      { "id": "currency", "label": "Currency", "groups": [
+        { "label": "US dollar", "show": ["UUP"] }
+      ] },
+      { "id": "fixedIncome", "label": "Fixed income", "groups": [
+        { "label": "T-bills (cash)" },
+        { "label": "Treasuries", "symbols": ["UTWO", "ZROZ"] },
+        { "label": "Corporate bonds", "symbols": ["IGLB", "LQD"] },
+        { "label": "Core bonds", "symbols": ["JBND"] },
+        { "label": "Securitized & CLOs", "symbols": ["NSCI", "CLOX", "CLOZ", "MBB"] },
+        { "label": "Junk bonds & loans", "symbols": ["BKLN", "HYG", "IBHF"], "show": ["HYG"] },
+        { "label": "Catastrophe bonds" }
+      ] },
+      { "id": "equities", "label": "Equities", "groups": [
+        { "label": "Index", "symbols": ["SPDN", "SH", "PSQ", "RWM"] },
+        { "label": "Style & baskets", "symbols": ["SPHB", "MEME", "GVIP", "GRNY", "MTUM", "USMV"] },
+        { "label": "Technology", "symbols": ["BUG", "MDB", "IVES"] },
+        { "label": "Communication" },
+        { "label": "Cons. discretionary", "symbols": ["SN", "YUM", "TSLP", "FLUT", "LVS"] },
+        { "label": "Cons. staples" },
+        { "label": "Financials", "symbols": ["HOOD", "FCFS", "CACC"] },
+        { "label": "Industrials" },
+        { "label": "Energy" },
+        { "label": "Materials", "symbols": ["SCCO"] },
+        { "label": "Equity hedge" }
+      ] },
+      { "id": "commodities", "label": "Commodities", "groups": [
+        { "label": "Oil", "symbols": ["USO"] },
+        { "label": "Silver & palladium", "symbols": ["SLV", "PALL"] },
+        { "label": "Copper", "symbols": ["CPER"] },
+        { "label": "Gold", "show": ["GLD"] },
+        { "label": "Agriculture", "show": ["DBA"] }
+      ] },
+      { "id": "crypto", "label": "Crypto", "groups": [
+        { "label": "Coins", "symbols": ["LTCC"], "show": ["IBIT", "ETHA"] },
+        { "label": "Miners", "symbols": ["MARA", "RIOT"] },
+        { "label": "Coinbase", "symbols": ["COIN"], "show": ["COIN"] },
+        { "label": "Blockchain stocks", "symbols": ["BLOK", "MSTR", "BMNR", "CRCL"] }
+      ] }
+    ] },
+    { "id": "international", "label": "International", "assets": [
+      { "id": "currency", "label": "Currency", "groups": [
+        { "label": "Euro" }
+      ] },
+      { "id": "fixedIncome", "label": "Fixed income", "groups": [
+        { "label": "Global ex-US bonds" }
+      ] },
+      { "id": "equities", "label": "Equities", "groups": [
+        { "label": "Asia" },
+        { "label": "Europe" },
+        { "label": "Latin America", "symbols": ["MELI"] },
+        { "label": "Global themes" }
+      ] }
+    ] }
+  ]
+}

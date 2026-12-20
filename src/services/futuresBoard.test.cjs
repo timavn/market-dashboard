@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const CATALOG = require('../constants/futuresCatalog.json');
-const { activeContract, buildFuturesBoard, contractCandidates, createFuturesBoardLoader, liveCandidates, priceChanges, rangeSymbols,
+const { activeContract, buildFuturesBoard, contractCandidates, createFuturesBoardHandler, createFuturesBoardLoader, liveCandidates, priceChanges, rangeSymbols,
   volatilityStats } = require('./futuresBoard.cjs');
 const { fetchYahooSparkQuotes } = require('./providers/yahooSparkQuotes.cjs');
 
@@ -121,6 +121,31 @@ test('a setup on a yield is turned to the side of the contract; one on the index
   assert.equal(row(build({}), 'ES').setup.side, null);
 });
 
+test('range structure counts highs, lows and widths against earlier publications, on the published instrument', () => {
+  const publication = (date, entries) => ({ date, ranges: Object.fromEntries(Object.entries(entries).map(([ticker, [lrr, hrr]]) => [ticker, { lrr, hrr }])) });
+  const build = (extra) => buildFuturesBoard({ now: NOW, marketDate: '2026-12-18',
+    quotes: { 'ZNH27.CBT': quote(106.156), UST10Y: { price: '4.99', timestamp: AT }, 'ESH27.CME': quote(7260), '^GSPC': { mark: 7213, timestamp: AT } },
+    histories: { 'ZNH27.CBT': bars(30), 'ESH27.CME': bars(30) },
+    riskRanges: ranges({ UST10Y: [4.78, 5.02, 'BEARISH'], SPX: [6831, 7253, 'BEARISH'] }), ...extra });
+  const board = build({ riskRangeHistory: [
+    publication('2026-12-16', { UST10Y: [4.80, 4.98], SPX: [6900, 7200] }),
+    publication('2026-12-17', { UST10Y: [4.79, 5.00], SPX: [6900, 7300] })] });
+  const yieldRow = row(board, 'ZN').structure;
+  // Two higher highs and two lower lows on the yield, each range wider than the last, in basis points.
+  assert.deepEqual(yieldRow.high, { steps: '++', direction: 1, run: 2 });
+  assert.deepEqual(yieldRow.low, { steps: '--', direction: -1, run: 2 });
+  assert.equal(yieldRow.unit, 'bp');
+  assert.deepEqual(yieldRow.sessions.map((session) => [session.date, session.width]), [['2026-12-16', 18], ['2026-12-17', 21], ['2026-12-18', 24]]);
+  const index = row(board, 'ES').structure;
+  assert.equal(index.unit, '%');
+  assert.deepEqual(index.high, { steps: '+-', direction: -1, run: 1 });
+  assert.equal(index.sessions.at(-1).width.toFixed(2), '5.99');
+  // Without earlier publications there is nothing to compare, and a contract with no range has no structure.
+  assert.equal(row(build({}), 'ZN').structure, null);
+  assert.equal(row(build({ riskRangeHistory: [] }), 'ZN').structure, null);
+  assert.equal(row(board, 'ZC').structure, null);
+});
+
 test('a range on an earlier delivery month is measured on that month and gives no setup across a real gap', () => {
   const inputs = (active) => ({ now: NOW, marketDate: '2026-12-18',
     quotes: { 'NGF27.NYM': quote(3.6, active === 'F' ? 9000 : 100, { previousClose: 3.61 }), 'NGG27.NYM': quote(3.14, active === 'G' ? 9000 : 2000), 'NGH27.NYM': quote(2.9, 300) },
@@ -136,6 +161,76 @@ test('a range on an earlier delivery month is measured on that month and gives n
   assert.equal(february.rangePrice.symbol, 'NGF27.NYM');
   assert.equal(february.setup.side, null);
   assert.match(february.setup.reason, /January contract; February is trading/);
+});
+
+test('a picked month fills its row from its own price and history, and one no longer trading falls back', () => {
+  const build = (months, extra = {}) => row(buildFuturesBoard({ now: NOW, marketDate: '2026-12-18', months: new Set(months),
+    quotes: { 'ESZ26.CME': quote(7215, 19000, { timestamp: '2026-12-18T08:00:00.000Z' }), 'ESH27.CME': quote(7260, 90000), 'ESM27.CME': quote(7333, 1000),
+      'ESU27.CME': quote(7400, 1, { timestamp: '2026-12-17T14:00:00.000Z' }), '^GSPC': { mark: 7213, timestamp: AT }, ...extra },
+    histories: { 'ESH27.CME': bars(30, { range: 100 }), 'ESM27.CME': bars(30, { close: () => 7300, range: 80 }) },
+    riskRanges: ranges({ SPX: [6831, 7253, 'BEARISH'] }) }), 'ES');
+  const standard = build([]);
+  assert.equal(standard.contract.symbol, 'ESH27.CME');
+  // December stopped trading hours before the rest, so it has expired; September last traded a day ago and is only quiet.
+  assert.deepEqual(standard.months, [{ symbol: 'ESH27.CME', month: 'Mar 27' }, { symbol: 'ESM27.CME', month: 'Jun 27' }, { symbol: 'ESU27.CME', month: 'Sep 27' }]);
+  const june = build(['ESM27.CME', 'CLH27.NYM']);
+  assert.deepEqual(june.contract, { symbol: 'ESM27.CME', month: 'Jun 27' });
+  assert.equal(june.activeContract, 'ESH27.CME');
+  assert.equal(june.price.value, 7333);
+  assert.equal(june.volume, 1000);
+  assert.equal(june.volatility.atr, 80);
+  assert.equal(june.perContract.notional, 366650);
+  assert.equal(june.changes.d15.toFixed(2), '0.45');
+  // What Hedgeye publishes is on the index, the same for every month.
+  assert.deepEqual([june.range, june.position, june.setup], [standard.range, standard.position, standard.setup]);
+  // A month without a price from the same day has no next-month comparison, and one with no history has no ATR.
+  const september = build(['ESU27.CME']);
+  assert.equal(september.next, null);
+  assert.equal(september.volatility.atr, null);
+  assert.equal(september.price.asOf, '2026-12-17T14:00:00.000Z');
+  assert.equal(build(['ESU27.CME'], { 'ESU27.CME': quote(7400, 1, { timestamp: '2026-12-11T14:00:00.000Z' }) }).contract.symbol, 'ESH27.CME');
+  assert.equal(build(['ESZ26.CME']).contract.symbol, 'ESH27.CME');
+});
+
+test('a picked oil or gas month keeps the range on its published month and gives no setup across a real gap', () => {
+  const build = (april, months) => row(buildFuturesBoard({ now: NOW, marketDate: '2026-12-18', months: new Set(months),
+    quotes: { 'NGF27.NYM': quote(3.6, 9000, { previousClose: 3.61 }), 'NGG27.NYM': quote(3.14, 2000), 'NGH27.NYM': quote(2.9, 300), 'NGJ27.NYM': quote(april, 200) },
+    histories: { 'NGF27.NYM': bars(30, { volume: 9000 }) }, riskRanges: ranges({ NATGAS: [3.42, 4.14, 'BULLISH'] }) }), 'NG');
+  // April sits outside the three months the roll rule reads, and is still held to the January range it is far from.
+  const april = build(2.88, ['NGJ27.NYM']);
+  assert.equal(april.contract.month, 'Apr 27');
+  assert.equal(april.published.label, 'Jan contract');
+  assert.equal(april.rangePrice.symbol, 'NGF27.NYM');
+  assert.equal(april.setup.reason, 'Risk Range is on the January contract; Apr 27 is shown');
+  assert.doesNotMatch(build(3.59, ['NGJ27.NYM']).setup.reason || '', /Risk Range is on/);
+});
+
+test('the loader reads a picked month\'s history once, and the route passes picks on and shares a read in progress', async () => {
+  const histories = [];
+  const none = async () => null;
+  const load = createFuturesBoardLoader({
+    loadContractQuotes: async () => ({ quotes: { 'ESH27.CME': quote(7260, 90000), 'ESM27.CME': quote(7333, 1000) }, failed: [] }),
+    loadHistory: async (symbol) => { histories.push(symbol); return { bars: bars(30) }; },
+    loadQuotes: async () => ({}), loadRiskRanges: none, loadCryptoQuant: none, loadHedgai: none, loadSecurityIntelligence: none,
+    loadPublishedStatements: none, loadAlphaCodeWatch: none, loadVolatility: none, loadCftc: none, marketDateFor: () => '2026-12-18' });
+  const at = (seconds) => new Date(NOW.getTime() + seconds * 1000);
+  assert.equal(row(await load({ now: at(0) }), 'ES').contract.symbol, 'ESH27.CME');
+  assert.equal(row(await load({ now: at(5), months: new Set(['ESM27.CME']) }), 'ES').volatility.atr, 2);
+  await load({ now: at(10) });
+  await load({ now: at(15), months: new Set(['ESM27.CME']) });
+  assert.deepEqual(histories, ['ESH27.CME', 'ESM27.CME']);
+
+  const asked = [];
+  const handler = createFuturesBoardHandler(async ({ months }) => { asked.push([...months]); if (months.has('BAD')) throw new Error('down'); return { rows: [...months] }; });
+  const request = async (months) => {
+    const sent = { status: 200 };
+    await handler({ query: months === undefined ? {} : { months } }, { status(code) { sent.status = code; return this; }, json(body) { sent.body = body; } });
+    return sent;
+  };
+  const replies = await Promise.all([request('ESM27.CME,CLJ27.NYM'), request('CLJ27.NYM,ESM27.CME'), request()]);
+  assert.deepEqual(asked, [['CLJ27.NYM', 'ESM27.CME'], []]);
+  assert.deepEqual(replies.map((reply) => reply.body.rows.length), [2, 2, 0]);
+  assert.equal((await request('BAD')).status, 503);
 });
 
 test('Micro natural gas and Micro Russell read the full-size contract\'s range, at a tenth of its size', () => {

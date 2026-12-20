@@ -130,7 +130,7 @@ def quad_outlook(documents):
         if product.get("product") not in {"the-call", "early-look", "top-3-things", "the-macro-show"}:
             continue
         for fragment in product.get("excerpts") or []:
-            text = fragment.get("excerpt") or ""
+            text = fragment.get("text") or fragment.get("excerpt") or ""
             if text.lstrip().startswith(("{", "[")):
                 continue
             for paragraph in re.split(r"\n\s*\n", text):

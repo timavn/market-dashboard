@@ -38,6 +38,9 @@ test('only a setup with funded lines becomes a ticket, one per duration', () => 
   gold.sizing.weekly = { event: 'KXGOLDW-26NOV1317', spentPct: 4.5, lines: [line(3900, 0.3, 4.5)] };
   assert.deepEqual(ticketsOf(gold, '2026-11-11').map((ticket) => [ticket.duration, ticket.recordKey, ticket.side, ticket.pct]),
     [['daily', 'ticket#2026-11-11#KXGOLDD-26NOV1117', 'SHORT', 4.5], ['weekly', 'ticket#2026-11-11#KXGOLDW-26NOV1317', 'SHORT', 4.5]]);
+  // The daily ticket has no room; the weekly one is recorded at its own size, not the daily's zero.
+  Object.assign(gold.sizing, { pct: 0, lines: [], reason: 'No room: 1% a bet', weekly: { ...gold.sizing.weekly, pct: 1 } });
+  assert.deepEqual(ticketsOf(gold, '2026-11-11').map((ticket) => [ticket.duration, ticket.pct]), [['weekly', 1]]);
 });
 
 test('a ticket scores only when every line has settled', () => {
