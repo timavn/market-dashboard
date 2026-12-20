@@ -38,7 +38,10 @@ class AlphaCodeIndexTests(unittest.TestCase):
             f"Section {index}: " + "source words " * 95 for index in range(32)
         ) + "\n\nSPX = 7651/7501"
         self.insert("full-document", text)
-        self.insert("long-chunk", "Trend " + "x" * 2200)
+        # New documents are chunked to the excerpt size; a chunk stored before that is still read whole.
+        self.insert("long-chunk", "Trend placeholder")
+        with self.index.connect() as connection:
+            connection.execute("UPDATE chunks SET excerpt = ? WHERE document_id = 'long-chunk'", ("Trend " + "x" * 2200,))
         rows = {row["documentId"]: row for row in self.index.alpha_code_documents(DAY, as_of=CUTOFF)}
         full = rows["full-document"]
         self.assertGreater(len(full["chunks"]), 24)

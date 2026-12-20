@@ -1148,7 +1148,7 @@ def _scan_current_alpha_codes(market_date: str) -> dict[str, Any]:
     rows = research_index.excerpts_for_publication_date(market_date)
     matches = []
     for row in rows:
-        text = str(row.get("excerpt") or "")
+        text = str(row.get("text") or row.get("excerpt") or "")
         for match in ALPHA_CODE_PATTERN.finditer(text):
             levels = ALPHA_LEVEL_PATTERN.search(text)
             citation = row.get("citation") or {}

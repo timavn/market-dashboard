@@ -14,7 +14,7 @@ function ticketOf(row, marketDate, duration = 'daily') {
   if (!sizing?.event || !Array.isArray(sizing.lines) || !sizing.lines.length || !marketDate) return null;
   return plain({
     accountId: ACCOUNT, recordKey: `${PREFIX}${marketDate}#${sizing.event}`, kind: 'paper-ticket', status: 'open', duration,
-    marketDate, market: row.id, label: row.label, event: sizing.event, side: row.sizing.side, pct: row.sizing.pct, spentPct: sizing.spentPct,
+    marketDate, market: row.id, label: row.label, event: sizing.event, side: row.sizing.side, pct: sizing.pct ?? row.sizing.pct, spentPct: sizing.spentPct,
     wide: Boolean(sizing.wide), volBand: row.sizing.volBand || null, ladder: sizing.ladder || null, rangeLimit: sizing.rangeLimit ?? null,
     quotedAt: sizing.quotedAt || null,
     components: (row.sizing.components || []).map(({ key, weight, points, missing }) => ({ key, weight, points, ...(missing ? { missing: true } : {}) })),

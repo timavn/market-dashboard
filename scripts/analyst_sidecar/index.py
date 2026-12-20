@@ -84,6 +84,33 @@ def content_hash(text: str) -> str:
     return sha256(normalize_text(text).encode("utf-8")).hexdigest()
 
 
+def is_structured_payload(text: str) -> bool:
+    """A compact JSON record a parser filed as a document's text, read whole or not at all."""
+    return str(text or "").lstrip().startswith(("{", "["))
+
+
+def full_chunk_text(stored: str) -> Optional[str]:
+    """The whole of a stored chunk when its excerpt was cut short.
+
+    Citations keep the bounded excerpt. Readers that scan research for a signal
+    read this instead, so a statement past the cut is not missed. Structured
+    payloads stay bounded: they are far larger and are never scanned as prose.
+    """
+    text = str(stored or "")
+    return text if len(text) > MAX_EXCERPT_CHARS and not is_structured_payload(text) else None
+
+
+def _split_oversize(piece: str, target_chars: int) -> list[str]:
+    """Cut one sentence, table row or list that is longer than a chunk, at a space where there is one."""
+    parts = []
+    while len(piece) > target_chars:
+        cut = max(piece.rfind(" ", target_chars // 2, target_chars + 1), piece.rfind("\n", target_chars // 2, target_chars + 1))
+        cut = cut if cut > 0 else target_chars
+        parts.append(piece[:cut].rstrip())
+        piece = piece[cut:].lstrip()
+    return parts + ([piece] if piece else [])
+
+
 def chunk_text(text: str, *, target_chars: int = 1_200, overlap_chars: int = 160) -> list[str]:
     normalized = normalize_text(text)
     if not normalized:
@@ -92,12 +119,18 @@ def chunk_text(text: str, *, target_chars: int = 1_200, overlap_chars: int = 160
     chunks: list[str] = []
     current = ""
     for paragraph in paragraphs:
-        if len(paragraph) > target_chars * 2:
-            sentences = re.split(r"(?<=[.!?])\s+", paragraph)
+        if is_structured_payload(paragraph):
+            # A payload is kept as it was filed; cutting it would leave pieces no reader can parse.
+            sentences = re.split(r"(?<=[.!?])\s+", paragraph) if len(paragraph) > target_chars * 2 else [paragraph]
+        elif len(paragraph) > target_chars:
+            # Split at the chunk size itself, so no chunk outgrows the excerpt a reader is given.
+            sentences = [part for sentence in re.split(r"(?<=[.!?])\s+", paragraph) for part in _split_oversize(sentence, target_chars)]
         else:
             sentences = [paragraph]
-        for sentence in sentences:
-            candidate = f"{current}\n\n{sentence}".strip() if current else sentence
+        for position, sentence in enumerate(sentences):
+            # Sentences of one paragraph stay one paragraph.
+            joiner = " " if position and not is_structured_payload(paragraph) else "\n\n"
+            candidate = f"{current}{joiner}{sentence}".strip() if current else sentence
             if current and len(candidate) > target_chars:
                 chunks.append(current)
                 tail = current[-overlap_chars:].lstrip()
@@ -829,7 +862,8 @@ class ResearchIndex:
                 excerpt=excerpt,
                 contentHash=row["content_hash"],
             ).as_dict()
-            output.append({"excerpt": excerpt, "citation": citation})
+            full = full_chunk_text(row["excerpt"])
+            output.append({"excerpt": excerpt, "citation": citation, **({"text": full} if full else {})})
         return self._annotate_source_quality(output)
 
     def alpha_code_documents(self, publication_date: str, *, as_of: str) -> list[dict[str, Any]]:
@@ -974,7 +1008,8 @@ class ResearchIndex:
                 contentHash=row["content_hash"],
                 pageToken=page_token,
             ).as_dict()
-            output.append({"excerpt": excerpt, "citation": citation})
+            full = full_chunk_text(row["excerpt"])
+            output.append({"excerpt": excerpt, "citation": citation, **({"text": full} if full else {})})
         return self._annotate_source_quality(output)
 
     def coverage_counts(self) -> dict[str, Any]:

@@ -773,6 +773,15 @@ test('the loader splits a sized setup across its Kalshi lines and the account', 
   const failed = await createSetupBoardLoader({ ...options, loadKalshiMarkets: () => Promise.reject(new Error('down')) })({ now: new Date('2026-11-11T16:00:00Z') });
   assert.equal(failed.rows.find((row) => row.id === 'gold').sizing.reason, 'Kalshi lines unavailable');
   assert.equal(failed.sourceStatus.kalshiLines, 'failed');
+  // Positions that could not be read are not an empty book: no ticket is sized, daily or weekly, so none is saved as
+  // the day's paper record. An empty book that was read sizes as usual.
+  const at = { now: new Date('2026-11-11T16:00:00Z') };
+  const unread = (await createSetupBoardLoader({ ...options, loadKalshiPositions: () => Promise.reject(new Error('down')) })(at)).rows.find((row) => row.id === 'gold').sizing;
+  assert.deepEqual([unread.lines, unread.reason, unread.weekly.lines, unread.weekly.reason], [[], 'Kalshi positions unavailable', [], 'Kalshi positions unavailable']);
+  assert.ok(unread.scorePct > 1);
+  assert.deepEqual(require('./predictionPaperLedger.cjs').ticketsOf({ id: 'gold', sizing: unread }, '2026-11-11'), []);
+  const flat = (await createSetupBoardLoader({ ...options, loadKalshiPositions: () => Promise.resolve({ market_positions: [], event_positions: [] }) })(at)).rows.find((row) => row.id === 'gold').sizing;
+  assert.equal(flat.lines.length, 1);
   const noAccount = await createSetupBoardLoader({ ...options, loadKalshiBalance: () => Promise.reject(new Error('no keys')) })({ now: new Date('2026-11-11T16:00:00Z') });
   const lines = noAccount.rows.find((row) => row.id === 'gold').sizing;
   assert.equal(lines.account, null);

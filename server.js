@@ -1323,7 +1323,7 @@ const predictionBoardInputs = {
   loadKalshiBalance: () => require('./src/services/kalshiClient').kalshiFetch('/portfolio/balance'),
   // Open positions for the line monitor's held lines and Kalshi book. Read-only.
   loadKalshiPositions: () => require('./src/services/kalshiClient')
-    .kalshiFetch('/portfolio/positions', { count_filter: 'position', limit: 1000 }),
+    .loadKalshiPositions({ count_filter: 'position', limit: 1000 }),
   // One line's full order book, so the line monitor can price a bet at what it would actually fill at. Read-only.
   // The Kalshi roll's high, for the bankroll limits that halve in a drawdown. Local and untracked.
   rollHighFile: path.join(__dirname, 'data', 'prediction-bankroll', 'roll-high.json'),
@@ -1611,8 +1611,11 @@ const predictionContractSnapshots = require('./src/services/predictionContractSn
     .paginateKalshi('/portfolio/fills', { ...(floor ? { min_ts: floor } : {}), limit: 200 }, 'fills', 100),
   loadBoard: ({ now }) => loadPredictionSetupBoard({ now }),
   marketDateFor: (now) => defaultResearchMarketDate(now) });
+// The paper tickets are scored on the same timer, so no board request waits on Kalshi's settled markets.
 const runPredictionSnapshots = () => predictionContractSnapshots.tick()
-  .catch((error) => console.error('[prediction-snapshots]', error.message));
+  .catch((error) => console.error('[prediction-snapshots]', error.message))
+  .then(() => predictionPaperLedger.settle())
+  .catch((error) => console.error('[prediction-paper-ledger] settle', error.message));
 setTimeout(() => {
   runPredictionSnapshots();
   setInterval(runPredictionSnapshots, 5 * 60_000).unref();
@@ -1734,7 +1737,7 @@ app.get('/api/prediction-markets/setup-board', async (req, res) => {
       // The day's opening contract snapshots, written in the background; a fault never costs the board.
       predictionContractSnapshots.recordBoard(board).catch((error) => console.error('[prediction-snapshots] open', error.message));
       // Paper record of the sized tickets; a ledger fault never costs the board.
-      board.paper = await predictionPaperLedger.record(board).then(() => predictionPaperLedger.settle())
+      board.paper = await predictionPaperLedger.record(board)
         .then(() => predictionPaperLedger.summary()).then(({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }) =>
           ({ tickets, open, settled, wonTickets, stakedPct, pnlPct, returnOnStake }))
         .catch((error) => { console.error('[prediction-paper-ledger]', error.message); return null; });

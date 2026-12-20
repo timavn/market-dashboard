@@ -142,6 +142,10 @@ test('the day opens once, fills are backfilled and snapshotted, and everything s
     loadBoard: async () => { boardLoads += 1; return board(markets); },
     marketDateFor: () => '2026-12-04' });
 
+  // A board that could not read the account's positions does not open the day; the next one does.
+  const blind = Object.assign(board(), { sourceStatus: { kalshiPositions: 'failed' } });
+  assert.equal(await snapshots.recordBoard(blind, { now: new Date('2026-12-04T14:55:00Z') }), 0);
+  assert.equal(table.items.size, 0);
   assert.equal(await snapshots.recordBoard(board(), { now: new Date('2026-12-04T15:00:00Z') }), 1);
   assert.equal(await snapshots.recordBoard(board(), { now: new Date('2026-12-04T15:05:00Z') }), 0);
   assert.ok(table.items.has('snap#2026-12-04#open#KXGOLDD-26DEC0417'));
