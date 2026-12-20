@@ -19,7 +19,9 @@ export function useDashboardOverviewResources({ surfaceActive }) {
   const [periodHydrationEnabled, setPeriodHydrationEnabled] = useState(false);
 
   const loadCurrentMarketQuotes = useCallback(
-    () => MarketDataService.getMultiRegionQuotes(null, true, false),
+    // No sparklines: nothing on the dashboard draws them, and asking made the server fetch an intraday series for
+    // every eligible symbol inside this request.
+    () => MarketDataService.getMultiRegionQuotes(null, false, false),
     [],
   );
 

@@ -4,6 +4,8 @@
 // Sortino on returns in excess of the T-bill; Sortino's downside deviation over every day (shortfalls only, below the
 // T-bill); beta and alpha from a daily regression on SPY; Calmar as annualised return over the window's deepest drawdown.
 
+import { isTradingDateKey } from '../../utils/usEquityMarketCalendar.cjs';
+
 export const YEAR_DAYS = 252;
 /** Ratios on fewer daily returns than this are noise and read "—". */
 export const MIN_RATIO_DAYS = 20;
@@ -15,15 +17,16 @@ const sampleSd = (values) => {
   return Math.sqrt(values.reduce((total, value) => total + (value - average) ** 2, 0) / (values.length - 1));
 };
 
-/** The value on or before each date in `dates` (ascending), from rows sorted by date. */
-const asOfLookup = (rows, field) => {
+/** The row on or before each date in `dates` (ascending), from rows sorted by date. */
+const asOfRow = (rows, field) => {
   const sorted = (rows || []).filter((row) => row?.date && Number.isFinite(row[field])).sort((a, b) => a.date.localeCompare(b.date));
   let index = -1;
   return (date) => {
     while (index + 1 < sorted.length && sorted[index + 1].date <= date) index += 1;
-    return index >= 0 ? sorted[index][field] : null;
+    return index >= 0 ? sorted[index] : null;
   };
 };
+const asOfLookup = (rows, field) => { const rowAt = asOfRow(rows, field); return (date) => rowAt(date)?.[field] ?? null; };
 
 /**
  * The window's chart series and statistics. `days` ascending ({date, value, pnl, returnPct}); `baseIndex` is the day
@@ -32,24 +35,35 @@ const asOfLookup = (rows, field) => {
 export function windowPerformance(days, baseIndex = 0, { benchmark = null, riskFree = null } = {}) {
   const span = days.slice(Math.max(0, baseIndex));
   if (span.length < 2) return null;
-  const spyAt = asOfLookup(benchmark?.closes, 'close');
+  const spyRowAt = asOfRow(benchmark?.closes, 'close');
   const billAt = asOfLookup(riskFree?.yields, 'yieldPct');
   let growth = 1;
   let spyGrowth = 1;
   let peak = 1;
   let peakDate = span[0].date;
   let worst = { fall: 0, peak: null, trough: null, recovered: null };
-  let priorSpy = spyAt(span[0].date);
+  let priorSpy = spyRowAt(span[0].date)?.close ?? null;
   const returns = [];
+  // A day the market was shut (the statements carry holidays) is not a trading day: its return joins the next one.
+  let carried = null;
   const series = span.map((day, index) => {
-    const spy = spyAt(day.date);
+    const spyRow = spyRowAt(day.date);
+    const session = isTradingDateKey(day.date);
+    // On a session the benchmark needs that session's own close. Its last close carried forward would read as a
+    // flat day, and the account's whole move as excess. With the market shut, unchanged is the true reading.
+    const spy = spyRow && (!session || spyRow.date === day.date) ? spyRow.close : null;
     if (index > 0) {
       const r = Number.isFinite(day.returnPct) ? day.returnPct / 100 : 0;
       const b = priorSpy && spy ? spy / priorSpy - 1 : null;
-      const bill = billAt(day.date);
-      returns.push({ date: day.date, r, b, rf: Number.isFinite(bill) ? bill / 100 / YEAR_DAYS : 0, pnl: day.pnl });
       growth *= 1 + r;
       if (b !== null) spyGrowth *= 1 + b;
+      const joined = { r: (1 + (carried?.r || 0)) * (1 + r) - 1, pnl: (carried?.pnl || 0) + (Number.isFinite(day.pnl) ? day.pnl : 0),
+        b: carried && carried.b === null ? null : b === null ? null : (1 + (carried?.b || 0)) * (1 + b) - 1 };
+      if (session || index === span.length - 1) {
+        const bill = billAt(day.date);
+        returns.push({ date: day.date, ...joined, rf: Number.isFinite(bill) ? bill / 100 / YEAR_DAYS : 0 });
+        carried = null;
+      } else carried = joined;
     }
     if (spy) priorSpy = spy;
     if (growth >= peak) {
@@ -108,7 +122,8 @@ export function windowPerformance(days, baseIndex = 0, { benchmark = null, riskF
     stats: {
       returnPct: pct(totalReturn),
       pnl: returns.reduce((total, row) => total + (Number.isFinite(row.pnl) ? row.pnl : 0), 0),
-      spyReturnPct: benchmark && paired.length ? pct(spyGrowth - 1) : null,
+      // Only when the benchmark reaches the window's last day: a shorter benchmark is not the same window.
+      spyReturnPct: benchmark && paired.length && returns.at(-1)?.b !== null ? pct(spyGrowth - 1) : null,
       annualizedPct: pct(annualized),
       volatilityPct: ratios && sd !== null ? pct(sd * Math.sqrt(YEAR_DAYS)) : null,
       sharpe: ratios && sd > 0 ? (mean(excess) / sampleSd(excess)) * Math.sqrt(YEAR_DAYS) : null,

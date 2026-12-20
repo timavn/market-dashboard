@@ -44,7 +44,7 @@ beforeEach(() => {
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
   MarketDataService.getPortfolio.mockImplementation(({ account }) => Promise.resolve(portfolio(account)));
   MarketDataService.getProviderStatus.mockResolvedValue(status());
-  MarketDataService.getMultiRegionQuotes.mockImplementation((_scope, current) => Promise.resolve(current ? quotes() : periods()));
+  MarketDataService.getMultiRegionQuotes.mockImplementation((_scope, _sparklines, wantPeriods) => Promise.resolve(wantPeriods ? periods() : quotes()));
 });
 afterEach(() => {
   resetSessionResourceStore();
@@ -227,12 +227,12 @@ describe('dashboard overview and support owners', () => {
     const { result, rerender, unmount } = renderHook(({ active }) => useDashboardOverviewResources({ surfaceActive: active }), { initialProps: { active: false } });
     await flush();
     expect(result.current.currentMarketResource.availability).toBe('live');
-    expect(MarketDataService.getMultiRegionQuotes.mock.calls).toEqual([[null, true, false]]);
+    expect(MarketDataService.getMultiRegionQuotes.mock.calls).toEqual([[null, false, false]]);
     await act(async () => { jest.advanceTimersByTime(1500); });
     expect(MarketDataService.getMultiRegionQuotes).toHaveBeenCalledTimes(1);
     rerender({ active: true });
     await flush();
-    expect(MarketDataService.getMultiRegionQuotes.mock.calls).toEqual([[null, true, false], [null, false, true]]);
+    expect(MarketDataService.getMultiRegionQuotes.mock.calls).toEqual([[null, false, false], [null, false, true]]);
     const original = result.current.currentMarketResource.data;
     const timestamp = result.current.currentMarketResource.observedAt;
     MarketDataService.getMultiRegionQuotes.mockRejectedValueOnce(new Error('Provider offline'));

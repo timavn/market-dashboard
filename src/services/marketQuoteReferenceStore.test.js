@@ -316,4 +316,49 @@ describe('marketQuoteReferenceStore', () => {
     expect(store.flush()).toBe(true);
     expect(JSON.parse(fs.readFileSync(store.filePath, 'utf8')).modes.current.us.SPX.price).toBe(7740.1);
   });
+
+  test('a failed write never fails the refresh: the readings stay in memory and are saved on the next one', () => {
+    const now = () => Date.parse('2026-09-04T17:01:00.000Z');
+    let failing = true;
+    const fileSystem = { ...fs, writeFileSync: (...args) => { if (failing) throw new Error('ENOSPC: no space left on device'); return fs.writeFileSync(...args); } };
+    const log = { warn: jest.fn() };
+    const store = createMarketQuoteReferenceStore({ dataDir, now, fileSystem, log });
+    const rows = store.reconcileRows({ mode: 'current', scope: 'us', incomingRows: [verifiedRow()], expectedSymbols: ['SPX'] });
+    expect(rows[0].price).toBe(7737.7);
+    expect(store.flush()).toBe(false);
+    expect(store.flush()).toBe(false);
+    // Said once, not on every poll.
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn.mock.calls[0][0]).toMatch(/not saved: ENOSPC/);
+    expect(store.reconcileRows({ scope: 'us', expectedSymbols: ['SPX'] })[0].price).toBe(7737.7);
+    failing = false;
+    expect(store.flush()).toBe(true);
+    expect(log.warn).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fs.readFileSync(store.filePath, 'utf8')).modes.current.us.SPX.price).toBe(7737.7);
+  });
+
+  test('verified history that arrives without a quote is kept on the last verified quote, and never supplies a price', () => {
+    const now = () => Date.parse('2026-09-04T18:00:00.000Z');
+    const store = createMarketQuoteReferenceStore({ dataDir, now });
+    const old = { monthChangePct: 1, ytdChangePct: 9, periodReturnsStatus: 'historical', periodReturnsAsOf: '2026-09-03T20:00:00.000Z',
+      periodReturnsSource: 'yahoo', periodSourceSeriesId: 'CHF=X', periodObservationFrequency: 'daily' };
+    store.reconcileRows({ mode: 'periods', scope: 'currencies', incomingRows: [verifiedRow({ symbol: 'USDCHF', price: 0.87, ...old })], expectedSymbols: ['USDCHF'] });
+    // The quote is missing on this refresh; its history was read.
+    const history = { symbol: 'USDCHF', price: null, timestamp: null, source: 'unavailable', availability: 'unavailable',
+      monthChangePct: 2, ytdChangePct: null, periodReturnsStatus: 'historical', periodReturnsAsOf: '2026-09-04T13:30:00.000Z',
+      periodReturnsSource: 'yahoo', periodSourceSeriesId: 'CHF=X', periodObservationFrequency: 'daily' };
+    const [row] = store.reconcileRows({ mode: 'periods', scope: 'currencies', incomingRows: [], historyRows: [history], expectedSymbols: ['USDCHF'] });
+    expect(row).toMatchObject({ price: 0.87, availability: 'reference', executable: false, monthChangePct: 2,
+      periodReturnsAsOf: '2026-09-04T13:30:00.000Z', quoteAsOf: '2026-09-04T17:00:25.000Z' });
+    // A timeframe the new history lacks keeps the earlier one, marked with its own date.
+    expect(row.ytdChangePct).toBe(9);
+    expect(row.periodReturnProvenance.ytdChangePct).toMatchObject({ asOf: '2026-09-03T20:00:00.000Z', retained: true });
+    // With no verified quote ever stored there is no row: history alone is not a reading.
+    expect(store.reconcileRows({ mode: 'periods', scope: 'currencies', historyRows: [{ ...history, symbol: 'USDCAD' }], expectedSymbols: ['USDCAD'] })).toEqual([]);
+    // Another series' history is not borrowed.
+    const other = createMarketQuoteReferenceStore({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'market-quote-reference-')), now });
+    other.reconcileRows({ mode: 'periods', scope: 'rates', incomingRows: [verifiedRow({ symbol: 'JGB10Y', source: 'cnbc', sourceSeriesId: 'JP10Y', ...old, periodSourceSeriesId: 'JP10Y', periodReturnsSource: 'cnbc' })] });
+    const [kept] = other.reconcileRows({ mode: 'periods', scope: 'rates', historyRows: [{ ...history, symbol: 'JGB10Y', periodSourceSeriesId: 'IRLTLT01JPM156N', periodReturnsSource: 'fred' }], expectedSymbols: ['JGB10Y'] });
+    expect(kept).toMatchObject({ monthChangePct: 1, periodReturnsAsOf: old.periodReturnsAsOf });
+  });
 });

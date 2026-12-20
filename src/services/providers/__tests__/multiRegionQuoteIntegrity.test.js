@@ -211,3 +211,32 @@ describe('multi-region quote integrity', () => {
     })).toBe(false));
   });
 });
+
+describe('multi-region request helpers', () => {
+  const { parseMultiRegionQuotesQuery, splitQuoteRows } = require('../multiRegionQuoteIntegrity.cjs');
+  const serverSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../../../server.js'), 'utf8');
+
+  it('asks for no sparklines unless they are named, and shares one request key with every such caller', () => {
+    const plain = parseMultiRegionQuotesQuery({}, ['us', 'currencies']);
+    expect(plain).toEqual({ requestedRegions: ['us', 'currencies'], wantPeriodReturns: false, wantSparklines: false,
+      requestKey: 'GET /api/multi-region-quotes?regions=us,currencies&includeSparklines=false&includePeriodReturns=false' });
+    expect(parseMultiRegionQuotesQuery({ includeSparklines: 'false' }, ['us', 'currencies']).requestKey).toBe(plain.requestKey);
+    expect(parseMultiRegionQuotesQuery({ includeSparklines: 'true', includePeriodReturns: '1', regions: 'us' }, ['us', 'currencies']))
+      .toEqual(expect.objectContaining({ requestedRegions: ['us'], wantPeriodReturns: true, wantSparklines: true }));
+  });
+
+  it('separates rows with a verified quote from rows that carry only verified history', () => {
+    const quoted = { symbol: 'SMH', price: '250', source: 'yahoo', dataType: 'delayed', availability: 'delayed', timestamp: now(), warning: 'yahoo_fallback' };
+    const history = { symbol: 'USDCHF', price: null, availability: 'unavailable', periodReturnsStatus: 'historical', periodReturnsAsOf: '2026-09-04T13:30:00.000Z', monthChangePct: 2 };
+    const nothing = { symbol: 'USDCAD', price: null, availability: 'unavailable', periodReturnsStatus: 'unavailable' };
+    expect(splitQuoteRows([quoted, history, nothing, null])).toEqual({ displayable: [quoted], historyOnly: [history] });
+    expect(splitQuoteRows(undefined)).toEqual({ displayable: [], historyOnly: [] });
+  });
+
+  it('the route itself reads its request and sorts its rows through these helpers', () => {
+    expect(serverSource).toContain('parseMultiRegionQuotesQuery(req.query, Object.keys(MARKET_REGIONS))');
+    expect(serverSource.match(/splitQuoteRows\((?:rows|quotes)\)/g)).toHaveLength(2);
+    expect(serverSource.match(/historyRows: historyOnly/g)).toHaveLength(2);
+    expect(serverSource).not.toMatch(/includeSparklines = 'true'/);
+  });
+});

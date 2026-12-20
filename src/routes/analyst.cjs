@@ -24,6 +24,21 @@ const FEED_TABLES = [
 ];
 const FEED_LOOKBACK_DAYS = 21;
 const FEED_SCAN_PAGE_LIMIT = 1_000;
+const FEED_READ_CONCURRENCY = 8;
+
+/** `worker` over every item, at most `concurrency` at once; results in the items' order. A failure rejects the whole. */
+async function mapInOrder(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await worker(items[index], index);
+    }
+  }));
+  return results;
+}
 const MAX_DOCUMENT_CHARS = 120_000;
 const MARKET_STRUCTURE_SIGNAL_FIELDS = [
   ['spxGammaExposure', 'SPX Gamma Exposure', new Set(['Positive', 'Neutral', 'Negative'])],
@@ -714,9 +729,9 @@ function createAnalystRoutes({
           ...(coverage ? { coverage } : {}),
         });
       }
-      const documents = (await Promise.all(
-        (result.Items || []).map((item) => normalizeFeedItem(item, table.table, s3)),
-      )).filter(Boolean);
+      // A page can match hundreds of ledger rows, each one a stored object to read: a few at a time, in order.
+      const documents = (await mapInOrder(result.Items || [], FEED_READ_CONCURRENCY,
+        (item) => normalizeFeedItem(item, table.table, s3))).filter(Boolean);
       let nextPhase = phase;
       let nextKey = result.LastEvaluatedKey || null;
       if (!nextKey) {
@@ -1317,6 +1332,7 @@ module.exports = {
   FEED_TABLES,
   FEED_LOOKBACK_DAYS,
   FEED_SCAN_PAGE_LIMIT,
+  mapInOrder,
   IMMUTABLE_PREFIX,
   PDF_MAX_BYTES,
   STAGING_PREFIX,

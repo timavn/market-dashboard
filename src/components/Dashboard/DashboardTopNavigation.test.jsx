@@ -588,3 +588,34 @@ test('Performance opens a menu of accounts and a lone Research option keeps the 
   fireEvent.click(screen.getByRole('button', { name: 'Research' }));
   expect(research).toHaveBeenCalled();
 });
+
+test('a hidden tab asks for nothing and catches up when shown; a failed draft upload is retried once a minute', async () => {
+  jest.useFakeTimers();
+  const { synchronizeProcessDrafts } = require('../../utils/processDocumentDrafts');
+  synchronizeProcessDrafts.mockClear();
+  analystWorkspaceApi.request.mockClear();
+  analystWorkspaceApi.request.mockResolvedValue(analystSnapshot([]));
+  const hide = (hidden) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden }); document.dispatchEvent(new Event('visibilitychange')); };
+  try {
+    render(<DashboardTopNavigation items={[{ id: 'analyst', label: 'The Analyst', group: 'utility', onSelect: jest.fn() }]} />);
+    await settleInboxRequest();
+    expect(analystWorkspaceApi.request).toHaveBeenCalledTimes(1);
+    expect(synchronizeProcessDrafts).toHaveBeenCalledTimes(1);
+    for (let tick = 0; tick < 11; tick += 1) await act(async () => { jest.advanceTimersByTime(5000); });
+    expect(analystWorkspaceApi.request).toHaveBeenCalledTimes(12);
+    expect(synchronizeProcessDrafts).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(5000); });
+    expect(synchronizeProcessDrafts).toHaveBeenCalledTimes(2);
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(synchronizeProcessDrafts).toHaveBeenCalledTimes(3);
+    const asked = analystWorkspaceApi.request.mock.calls.length;
+    await act(async () => { hide(true); });
+    for (let tick = 0; tick < 6; tick += 1) await act(async () => { jest.advanceTimersByTime(5000); });
+    expect(analystWorkspaceApi.request).toHaveBeenCalledTimes(asked);
+    await act(async () => { hide(false); });
+    expect(analystWorkspaceApi.request).toHaveBeenCalledTimes(asked + 1);
+  } finally {
+    delete document.hidden;
+    jest.useRealTimers();
+  }
+});

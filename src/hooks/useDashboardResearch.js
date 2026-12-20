@@ -68,11 +68,8 @@ export default function useDashboardResearch({ riskRangeRefreshMs = DASHBOARD_RI
       // publication. Retain its original evidence for this publication date.
       // A returned missing/invalid/withdrawn source does revoke that source.
       // Tick is withdrawn on failure because its current status must be checked.
-      if (date === todayInNewYork()) {
-        sourceKeys.forEach((key, index) => {
-          if (results[index].status === 'fulfilled') sources[key] = results[index].value;
-        });
-      }
+      // Each fulfilled source was stored as it arrived, above. Storing them again here would put this cycle's Risk
+      // Range read back over a newer one the one-minute watch stored while a slow source was still loading.
       const readings = date === todayInNewYork() ? normalizeDashboardResearch(sources, { date, asOf }) : {};
       const error = results.find((result) => result.status === 'rejected')?.reason || null;
       setState({ readings, status: Object.keys(readings).length ? 'available' : 'unavailable', loading: false, error });

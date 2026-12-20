@@ -91,3 +91,50 @@ test('performance starts the day the account was funded, even by a transfer of p
   assert.equal(result.curve[0].date, '2026-05-18');
   close(result.periods.find((period) => period.label === '1D').returnPct, 1);
 });
+
+const runOf = (from, to, valueOn = () => 100000) => {
+  const nav = [];
+  for (let day = new Date(`${from}T12:00:00Z`); day <= new Date(`${to}T12:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+    const date = day.toISOString().slice(0, 10);
+    nav.push({ date, total: valueOn(date) });
+  }
+  return nav;
+};
+const fromOf = (result, label) => result.periods.find((period) => period.label === label).from;
+
+test('a month back from a month\'s last days stops at the shorter month\'s end, so no window drops its first days', () => {
+  const firstCounted = (last, label, start = '2025-01-01') => fromOf(accountPerformance({ nav: runOf(start, last) }), label);
+  // Dec 31: one month back is Nov 30, so Dec 1 counts (it rolled to Dec 1 and dropped it).
+  assert.equal(firstCounted('2026-12-31', '1M'), '2026-12-01');
+  assert.equal(firstCounted('2026-12-31', '3M'), '2026-10-01');
+  assert.deepEqual(['2027-03-29', '2027-03-30', '2027-03-31'].map((last) => firstCounted(last, '1M')), ['2027-03-01', '2027-03-01', '2027-03-01']);
+  assert.equal(firstCounted('2027-05-31', '1M'), '2027-05-01');
+  assert.equal(firstCounted('2027-05-31', '3M'), '2027-03-01');
+  assert.equal(firstCounted('2027-01-31', '1M'), '2027-01-01');
+  assert.equal(firstCounted('2028-02-29', '1Y', '2026-06-01'), '2027-03-01');
+  // An ordinary day is unchanged.
+  assert.equal(firstCounted('2026-12-15', '1M'), '2026-11-16');
+  assert.equal(firstCounted('2026-12-15', '1W'), '2026-12-09');
+  // A 2% move on Dec 1 is in both MTD and 1M on Dec 31.
+  const moved = accountPerformance({ nav: runOf('2026-06-01', '2026-12-31', (date) => (date >= '2026-12-01' ? 102000 : 100000)) });
+  close(moved.periods.find((period) => period.label === 'MTD').returnPct, 2);
+  close(moved.periods.find((period) => period.label === '1M').returnPct, 2);
+});
+
+test('only the opening days can be the funding day: a bad low reading later keeps the history', () => {
+  const nav = [['2026-05-14', 100000], ['2026-05-15', 101000], ['2026-05-18', 3000], ['2026-05-19', 101500], ['2026-05-20', 102000]]
+    .map(([date, total]) => ({ date, total }));
+  assert.equal(accountPerformance({ nav }).curve[0].date, '2026-05-14');
+  // A deposit far larger than the account, after it is funded, is netted out and resets nothing.
+  const grown = accountPerformance({ nav: [...runOf('2026-05-01', '2026-05-20', () => 100), { date: '2026-05-21', total: 3100 }],
+    flows: [{ date: '2026-05-21', amount: 3000 }] });
+  assert.equal(grown.curve[0].date, '2026-05-01');
+  assert.equal(grown.depositsNet, 3000);
+});
+
+test('All covers everything stored and outlives the first year', () => {
+  const young = accountPerformance({ nav: runOf('2026-09-01', '2026-12-15') });
+  assert.deepEqual(young.periods.filter((period) => period.partial).map((period) => period.label), ['YTD', '1Y', 'All']);
+  const old = accountPerformance({ nav: runOf('2026-04-29', '2027-06-15') });
+  assert.deepEqual(old.periods.filter((period) => period.partial).map((period) => [period.label, period.from]), [['All', '2026-04-30']]);
+});

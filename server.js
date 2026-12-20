@@ -204,7 +204,8 @@ const {
   toQuoteInstrument,
   buildQuoteMetadata,
   buildPeriodReturnsMetadata,
-  isDisplayableQuoteRow,
+  parseMultiRegionQuotesQuery,
+  splitQuoteRows,
 } = require('./src/services/providers/multiRegionQuoteIntegrity.cjs');
 const { changeFromPrevious, latestObservationChange } = require('./src/services/providers/observationChange.cjs');
 const {
@@ -7427,11 +7428,12 @@ async function buildRatesPayload(region, opts) {
       }
     }
 
-    const displayableRows = rows.filter(isDisplayableQuoteRow);
+    const { displayable: displayableRows, historyOnly } = splitQuoteRows(rows);
     out[tabKey] = marketQuoteReferenceStore.reconcileRows({
       mode: opts.wantPeriodReturns ? 'periods' : 'current',
       scope: `rates.${tabKey}`,
       incomingRows: displayableRows,
+      historyRows: historyOnly,
       expectedSymbols: [
         ...(tab.indices || []).map((index) => index.symbol),
         ...(tab.derived || []).map((index) => index.symbol),
@@ -7465,12 +7467,7 @@ app.get('/api/multi-region-quotes', async (req, res) => {
   const startTime = Date.now();
   if (ibkrStreamBridge.STREAM_ENABLED) overviewStreamSubscription.touch();
   try {
-    const { regions, includeSparklines = 'true', includePeriodReturns = 'false' } = req.query;
-    const requestedRegions = regions ? regions.split(',') : Object.keys(MARKET_REGIONS);
-    const wantPeriodReturns =
-      includePeriodReturns === 'true' || includePeriodReturns === true || includePeriodReturns === '1';
-    const wantSparklines = includeSparklines === 'true';
-    const requestKey = `GET /api/multi-region-quotes?regions=${requestedRegions.join(',')}&includeSparklines=${wantSparklines}&includePeriodReturns=${wantPeriodReturns}`;
+    const { requestedRegions, wantPeriodReturns, wantSparklines, requestKey } = parseMultiRegionQuotesQuery(req.query, Object.keys(MARKET_REGIONS));
 
     const results = await runInFlight(requestKey, async () => {
       const payload = {};
@@ -7498,11 +7495,12 @@ app.get('/api/multi-region-quotes', async (req, res) => {
         }
 
         const quotes = await Promise.all(region.indices.map((index) => buildQuoteRow(index, opts)));
-        const displayableQuotes = quotes.filter(isDisplayableQuoteRow);
+        const { displayable: displayableQuotes, historyOnly } = splitQuoteRows(quotes);
         payload[regionKey] = marketQuoteReferenceStore.reconcileRows({
           mode: wantPeriodReturns ? 'periods' : 'current',
           scope: regionKey,
           incomingRows: displayableQuotes,
+          historyRows: historyOnly,
           expectedSymbols: region.indices.map((index) => index.symbol),
           retentionReason: `${regionKey}_provider_refresh_unavailable`,
         });

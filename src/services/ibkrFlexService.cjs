@@ -102,6 +102,8 @@ const SNAPSHOT_FILE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:_\d{4}-\d{2}-\d{2})?\.json$/
 const snapshotFileThroughDate = (name) => name.slice(0, -'.json'.length).split('_').at(-1);
 const snapshotThroughDate = (snapshot) => String(snapshot.toDate || snapshot.date || '');
 
+const { flowHistory, statementFlows } = require('./ibkrFlexNavHistory.cjs');
+
 function latestSnapshot(config) {
   const dir = path.join(config.dataDir, 'snapshots');
   try {
@@ -134,13 +136,16 @@ function latestSnapshot(config) {
 // One account's open positions from the newest stored statement, summed by symbol
 // (the statement lists one row per lot). The statement is tens of megabytes, so the
 // parsed result is kept until a newer statement file appears.
+const statementFrom = (account, snapshot) => flexStatementDate(account.fromDate || snapshot.fromDate);
 let accountPositionsCache = null;
 function readAccountPositions(accountId, config = getConfig()) {
   const dir = path.join(config.dataDir, 'snapshots');
   let signature = '';
   try {
     signature = fs.readdirSync(dir).filter((name) => SNAPSHOT_FILE_PATTERN.test(name))
-      .map((name) => `${name}:${fs.statSync(path.join(dir, name)).mtimeMs}`).sort().at(-1) || '';
+      // Every statement file, not only the last by name: a re-fetched earlier day or a backfilled one changes which
+      // statement is newest without touching the last name.
+      .map((name) => `${name}:${fs.statSync(path.join(dir, name)).mtimeMs}`).sort().join('|');
   } catch { return null; }
   if (!accountPositionsCache || accountPositionsCache.signature !== signature || accountPositionsCache.dir !== dir) {
     const snapshot = latestSnapshot(config);
@@ -155,8 +160,6 @@ function readAccountPositions(accountId, config = getConfig()) {
         held.marketValue += Number(position.marketValue) || 0;
         bySymbol.set(symbol, held);
       }
-      const etDate = (iso) => (Number.isFinite(Date.parse(iso || ''))
-        ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null);
       return [account.accountId, {
         accountId: account.accountId,
         asOf: flexStatementDate(account.reportDate || account.toDate || snapshot.toDate),
@@ -166,11 +169,13 @@ function readAccountPositions(accountId, config = getConfig()) {
         navHistory: Array.isArray(account.navHistory) ? account.navHistory : [],
         // Money in and out: the Statement of Funds deposit and withdrawal lines, which carry cash transfers (an IRA's
         // funding) that Cash Transactions leaves out. Transfers to the account's own segment come in pairs and cancel.
-        flows: ((account.statementOfFunds || []).some((row) => ['DEP', 'WITH'].includes(row.lineType))
-          ? account.statementOfFunds.filter((row) => ['DEP', 'WITH'].includes(row.lineType))
-          : (account.cashTransactions || []).filter((row) => row.transactionType === 'Deposits/Withdrawals'))
-          .map((row) => ({ date: etDate(row.occurredAt), amount: Number(row.amount) }))
-          .filter((row) => row.date && Number.isFinite(row.amount)),
+        // A statement reaches back one year. Deposits from before its first day come from the history kept at each
+        // sync; the statement's own lines are always taken from the statement, so nothing is counted twice.
+        flows: [
+          ...flowHistory(account.accountId, { dataDir: config.dataDir })
+            .filter((row) => statementFrom(account, snapshot) && row.date < statementFrom(account, snapshot)),
+          ...statementFlows(account).map(({ date, amount }) => ({ date, amount })),
+        ],
       }];
     }));
     accountPositionsCache = { signature, dir, accounts };

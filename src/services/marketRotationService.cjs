@@ -102,7 +102,10 @@ function createMarketRotationService({
       const temporaryPath = `${referenceFilePath}.${process.pid}.tmp`;
       fs.writeFileSync(temporaryPath, JSON.stringify({ schemaVersion: 1, snapshot }), { mode: 0o600 });
       fs.renameSync(temporaryPath, referenceFilePath);
-    } catch { /* Retain the in-memory evidence if disk persistence fails. */ }
+    } catch (error) {
+      // Retain the in-memory evidence if disk persistence fails.
+      console.warn(`[market-rotation] snapshot not saved: ${error.message}`);
+    }
   }
   let completedAt = -Infinity;
   let inFlight = null;
