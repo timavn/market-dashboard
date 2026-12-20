@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { runAnalystPortfolioClose } = require('./run_analyst_portfolio_close.cjs');
 
 const NOW = Date.parse('2026-09-18T20:30:30Z');
-const base = { date: '2026-09-18', scheduledTime: '16:30', timeZone: 'America/New_York' };
+const base = { date: '2026-09-18', scheduledTime: '16:05', timeZone: 'America/New_York' };
 const response = (body, cache = 'no-store') => ({ ok: true, headers: new Headers({ 'cache-control': cache }), json: async () => body });
 
 test('a manual-only review policy skips the closing schedule without a capture POST', async () => {
@@ -36,12 +36,14 @@ test('a normal-day early check is read-only and silent', async () => {
   assert.equal(result.status, 'scheduled');
 });
 
-test('nights, weekends and holidays retry the previous close until the next pre-market open', async () => {
+test('evenings, weekends and holidays retry the previous close until its holdings can change', async () => {
   for (const [at, date, scheduledTime] of [
-    ['2026-09-19T07:59:00Z', '2026-09-18', '16:30'], // Saturday 3:59am ET
-    ['2026-09-20T18:00:00Z', '2026-09-18', '16:30'], // Sunday afternoon
-    ['2026-09-21T07:59:00Z', '2026-09-18', '16:30'], // Monday before 4:00am ET
-    ['2026-12-25T15:00:00Z', '2026-12-24', '13:30'], // holiday after an early close
+    ['2026-09-19T07:59:00Z', '2026-09-18', '16:05'], // Saturday 3:59am ET
+    ['2026-09-20T18:00:00Z', '2026-09-18', '16:05'], // Sunday afternoon
+    ['2026-09-21T07:59:00Z', '2026-09-18', '16:05'], // Monday before 4:00am ET, before overnight trading began
+    ['2026-12-25T15:00:00Z', '2026-12-24', '13:05'], // holiday after an early close
+    ['2026-12-19T15:00:00Z', '2026-12-18', '16:05'], // Saturday, with overnight trading
+    ['2026-12-21T00:59:00Z', '2026-12-18', '16:05'], // Sunday 7:59pm ET, the last minute before overnight fills
   ]) {
     const calls = [];
     const capturedAt = new Date(Date.parse(at) - 1000).toISOString();
@@ -52,10 +54,29 @@ test('nights, weekends and holidays retry the previous close until the next pre-
     assert.equal(result.status, 'ready', at);
     assert.deepEqual(calls, ['GET', 'POST', 'GET']);
   }
-  // From 4:00am ET the new session is current, so the old close is no longer accepted.
-  const result = await runAnalystPortfolioClose({ now: () => Date.parse('2026-09-21T08:00:00Z'),
-    fetchImpl: async () => response({ ...base, status: 'pending' }) });
-  assert.equal(result.reason, 'capture_identity_unverified');
+  // Once the next session is current (4:00am ET then; 8:00pm ET the evening before, since
+  // overnight trading began), the old close is no longer accepted.
+  for (const [at, date] of [['2026-09-21T08:00:00Z', '2026-09-18'], ['2026-12-21T01:00:00Z', '2026-12-18']]) {
+    const result = await runAnalystPortfolioClose({ now: () => Date.parse(at),
+      fetchImpl: async () => response({ ...base, date, status: 'pending' }) });
+    assert.equal(result.reason, 'capture_identity_unverified', at);
+  }
+});
+
+test('the capture time is the endpoint\'s own, on normal days and early closes, and no other is accepted', async () => {
+  const { createPortfolioCloseReview } = require('../src/services/analyst/analystPortfolioClose.cjs');
+  // 12:55pm ET on a normal day and on Christmas Eve: the real service answers, not a fixture.
+  for (const [at, scheduledTime] of [['2026-12-18T17:55:00Z', '16:05'], ['2026-12-24T17:55:00Z', '13:05']]) {
+    const service = createPortfolioCloseReview({ now: () => new Date(at), request: async () => assert.fail('No run to read'),
+      workspace: { initialize: async () => {}, call: async () => ({ value: undefined }) } });
+    const result = await runAnalystPortfolioClose({ now: () => Date.parse(at), fetchImpl: async () => response(await service.status()) });
+    assert.equal(result.status, 'scheduled', at);
+    assert.equal(result.scheduledTime, scheduledTime);
+  }
+  for (const scheduledTime of ['16:30', '13:05', undefined]) {
+    const result = await runAnalystPortfolioClose({ now: () => NOW, fetchImpl: async () => response({ ...base, scheduledTime, status: 'pending' }) });
+    assert.equal(result.reason, 'capture_identity_unverified', String(scheduledTime));
+  }
 });
 
 test('an already captured close is a single read-only check', async () => {
@@ -70,8 +91,8 @@ test('an already captured close is a single read-only check', async () => {
 
 test('early-close and winter captures use Eastern wall time', async () => {
   for (const [date, scheduledTime, capturedAt] of [
-    ['2026-11-27', '13:30', '2026-11-27T18:30:00Z'],
-    ['2026-12-01', '16:30', '2026-12-01T21:30:00Z'],
+    ['2026-11-27', '13:05', '2026-11-27T18:30:00Z'],
+    ['2026-12-01', '16:05', '2026-12-01T21:30:00Z'],
   ]) {
     const result = await runAnalystPortfolioClose({ now: () => Date.parse(capturedAt) + 1000,
       fetchImpl: async () => response({ ...base, date, scheduledTime, status: 'ready', capturedAt }) });

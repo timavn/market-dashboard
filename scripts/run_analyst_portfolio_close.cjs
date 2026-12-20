@@ -45,8 +45,10 @@ async function runAnalystPortfolioClose({
       continue;
     }
     transportFailures = 0;
+    // The capture time is the policy's own, never a copy kept here: a copy went
+    // stale when the capture moved from 4:30pm to 4:05pm ET and failed every run.
     if (result.date !== date || result.timeZone !== TIME_ZONE
-      || !['13:30', '16:30'].includes(result.scheduledTime)
+      || result.scheduledTime !== session.scheduledTime
       || (identity && ['runId', 'conversationId'].some(key => identity[key] && result[key] && result[key] !== identity[key]))) {
       return failed('capture_identity_unverified');
     }
