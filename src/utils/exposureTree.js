@@ -1,6 +1,7 @@
 import catalog from '../constants/exposureTree.json';
 import classifications from '../constants/securityClassifications.json';
 import { parseOptionSymbol } from '../services/optionsBook.cjs';
+import { PORTFOLIO_WEIGHT_TOLERANCE_PP } from './portfolioReviewRules';
 import { optionExposure } from './optionExposure';
 
 // The book as a tree: region, asset class, group, holding, each as signed % of net liquidation value. The catalog's
@@ -56,6 +57,8 @@ const held = (holdings) => (Array.isArray(holdings) ? holdings : [])
 
 /** The securities whose price the held options need. */
 export const optionUnderlyings = (holdings) => [...new Set(held(holdings).filter(isOption).map(symbolOf))].sort();
+/** Every security the book holds or holds options on. */
+export const heldSymbols = (holdings) => [...new Set(held(holdings).map(symbolOf))].sort();
 
 function optionLine(holding, nav, underlyings, now) {
   const symbol = symbolOf(holding);
@@ -85,6 +88,7 @@ function bookLines(holdings, nav, underlyings, now) {
   for (const holding of held(holdings)) {
     const line = isOption(holding) ? optionLine(holding, nav, underlyings, now) : shareLine(holding, nav);
     if (INVERSE.has(line.symbol)) {
+      line.inverse = true;
       if (line.pct !== null) line.pct = -line.pct;
       line.details.push('Inverse fund: counts on the opposite side');
     }
@@ -140,4 +144,42 @@ export function buildExposureTree({ holdings, nav, underlyings = {}, now = Date.
     Object.assign(region, total(region.assets.flatMap((asset) => asset.groups.flatMap((group) => group.lines))));
   }
   return { ...total(lines), regions, uncounted: lines.filter((line) => line.pct === null).map((line) => line.label) };
+}
+
+const share = ({ label, pct }, extra) => ({ label, weight: Math.abs(pct), ...extra });
+
+/**
+ * The strip above the tree. Gross is long plus short. Beta multiplies each counted line by its security's one-year
+ * beta to SPY (an option's line by its underlying's), and splits the products by sign, so a long with a negative beta
+ * adds to the short side; an inverse fund, already turned to its side, takes its beta unsigned. A line with no beta is
+ * named in `missing` and left out, never counted as 0. Sizes put each share line against its MIN and MAX with the
+ * Portfolio Review's tolerance; options are sized by contract and cash has no MAX, so neither is counted. `risk` is
+ * symbol -> { beta, sizing: { min, max } }, or null until it is read, which leaves beta and sizes null.
+ */
+export function exposureSummary(tree, risk) {
+  const lines = tree.regions.flatMap((region) => region.assets.flatMap((asset) => asset.groups.flatMap((group) => group.lines)))
+    .filter((line) => !line.empty && line.pct !== null);
+  const summary = { gross: tree.long + tree.short, beta: null, sizes: null };
+  if (!risk) return summary;
+  const weighted = [];
+  const missing = [];
+  for (const line of lines) {
+    const beta = finite(risk[line.symbol]?.beta);
+    if (beta === null) missing.push(line.label);
+    else weighted.push({ pct: line.pct * (line.inverse ? Math.abs(beta) : beta) });
+  }
+  if (weighted.length) summary.beta = { ...total(weighted), missing };
+  const sizes = { over: [], within: [], under: [], unsized: [] };
+  for (const line of lines.filter((item) => !item.estimated)) {
+    const { min, max } = risk[line.symbol]?.sizing || {};
+    if (finite(min) === null || finite(max) === null) sizes.unsized.push(line.label);
+    else if (max >= 100) continue;
+    else if (Math.abs(line.pct) - max > PORTFOLIO_WEIGHT_TOLERANCE_PP + 1e-9) sizes.over.push(share(line, { limit: max }));
+    else if (min - Math.abs(line.pct) > PORTFOLIO_WEIGHT_TOLERANCE_PP + 1e-9) sizes.under.push(share(line, { limit: min }));
+    else sizes.within.push(share(line, { min, max }));
+  }
+  const heaviest = (left, right) => right.weight - left.weight || left.label.localeCompare(right.label);
+  for (const list of [sizes.over, sizes.within, sizes.under]) list.sort(heaviest);
+  if (sizes.over.length + sizes.within.length + sizes.under.length) summary.sizes = sizes;
+  return summary;
 }

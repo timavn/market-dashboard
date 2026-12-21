@@ -28,6 +28,21 @@
 .exposure-tree__header h2 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .exposure-tree__missing { overflow: hidden; color: var(--tree-short); text-overflow: ellipsis; }
 .exposure-tree__key { display: flex; gap: 16px; margin-left: auto; color: var(--tree-muted); }
+/* The strip: gross, the book's two sides as % of NLV and times beta on one shared scale, and sizes against MIN and MAX. */
+.exposure-tree__strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; flex: 0 0 auto; box-sizing: border-box; min-height: 30px; padding: 4px 10px; border-bottom: 1px solid var(--tree-rule); white-space: nowrap; }
+.exposure-tree__strip > span, .exposure-tree__bar, .exposure-tree__sizes { display: flex; align-items: center; gap: 7px; }
+.exposure-tree__bar { flex: 1 1 280px; max-width: 460px; }
+.exposure-tree__bar > span:first-child { flex: 0 0 4.6em; color: var(--tree-muted); }
+.exposure-tree__track { position: relative; flex: 1; min-width: 60px; height: 10px; background: #eef1f4; }
+.exposure-tree__track > span { position: absolute; top: 0; bottom: 0; }
+.exposure-tree__track > .is-short { right: calc(100% - var(--zero) + 1px); background: var(--tree-short); }
+.exposure-tree__track > .is-long { left: calc(var(--zero) + 1px); background: var(--tree-long); }
+.exposure-tree__track::after { content: ''; position: absolute; top: -3px; bottom: -3px; left: var(--zero); border-left: 1px solid var(--tree-ink); }
+.exposure-tree__sizes { margin-left: auto; }
+.exposure-tree__sizes > * + *::before { content: '·'; margin-right: 7px; color: var(--tree-muted); font-weight: 400; }
+.exposure-tree__sizes .is-over { color: #b45309; }
+.exposure-tree__sizes .is-under { color: #1d4ed8; }
+.exposure-tree__muted { color: var(--tree-muted); }
 .exposure-tree__empty { display: grid; flex: 1; place-items: center; color: var(--tree-muted); }
 
 .exposure-tree__body { container-type: size; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }

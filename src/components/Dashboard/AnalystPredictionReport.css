@@ -211,11 +211,9 @@
 .analyst-prediction-structure-tick:is([aria-expanded="true"], :focus-visible) i { box-shadow: 0 0 0 1px #fff, 0 0 0 2px var(--portfolio-review-blue, #2563eb); }
 .analyst-prediction-structure-steps i.is-higher { background: #10b981; }
 .analyst-prediction-structure-steps i.is-lower { background: #ef4444; }
-/* Width: one bar under each tick, at the ticks' own pitch. */
-.analyst-prediction-structure-widths { display: inline-flex; align-items: flex-end; height: 10px; margin-top: 1px; }
-.analyst-prediction-structure-widths i { flex: none; width: 4px; margin: 0 0.75px; border-radius: 1px 1px 0 0; background: #d1d5db; }
-.analyst-prediction-structure-widths i.is-higher { background: #10b981; }
-.analyst-prediction-structure-widths i.is-lower { background: #ef4444; }
+/* Width ticks sit under the clickable ticks, at their pitch. */
+.analyst-prediction-structure-steps.analyst-prediction-structure-widths { gap: 0; }
+.analyst-prediction-structure-widths i { margin: 0 0.75px; }
 .analyst-prediction-alpha-line { display: flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
 .analyst-prediction-alpha-line__value { font-weight: 500; }
 .analyst-prediction-alpha-line__relation { font-size: 9px; }

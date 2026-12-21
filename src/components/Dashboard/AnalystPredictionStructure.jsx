@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { rangeWidthRun, rangeWidthSentence } from '../../utils/rangeWidthRun';
+import RangeWidthTicks from './RangeWidthTicks';
 
 // Higher highs and higher lows of the published Risk Range, as the Predictive Markets board draws them.
 const STEP_CLASS = { '+': 'is-higher', '-': 'is-lower', '=': 'is-unchanged' };
@@ -47,21 +49,18 @@ const sessionWidth = ({ low, high }, unit) => {
   return unit === '%' ? Math.round((top - bottom) * 100) : ((top - bottom) / ((top + bottom) / 2)) * 100;
 };
 const widthText = (width, unit) => (unit === '%' ? `${width} bp` : `${width.toFixed(1)}%`);
-/** One bar under each tick, as tall as that session's range was wide against the others shown: green wider than the session before, red narrower. */
-function WidthBars({ sessions, unit }) {
-  const all = sessions.map(session => sessionWidth(session, unit));
-  const widths = all.slice(1);
-  if (!widths.length || widths.some(width => width === null)) return null;
-  const low = Math.min(...widths);
-  const spread = Math.max(...widths) - low;
-  const listed = sessions.slice(1).map((session, index) => `${session.date} ${widthText(widths[index], unit)}`).join(' · ');
-  return <span className="analyst-prediction-stack analyst-prediction-structure-leg">
+/** Width under the highs and lows: a tick a session, wider or narrower; a click shows each session's percent change. */
+function WidthLeg({ sessions, unit }) {
+  const widths = sessions.map(session => sessionWidth(session, unit));
+  if (widths.length < 2 || widths.some(width => width === null)) return null;
+  const reading = rangeWidthRun(widths);
+  const format = width => widthText(width, unit);
+  const listed = sessions.map((session, index) => `${session.date} ${format(widths[index])}`).join(' · ');
+  const label = `Width: ${rangeWidthSentence(reading, widths, format)} · ${listed}`;
+  return <span className="analyst-prediction-stack analyst-prediction-structure-leg" title={label}>
     <span className="analyst-prediction-structure-count" />
-    <span className="analyst-prediction-structure-widths" role="img" aria-label={`Range width, oldest to today: ${listed}`} title={listed}>
-      {widths.map((width, index) => <i key={index}
-        className={all[index] === null || width === all[index] ? undefined : width > all[index] ? 'is-higher' : 'is-lower'}
-        style={{ height: `${Math.round(30 + 70 * (spread > 0 ? (width - low) / spread : 0))}%` }} />)}
-    </span>
+    <RangeWidthTicks widths={widths} label={label}
+      className="analyst-prediction-structure-steps analyst-prediction-structure-widths" />
   </span>;
 }
 /** The highs' and the lows' run count, each with its sessions oldest to today, then the width of each session's range. */
@@ -100,7 +99,7 @@ function StructureRuns({ low, high, sessions, unit }) {
   return <span className="analyst-prediction-structure-runs"
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null); }}>
     {rows}
-    <WidthBars sessions={sessions} unit={unit} />
+    <WidthLeg sessions={sessions} unit={unit} />
     {session && <span role="tooltip" className="analyst-prediction-structure-note">
       {`${session.date} · Low ${session.low}${unit} · High ${session.high}${unit}${sessionWidth(session, unit) === null ? ''
         : ` · Width ${widthText(sessionWidth(session, unit), unit)}`}`}</span>}

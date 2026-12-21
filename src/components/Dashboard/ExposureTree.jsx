@@ -2,7 +2,8 @@ import React, { useMemo } from 'react';
 import LoadingIndicator from '../common/LoadingIndicator';
 import { useSurfaceActivity } from '../common/PersistentSurface';
 import useOptionUnderlyings from '../../hooks/useOptionUnderlyings';
-import { buildExposureTree, optionUnderlyings } from '../../utils/exposureTree';
+import useSecurityRisk from '../../hooks/useSecurityRisk';
+import { buildExposureTree, exposureSummary, heldSymbols, optionUnderlyings } from '../../utils/exposureTree';
 import './ExposureTree.css';
 
 // The dock's Tree window: the live book as region, asset class, group and holding, each in % of net liquidation value.
@@ -24,6 +25,42 @@ const pacificTime = (value) => {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value)).map(({ type, value: text }) => [type, text]));
   return `${parts.month} ${parts.day} ${parts.hour}:${parts.minute} PT`;
 };
+
+const BETA_NOTE = 'Each line × its one-year daily beta to SPY; an option by its underlying\'s. A long with a negative beta counts on the short side.';
+const list = (entries, text) => entries.map((entry) => `${entry.label} ${entry.weight.toFixed(1)}% (${text(entry)})`).join('\n');
+
+/** Short to the left of zero and long to the right, on the scale both bars share, then the net. */
+function Bar({ label, totals, scale, title }) {
+  const width = (value) => `${(value / (scale.short + scale.long)) * 100}%`;
+  return <div className="exposure-tree__bar" title={title}>
+    <span>{label}</span>
+    <i className="is-short">{size(totals.short)}</i>
+    <span className="exposure-tree__track" style={{ '--zero': width(scale.short) }} aria-hidden="true">
+      <span className="is-short" style={{ width: width(totals.short) }} /><span className="is-long" style={{ width: width(totals.long) }} />
+    </span>
+    <i className="is-long">{size(totals.long)}</i>
+    <span>Net <b className={tone(totals.net)}>{signed(totals.net)}</b></span>
+  </div>;
+}
+
+function ExposureStrip({ tree, risk }) {
+  const { gross, beta, sizes } = exposureSummary(tree, risk);
+  const scale = { short: Math.max(tree.short, beta?.short || 0), long: Math.max(tree.long, beta?.long || 0) };
+  return <div className="exposure-tree__strip">
+    <span>Gross <b>{size(gross)}</b></span>
+    <Bar label="% of NLV" totals={tree} scale={scale} />
+    {beta ? <Bar label="× beta" totals={beta} scale={scale} title={BETA_NOTE} />
+      : <div className="exposure-tree__bar"><span>× beta</span>{risk ? <span className="exposure-tree__muted">Unavailable</span>
+        : <LoadingIndicator label="Loading beta and sizing" size="sm" />}</div>}
+    {beta?.missing.length > 0 && <span className="exposure-tree__muted" title={beta.missing.join('\n')}>{beta.missing.length} without beta, not counted</span>}
+    {risk && <span className="exposure-tree__sizes">Sizes {sizes ? <>
+      <b className="is-over" title={list(sizes.over, (entry) => `MAX ${entry.limit}%`)}>{sizes.over.length} over MAX</b>
+      <span title={list(sizes.within, (entry) => `${entry.min}–${entry.max}%`)}>{sizes.within.length} in band</span>
+      <b className="is-under" title={list(sizes.under, (entry) => `MIN ${entry.limit}%`)}>{sizes.under.length} under MIN</b>
+      {sizes.unsized.length > 0 && <span className="exposure-tree__muted" title={sizes.unsized.join('\n')}>{sizes.unsized.length} not sized</span>}
+    </> : <span className="exposure-tree__muted">Unavailable</span>}</span>}
+  </div>;
+}
 
 const rowsOf = (group) => 1 + group.lines.length;
 /** An asset class taller than a column is cut, in order, into as many columns of about the same height as it needs. */
@@ -79,6 +116,8 @@ export default function ExposureTree({ portfolioData, isLoading = false }) {
   const holdings = portfolioData?.holdings;
   const symbols = useMemo(() => optionUnderlyings(holdings), [holdings]);
   const { ready, underlyings } = useOptionUnderlyings(symbols, active);
+  const held = useMemo(() => heldSymbols(holdings), [holdings]);
+  const risk = useSecurityRisk(held, active);
   const tree = useMemo(() => (ready ? buildExposureTree({ holdings, nav: portfolioData?.accountSummary?.netLiquidation, underlyings }) : null),
     [ready, holdings, portfolioData, underlyings]);
   // The type is sized so the whole tree fits the window: its width and height in em are known from its columns and rows.
@@ -99,6 +138,7 @@ export default function ExposureTree({ portfolioData, isLoading = false }) {
         <span className="exposure-tree__key"><span>Boxes: <b>net</b>, then long and short</span><span>≈ option exposure, estimated</span></span>
       </>}
     </header>
+    {tree && <ExposureStrip tree={tree} risk={risk} />}
     {!tree ? <div className="exposure-tree__empty">{waiting ? <LoadingIndicator label="Loading exposure tree" centered /> : 'Unavailable'}</div>
       : <div className="exposure-tree__body"><div className="exposure-tree__canvas" style={fit}>
         <Box root node={{ ...tree, label: 'Portfolio' }} />

@@ -68,7 +68,3 @@
 .futures-sheet__ticks i { width: 0.3em; height: 0.9em; border-radius: 1px; background: #d1d5db; }
 .futures-sheet__ticks i.is-higher { background: #10b981; }
 .futures-sheet__ticks i.is-lower { background: #ef4444; }
-.futures-sheet__widths { display: inline-flex; align-items: flex-end; gap: 0.1em; height: calc(var(--futures-row) - 5px); vertical-align: middle; }
-.futures-sheet__widths i { width: 0.3em; border-radius: 1px 1px 0 0; background: #d1d5db; }
-.futures-sheet__widths i.is-higher { background: #10b981; }
-.futures-sheet__widths i.is-lower { background: #ef4444; }

@@ -1,6 +1,6 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FuturesSheet, { formatContractPrice, formatRangeLevel } from './FuturesSheet';
 
 const AT = '2026-12-18T14:50:00.000Z';
@@ -56,12 +56,14 @@ test('a row shows its month, unsigned moves, signals as published and the setup 
   expect(cell('ZN', 'highs').querySelectorAll('i')).toHaveLength(3);
   expect(cell('ZN', 'lows')).toHaveTextContent('LL 2');
   expect(cell('ZN', 'lows')).toHaveAttribute('title', 'Dec 15 4.79 · Dec 16 4.80 · Dec 17 4.79 · Dec 18 4.78');
-  // Width is bars only: the narrowest session is the shortest, the widest (today) the tallest.
-  expect(cell('ZN', 'width').textContent).toBe('');
-  expect([...cell('ZN', 'width').querySelectorAll('i')].map((bar) => bar.style.height)).toEqual(['33%', '20%', '60%', '100%']);
-  // Green is wider than the session before, red narrower; the first session has none to compare.
-  expect([...cell('ZN', 'width').querySelectorAll('i')].map((bar) => bar.className)).toEqual(['', 'is-lower', 'is-higher', 'is-higher']);
-  expect(cell('ZN', 'width')).toHaveAttribute('title', 'Dec 15 19 bp · Dec 16 18 bp · Dec 17 21 bp · Dec 18 24 bp');
+  // Width is ticks only, a session against the one before; a click shows each session's percent change above them.
+  expect(cell('ZN', 'width')).toHaveTextContent('');
+  expect([...cell('ZN', 'width').querySelectorAll('i')].map((tick) => tick.className)).toEqual(['is-lower', 'is-higher', 'is-higher']);
+  expect(cell('ZN', 'width')).toHaveAttribute('title', 'Wider 2 sessions running, from 18 bp to 24 bp · Dec 15 19 bp · Dec 16 18 bp · Dec 17 21 bp · Dec 18 24 bp');
+  fireEvent.click(within(cell('ZN', 'width')).getByRole('button'));
+  expect([...screen.getByRole('tooltip').children].map((change) => [change.textContent, change.className])).toEqual([['5%', 'is-lower'], ['17%', 'is-higher'], ['14%', 'is-higher']]);
+  fireEvent.click(within(cell('ZN', 'width')).getByRole('button'));
+  expect(screen.queryByRole('tooltip')).toBeNull();
   expect(document.querySelector('[data-column="position"]')).toBeNull();
   expect(cell('ZN', 'atr2')).toHaveTextContent('1,120');
   expect(cell('ZN', 'next')).toHaveTextContent('-0.01%');

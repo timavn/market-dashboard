@@ -1,6 +1,6 @@
 import catalog from '../constants/exposureTree.json';
 import classifications from '../constants/securityClassifications.json';
-import { buildExposureTree, optionUnderlyings, placeSecurity } from './exposureTree';
+import { buildExposureTree, exposureSummary, heldSymbols, optionUnderlyings, placeSecurity } from './exposureTree';
 import { impliedVolatility, optionExposure } from './optionExposure';
 
 const NOW = Date.parse('2026-12-18T23:27:00Z');
@@ -78,6 +78,37 @@ test('no tree without an account value; closed lines and event contracts are not
   const tree = build([stock('GS', 0, 0), { ...option('KXCPIYOY', 'x', 5, 0.4), isPredictionMarket: true }]);
   expect(tree).toMatchObject({ long: 0, short: 0, uncounted: [] });
   expect(optionUnderlyings([option('TLT', '270319C00082000', 1, 1), option('QQQ', '270129P00655000', 1, 1), stock('GS', 1, 1)])).toEqual(['QQQ', 'TLT']);
+});
+
+test('the strip weighs each counted line by its beta, splits by sign, and names the lines with none', () => {
+  const tree = build([stock('GS', -5, -3000), stock('SPDN', 400, 4000), stock('TLT', 10, 2000), stock('TBIL', 100, 20000), stock('EWJ', -10, -2000),
+    option('QQQ', '270129P00655000', 5, 11), option('USO', '270319P00134000', 1, null)], { QQQ: { spot: 677.9 } });
+  const puts = find(tree, 'us', 'equities', 'Index').lines.find((line) => line.label === 'QQQ puts');
+  const risk = { GS: { beta: 1.2 }, SPDN: { beta: -1 }, TLT: { beta: -0.2 }, TBIL: { beta: 0 }, QQQ: { beta: 1.1 }, USO: { beta: 0.4 } };
+  const { gross, beta } = exposureSummary(tree, risk);
+  expect(gross).toBeCloseTo(tree.long + tree.short);
+  // SPDN is already turned short, so its negative beta must not turn it back; TLT's negative beta moves a long to the short side.
+  expect(beta.long).toBe(0);
+  expect(beta.short).toBeCloseTo(3 * 1.2 + 4 + 2 * 0.2 - puts.pct * 1.1);
+  expect(beta.net).toBeCloseTo(-beta.short);
+  // EWJ has no beta and the USO put no value: neither is counted, and only EWJ is named here (the put is named in the header).
+  expect(beta.missing).toEqual(['EWJ']);
+  expect(exposureSummary(tree, null)).toEqual({ gross, beta: null, sizes: null });
+  expect(exposureSummary(tree, { GS: { beta: null } }).beta).toBeNull();
+});
+
+test('sizes compare share lines with MIN and MAX within the review tolerance, and leave out options and cash', () => {
+  const tree = build([stock('GS', -5, -3000), stock('HOOD', -50, -5000), stock('SPDN', 400, 4000), stock('TLT', 10, 2000), stock('TBIL', 100, 20000),
+    option('QQQ', '270129P00655000', 5, 11)], { QQQ: { spot: 677.9 } });
+  const band = (min, max) => ({ beta: 1, sizing: { min, max } });
+  const { sizes } = exposureSummary(tree, { GS: band(1, 2.95), HOOD: band(1.5, 4.5), SPDN: band(4.5, 9), TLT: { beta: 1, sizing: null },
+    TBIL: band(0, 100), QQQ: band(2, 4) });
+  expect(sizes.over).toEqual([{ label: 'HOOD', weight: 5, limit: 4.5 }]);
+  expect(sizes.within).toEqual([{ label: 'GS', weight: 3, min: 1, max: 2.95 }]);
+  expect(sizes.under).toEqual([{ label: 'SPDN', weight: 4, limit: 4.5 }]);
+  expect(sizes.unsized).toEqual(['TLT']);
+  expect(exposureSummary(tree, { TLT: { beta: 1, sizing: null } }).sizes).toBeNull();
+  expect(heldSymbols([option('TLT', '270319C00082000', 1, 1), stock('GS', 1, 1), stock('TLT', 1, 1)])).toEqual(['GS', 'TLT']);
 });
 
 test('every labelled security has a place, and the catalog names each security once', () => {

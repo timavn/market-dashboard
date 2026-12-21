@@ -6,6 +6,8 @@ import useFuturesBoard from '../../hooks/useFuturesBoard';
 import { delayedMarkerMarketContext } from '../../utils/delayedMarkerMarketContext';
 import AnalystSpinner from './AnalystSpinner';
 import DelayedDataMarker from './DelayedDataMarker';
+import { rangeWidthRun, rangeWidthSentence } from '../../utils/rangeWidthRun';
+import RangeWidthTicks from './RangeWidthTicks';
 import './FuturesSheet.css';
 
 // The dock's Futures window: one spreadsheet row per contract, grouped by asset class. Figures come from /api/futures/board
@@ -61,6 +63,7 @@ const signal = (name, reading, detail) => {
 const RUNS = { high: { 1: 'HH', '-1': 'LH' }, low: { 1: 'HL', '-1': 'LL' } };
 const STEPS = { '+': ['is-higher', 'higher'], '-': ['is-lower', 'lower'], '=': ['', 'unchanged'] };
 const sessionDay = (value) => new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const WIDTH_STEPS = { '+': 'wider', '-': 'narrower', '=': 'unchanged' };
 const widthText = (value, unit) => (unit === 'bp' ? `${value} bp` : `${value.toFixed(1)}%`);
 
 /** One leg's run (HH 2, LL 3) and its session-to-session ticks, oldest to today. */
@@ -76,18 +79,17 @@ const leg = (row, side) => {
     </span> };
 };
 
-/** One bar a session, each as tall as that range was wide against the others shown: green wider than the session before, red narrower. */
-const widthBars = (row) => {
+/** Width against the session before, a tick a session; a click shows each session's percent change above the ticks. */
+const widthLeg = (row) => {
   const sessions = row.structure?.sessions;
   if (!sessions?.length) return { text: DASH, tone: 'is-empty' };
   const widths = sessions.map((session) => session.width);
-  const low = Math.min(...widths);
-  const spread = Math.max(...widths) - low;
-  const listed = sessions.map((session) => `${sessionDay(session.date)} ${widthText(session.width, row.structure.unit)}`).join(' · ');
-  return { title: listed, label: `Range width, oldest to today: ${listed}`,
-    text: <span className="futures-sheet__widths">{widths.map((width, index) => <i key={sessions[index].date}
-      className={index === 0 || width === widths[index - 1] ? undefined : width > widths[index - 1] ? 'is-higher' : 'is-lower'}
-      style={{ height: `${Math.round(20 + 80 * (spread > 0 ? (width - low) / spread : 0))}%` }} />)}</span> };
+  const reading = rangeWidthRun(widths);
+  const format = (width) => widthText(width, row.structure.unit);
+  const sentence = rangeWidthSentence(reading, widths, format);
+  const listed = sessions.map((session) => `${sessionDay(session.date)} ${format(session.width)}`).join(' · ');
+  return { title: `${sentence} · ${listed}`, label: `Width: ${sentence}; ${[...reading.steps].map((step) => WIDTH_STEPS[step]).join(', ')}`,
+    text: <RangeWidthTicks widths={widths} className="futures-sheet__ticks" label={`Width: ${sentence}; ${[...reading.steps].map((step) => WIDTH_STEPS[step]).join(', ')}`} /> };
 };
 
 /** The row's delivery month; a click lists the others still trading and the row follows the one picked. */
@@ -136,8 +138,8 @@ const COLUMNS = [
       read: (row) => leg(row, 'high') },
     { key: 'lows', label: 'Lows', width: 100, align: 'left', help: 'Range bottom against the session before: run of higher or lower lows, then each session, oldest to today',
       read: (row) => leg(row, 'low') },
-    { key: 'width', label: 'Width', width: 72, align: 'center', help: "Each session's range width, oldest to today: a taller bar is a wider range, green when wider than the session before and red when narrower. Percent of the midpoint; basis points on a yield",
-      read: widthBars },
+    { key: 'width', label: 'Width', width: 66, align: 'center', help: 'Range width against the session before, oldest to today: green wider, red narrower. Click the ticks for each session\'s percent change',
+      read: widthLeg },
   ] },
   { title: '', columns: [
     { key: 'setup', label: 'Setup', width: 46, align: 'center', help: 'Long: Trade and Trend both Bullish in the bottom third of the range. Short: both Bearish in the top third.',

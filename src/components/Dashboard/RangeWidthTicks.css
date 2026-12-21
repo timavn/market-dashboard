@@ -1,0 +1,11 @@
+.range-width-ticks { display: inline-flex; flex: none; align-items: center; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.range-width-ticks:focus { outline: none; }
+.range-width-ticks:is([aria-expanded="true"], :focus-visible) { box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--portfolio-review-blue, #2563eb); border-radius: 1px; }
+/* Each session's change in width, above the ticks it belongs to, oldest to today. */
+.range-width-ticks__changes {
+  position: fixed; z-index: 4000; display: flex; gap: 6px; transform: translate(-50%, calc(-100% - 5px));
+  padding: 2px 7px; border: 1px solid #dbe1e8; border-radius: 3px; background: #fff; color: #6b7280;
+  font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+.range-width-ticks__changes .is-higher { color: #059669; }
+.range-width-ticks__changes .is-lower { color: #dc2626; }

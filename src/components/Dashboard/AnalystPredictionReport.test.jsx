@@ -331,13 +331,15 @@ test('clicking a Structure tick shows that session’s date, low and high', () =
   const tick = name => within(ust10y).getByRole('button', { name });
   fireEvent.click(tick('Dec 18 high, higher'));
   expect(within(ust10y).getByRole('tooltip')).toHaveTextContent('Dec 18 · Low 4.78% · High 5.02% · Width 24 bp');
-  // Under the ticks, one bar a session as tall as its range was wide: a yield's width in basis points, today's the tallest here.
-  const bars = within(ust10y).getByRole('img', { name: 'Range width, oldest to today: Dec 17 20 bp · Dec 18 24 bp' });
-  expect([...bars.querySelectorAll('i')].map(bar => bar.style.height)).toEqual(['30%', '100%']);
-  // Dec 16 was 21 bp: Dec 17 narrower (red), Dec 18 wider (green).
-  expect([...bars.querySelectorAll('i')].map(bar => bar.className)).toEqual(['is-lower', 'is-higher']);
-  expect(bars).toHaveTextContent('');
-  expect(within(saved).queryByRole('img', { name: /Range width/ })).toBeNull();
+  // Under the highs and lows, width is a tick a session; a click shows each session's percent change above them.
+  const width = within(ust10y).getByRole('button', { name: 'Width: Wider 1 session running, from 20 bp to 24 bp · Dec 16 21 bp · Dec 17 20 bp · Dec 18 24 bp' });
+  expect([...width.querySelectorAll(':scope > i')].map(tick => tick.className)).toEqual(['is-lower', 'is-higher']);
+  expect(width.previousSibling).toHaveTextContent('');
+  fireEvent.click(width);
+  expect([...document.body.querySelector('.range-width-ticks__changes').children].map(change => [change.textContent, change.className])).toEqual([['5%', 'is-lower'], ['20%', 'is-higher']]);
+  fireEvent.click(width);
+  expect(document.body.querySelector('.range-width-ticks__changes')).toBeNull();
+  expect(within(saved).queryByRole('button', { name: /^Width/ })).toBeNull();
   expect(tick('Dec 18 high, higher')).toHaveAttribute('aria-expanded', 'true');
   // Another tick moves the note, as the arrow keys do; a second click, Escape or leaving the ticks closes it.
   fireEvent.click(tick('Dec 18 low, lower'));
@@ -349,7 +351,8 @@ test('clicking a Structure tick shows that session’s date, low and high', () =
   fireEvent.click(tick('Dec 17 high, higher'));
   fireEvent.blur(tick('Dec 17 high, higher'));
   expect(within(ust10y).queryByRole('tooltip')).toBeNull();
-  expect(within(noVolume).getAllByRole('button')).toHaveLength(4);
+  // Four session ticks and the width ticks.
+  expect(within(noVolume).getAllByRole('button')).toHaveLength(5);
   // Reports saved before the ranges were carried, or with a session missing, keep plain ticks.
   [saved, partial].forEach(old => {
     expect(within(old).queryByRole('button')).toBeNull();
