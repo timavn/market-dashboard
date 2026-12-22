@@ -100,6 +100,19 @@ describe('IBKR position normalization', () => {
     expect(normalizeIbkrPosition({ account: 'U1', conId: 1, symbol: 'QQQ', secType: 'STK', multiplier: '100', position: 2, avgCost: 600 }, { mark: 640 }).marketValue).toBe(1280);
   });
 
+  test('values a short future per contract: the mark times its multiplier', () => {
+    const future = normalizeIbkrPosition(
+      { account: 'U1', conId: 923367054, symbol: 'M6E', localSymbol: 'M6EH7', secType: 'FUT', multiplier: '12500', position: -3, avgCost: 13416.25 },
+      { mark: 1.0783, priceState: 'live', referenceClose: 1.0733 },
+    );
+    expect(future.price).toBe(1.0783);
+    expect(future.marketValue).toBeCloseTo(-40436.25, 6);
+    expect(future.costBasis).toBeCloseTo(-40248.75, 6);
+    expect(future.gainLoss).toBeCloseTo(-187.5, 6);
+    expect(future.dayGainLoss).toBeCloseTo(-187.5, 6);
+    expect(future.dayChangePercent).toBeCloseTo(-0.466, 3);
+  });
+
   test('does not turn a structured mark failure into a zero value', () => {
     const failure = {
       account: 'U1',

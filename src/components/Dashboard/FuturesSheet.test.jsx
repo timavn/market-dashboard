@@ -99,7 +99,7 @@ test('clicking a month lists the others, and picking one fills the row with that
   expect(month).toHaveTextContent('Mar 27');
   expect(cell('ZN', 'month')).not.toHaveClass('is-picked');
   fireEvent.click(month);
-  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Mar 27 · most volume', 'Jun 27']);
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Mar 27', 'Jun 27']);
   fireEvent.click(screen.getByRole('option', { name: 'Jun 27' }));
   await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith('/api/futures/board?months=ZNM27.CBT', expect.anything()));
   // Until that month arrives the cell is loading, so March's figures never stand under June.
@@ -112,12 +112,25 @@ test('clicking a month lists the others, and picking one fills the row with that
   expect(screen.queryByRole('status', { name: 'Loading month' })).not.toBeInTheDocument();
   // Picking the most-traded month goes back to following the volume.
   fireEvent.click(month);
-  fireEvent.click(screen.getByRole('option', { name: 'Mar 27 · most volume' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Mar 27' }));
   await screen.findByText("106'05.0");
   expect(global.fetch).toHaveBeenLastCalledWith('/api/futures/board', expect.anything());
   expect(cell('ZN', 'month')).not.toHaveClass('is-picked');
   // A contract with nothing else trading is plain text.
   expect(cell('CL', 'month').querySelector('button')).toBeNull();
+});
+
+test('each month in the list shows its volume today, its share and its three-session average', async () => {
+  const body = board();
+  Object.assign(body.rows[0], { contract: { symbol: 'ZNH27.CBT', month: 'Mar 27' }, activeContract: 'ZNH27.CBT', price: { value: 106, asOf: AT },
+    months: [{ symbol: 'ZNH27.CBT', month: 'Mar 27', volume: 1243000, share: 92.4, average: 1310500 },
+      { symbol: 'ZNM27.CBT', month: 'Jun 27', volume: 33400, share: 7.6, average: null }] });
+  global.fetch.mockImplementation(() => reply(body));
+  render(<FuturesSheet />);
+  fireEvent.click(await screen.findByRole('combobox', { name: '10Y Treasury month' }));
+  expect(screen.getAllByRole('option').map((option) => [...option.querySelectorAll('.futures-sheet-months__row > span')].map((part) => part.textContent)))
+    .toEqual([['Mar 27', '1.24M', '92%', '1.31M'], ['Jun 27', '33.4K', '8%', '–']]);
+  expect(document.querySelector('.futures-sheet-months__row.is-header')).toHaveTextContent('MonthTodayShare3D avg');
 });
 
 test('a micro worth a tenth of a coin shows that, not zero', async () => {

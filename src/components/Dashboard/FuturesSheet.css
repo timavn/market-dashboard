@@ -60,6 +60,12 @@
 .futures-sheet tbody .is-picked { color: #2f6fb3; }
 .futures-sheet-months { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 .futures-sheet-months button { display: block; padding: 3px 10px; font-size: 12px; line-height: 16px; white-space: nowrap; }
+/* Month, then its volume figures right-aligned in fixed columns so they compare down the list. */
+.futures-sheet-months__row { display: grid; grid-template-columns: 50px 58px 44px 58px; column-gap: 8px; text-align: right; }
+.futures-sheet-months__row > :first-child { text-align: left; }
+.futures-sheet-months__row.is-header { padding: 2px 10px 3px; border-bottom: 1px solid #e5e7eb; color: #667085; font-size: 11px; line-height: 14px; }
+/* The picked month is the one in the cell, so nothing in the list is bold. */
+.futures-sheet-months button { font-weight: 400; }
 .futures-sheet td[data-column="published"] i { margin-left: 4px; color: var(--futures-muted); font-size: 0.82em; font-style: normal; }
 /* Range structure: a run label and one tick a session, sized in ems so they shrink with the sheet's type. */
 .futures-sheet__leg { display: flex; align-items: center; gap: 0.4em; }

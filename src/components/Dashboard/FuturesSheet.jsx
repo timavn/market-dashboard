@@ -92,6 +92,18 @@ const widthLeg = (row) => {
     text: <RangeWidthTicks widths={widths} className="futures-sheet__ticks" label={`Width: ${sentence}; ${[...reading.steps].map((step) => WIDTH_STEPS[step]).join(', ')}`} /> };
 };
 
+/** 1,240,000 → 1.24M, 33,400 → 33.4K: volume short enough to compare down a column. */
+const compact = (value) => (!known(value) ? DASH : value >= 1e6 ? `${(value / 1e6).toFixed(2)}M`
+  : value >= 1e3 ? `${(value / 1e3).toFixed(value >= 1e5 ? 0 : 1)}K` : fixed(value, 0));
+const MONTHS_HEADER = <div className="futures-sheet-months__row is-header" aria-hidden="true">
+  <span>Month</span><span>Today</span><span>Share</span><span>3D avg</span></div>;
+/** A month in the list with its volume: today so far, its share of today's across the listed months, and its three-session average. */
+const monthOption = (item) => (!('volume' in item) ? item.month
+  : <span className="futures-sheet-months__row" title={`${item.symbol} · volume today, share of today's volume across these months, average of the last three sessions`}>
+    <span>{item.month}</span><span>{compact(item.volume)}</span><span>{known(item.share) ? `${Math.round(item.share)}%` : DASH}</span>
+    <span>{compact(item.average)}</span>
+  </span>);
+
 /** The row's delivery month; a click lists the others still trading and the row follows the one picked. */
 const monthCell = (row, { pick, loading }) => {
   if (!row.contract) return { text: DASH, tone: 'is-empty' };
@@ -99,7 +111,8 @@ const monthCell = (row, { pick, loading }) => {
   if (!(row.months?.length > 1)) return { text: month, title: symbol };
   return { title: symbol, tone: `is-select${symbol === row.activeContract ? '' : ' is-picked'}`,
     text: <PopoverSelect ariaLabel={`${row.name} month`} value={symbol} onChange={(value) => pick(row, value)}
-      options={row.months.map((item) => ({ value: item.symbol, label: `${item.month}${item.symbol === row.activeContract ? ' · most volume' : ''}` }))}
+      options={row.months.map((item) => ({ value: item.symbol, label: monthOption(item) }))}
+      header={row.months.some((item) => 'volume' in item) ? MONTHS_HEADER : null}
       buttonLabel={loading ? <AnalystSpinner size={10} elapsed label="Loading month" /> : month}
       menuClassName="futures-sheet-months" menuMinWidth={64} menuOffset={1} /> };
 };

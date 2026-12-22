@@ -18,6 +18,7 @@ const PopoverSelect = ({
   menuOffset = 8,
   menuMinWidth = 200,
   preferredPlacement = 'bottom',
+  header = null,
 }) => {
   const surfaceActive = useSurfaceActivity();
   const [open, setOpen] = useState(false);
@@ -245,6 +246,7 @@ const PopoverSelect = ({
           }}
         >
           <div className="py-1">
+            {header}
             {options.map((opt, index) => (
               <button
                 key={opt.value}

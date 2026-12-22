@@ -253,6 +253,35 @@ def _moves_rows(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def _window_rows(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each market's annualized volatility: Kalshi's own per event, realized over 24h, 7D and 30D, then the options indices."""
+    isnum = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
+    rows = []
+    for row in members:
+        reading = row.get("volWindows")
+        if not isinstance(reading, dict):
+            continue
+        unit = reading.get("unit") or "%"
+        level = lambda value: (f"{value:.0f} bp" if unit == "bp" else f"{value:.0f}%") if isnum(value) else NA
+        events = [event for event in (row.get("expectedMove") or {}).get("events") or [] if isnum(event.get("kalshiAnnual"))]
+        options = [item for item in reading.get("options") or [] if isnum(item.get("value"))]
+        ranks = [_ordinal(item["percentile"]) if isnum(item.get("percentile")) else NA for item in options]
+        rows.append({"market": row.get("label"),
+                     "kalshi": " · ".join(f"{level(event['kalshiAnnual'])} {event.get('duration') or ''}".strip() for event in events),
+                     # Two lines fix the move exactly, with nothing left over to check it against.
+                     "twoLines": True if any(event.get("lines") == 2 for event in events) else None,
+                     "d1": level(reading.get("d1")), "d7": level(reading.get("d7")), "d30": level(reading.get("d30")),
+                     "options": " · ".join(f"{level(item['value'])} {item.get('symbol') or ''}".strip() for item in options),
+                     "rank": " · ".join(ranks)})
+    return rows
+
+
+def _ordinal(value: float) -> str:
+    number = round(value)
+    suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
 def _driver_block(board: dict[str, Any], members: list[dict[str, Any]], section_label: str) -> dict[str, Any]:
     """Section-wide tables above the market table: volatility, then correlation with the US Dollar."""
     as_of = board.get("asOf")
@@ -288,6 +317,8 @@ def _driver_block(board: dict[str, Any], members: list[dict[str, Any]], section_
     block = {"volatility": [clean(item) for item in volatility]}
     if moves := _moves_rows(members):
         block["moves"] = [clean(item) for item in moves]
+    if windows := _window_rows(members):
+        block["windows"] = [clean(item) for item in windows]
     if correlations:
         block["correlations"] = {"rows": correlations,
                                  **({"asOf": f"{dates.pop()} close"} if len(dates) == 1 and DASH not in dates else {})}
@@ -849,7 +880,7 @@ def render_setup_board(board: dict[str, Any]) -> str:
                 lines += _fenced("analyst-research", block)
             continue
         drivers = _driver_block(board, members, label)
-        if drivers["volatility"] or drivers.get("correlations") or drivers.get("moves"):
+        if drivers["volatility"] or drivers.get("correlations") or drivers.get("moves") or drivers.get("windows"):
             lines += ["```analyst-drivers", json.dumps(drivers, ensure_ascii=False, separators=(",", ":")), "```", ""]
         table = []
         dollar = _dollar_row(board.get("usd"))
@@ -916,7 +947,10 @@ def render_setup_board(board: dict[str, Any]) -> str:
         ("inflationNowcast", "Inflation Nowcast"), ("cpiConsensus", "Trading Economics CPI consensus"),
         ("gdpOutlook", str(sources.get("gdpOutlookLabel") or "Hedgeye GDP outlook")))]
     named = (cited.named() + [f"{label} {date}" for label, date in dated if date != DASH]
-             + ["HedgAI Signals", "Cboe volatility indices", "Kalshi"])
+             + ["HedgAI Signals", "Cboe volatility indices"]
+             + (["Deribit DVOL"] if any(item.get("symbol") == "DVOL" for row in board.get("rows") or []
+                                        for item in (row.get("volWindows") or {}).get("options") or []) else [])
+             + ["Kalshi"])
     lines += ["Sources: " + ", ".join(named), ""]
     if with_research:
         products = board["research"].get("products") or []

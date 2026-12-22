@@ -5,7 +5,7 @@ import AnalystPredictionDrivers, { parsePredictionDrivers } from './AnalystPredi
 
 test('parses only well-formed driver blocks', () => {
   expect(parsePredictionDrivers('{"volatility":[],"correlations":{"rows":[{"market":"Gold","d15":"-0.75","d30":"-0.91","d90":"-0.76"}],"asOf":"Oct 12 close"}}'))
-    .toEqual({ cells: [], volatility: [], correlations: { rows: [{ market: 'Gold', d15: '-0.75', d30: '-0.91', d90: '-0.76' }], asOf: 'Oct 12 close' }, moves: [] });
+    .toEqual({ cells: [], volatility: [], correlations: { rows: [{ market: 'Gold', d15: '-0.75', d30: '-0.91', d90: '-0.76' }], asOf: 'Oct 12 close' }, moves: [], windows: [] });
   expect(parsePredictionDrivers('not json')).toBeNull();
   expect(parsePredictionDrivers('{"rows":[]}')).toBeNull();
 });
@@ -89,4 +89,20 @@ test('lists each market\'s expected move to its Kalshi closes with the implied p
   expect(weekly).toHaveTextContent('Weekly 4d');
   expect(weekly).not.toHaveTextContent('30.3%');
   expect(within(copper).getAllByText('N/A').length).toBeGreaterThan(1);
+});
+
+test('sets each market\'s annualized volatility side by side: Kalshi, realized windows, options and their year rank', () => {
+  render(<AnalystPredictionDrivers drivers={parsePredictionDrivers(JSON.stringify({ volatility: [], windows: [
+    { market: 'Bitcoin', kalshi: '57% daily · 61% weekly', d1: '53%', d7: '65%', d30: '82%', options: '80% BITVX · 66% DVOL', rank: '97th · 95th' },
+    { market: 'Ethereum', kalshi: '66% daily', twoLines: true, d1: '59%', d7: '78%', d30: '75%', options: '74% DVOL', rank: '88th' },
+    { market: 'Solana', d1: '59%', d7: '70%', d30: 'N/A' }] }))} />);
+  const table = screen.getByRole('table', { name: 'Annualized volatility' });
+  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent))
+    .toEqual(['Annualized volatility', 'Kalshi', '24h', '7D', '30D', 'Options', '1Y rank']);
+  const [bitcoin, ether, solana] = within(table).getAllByRole('row').slice(1);
+  expect(bitcoin).toHaveTextContent('Bitcoin57% daily61% weekly53%65%82%80% BITVX66% DVOL97th95th');
+  expect(ether).toHaveTextContent('Ethereum66% daily59%78%75%74% DVOL88th');
+  expect(ether.cells[1].title).toMatch(/two Kalshi lines/);
+  expect(bitcoin.cells[1]).not.toHaveAttribute('title');
+  expect(solana).toHaveTextContent('SolanaN/A59%70%N/AN/AN/A');
 });

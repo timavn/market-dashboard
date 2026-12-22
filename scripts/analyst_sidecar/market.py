@@ -1648,7 +1648,8 @@ class IbkrReader:
             if mark is not None and avg_cost is not None and instrument_category == "event_contract" and contract_multiplier == 1.0:
                 unrealized_pnl_estimate = quantity * (mark - avg_cost)
             elif mark is not None and avg_cost is not None and instrument_category == "other":
-                unrealized_pnl_estimate = quantity * (mark - avg_cost)
+                # A future is quoted per unit, but IBKR's average cost is per contract.
+                unrealized_pnl_estimate = quantity * (mark * valuation_multiplier - avg_cost)
             valuation_basis = "live_ibkr" if mark is not None else "unavailable"
             valuation_price = mark
             valuation_pnl = unrealized_pnl_estimate

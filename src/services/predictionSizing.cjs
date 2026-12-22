@@ -89,7 +89,8 @@ function fitLadder(lines, config = SIZING) {
     .map((line) => ({ strike: strikeOf(line), above: (line.yesBid + line.yesAsk) / 2 }))
     .filter((point) => point.above >= 0.05 && point.above <= 0.95)
     .map((point) => ({ strike: point.strike, q: invPhi(1 - point.above) }));
-  if (points.length < 3) return null;
+  // Three lines for a ticket or a curve; the expected-move tables take two, which fix the centre and the move exactly.
+  if (points.length < (config.minPoints || 3)) return null;
   const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const meanQ = mean(points.map((point) => point.q));
   const meanK = mean(points.map((point) => point.strike));

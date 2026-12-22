@@ -334,7 +334,8 @@ test('clicking a Structure tick shows that session’s date, low and high', () =
   // Under the highs and lows, width is a tick a session; a click shows each session's percent change above them.
   const width = within(ust10y).getByRole('button', { name: 'Width: Wider 1 session running, from 20 bp to 24 bp · Dec 16 21 bp · Dec 17 20 bp · Dec 18 24 bp' });
   expect([...width.querySelectorAll(':scope > i')].map(tick => tick.className)).toEqual(['is-lower', 'is-higher']);
-  expect(width.previousSibling).toHaveTextContent('');
+  // The all-time high sits left of the width ticks.
+  expect(width.previousSibling).toHaveTextContent('ATH 15.84%');
   fireEvent.click(width);
   expect([...document.body.querySelector('.range-width-ticks__changes').children].map(change => [change.textContent, change.className])).toEqual([['5%', 'is-lower'], ['20%', 'is-higher']]);
   fireEvent.click(width);

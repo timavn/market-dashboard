@@ -239,6 +239,13 @@ function combineCurrentQuote(history, asOf, currentPrice) {
   ]);
 }
 
+/** Share of the past year's closes below `current`, 0–100; null on fewer than `minimum` of them. */
+function yearPercentile(current, closes, minimum = 200) {
+  const usable = (closes || []).filter((close) => Number.isFinite(close) && close > 0);
+  if (!(current > 0) || usable.length < minimum) return null;
+  return (usable.filter((close) => close < current).length / usable.length) * 100;
+}
+
 function computeVolatilityMetrics(rows) {
   const normalized = normalizeRows(rows);
   if (normalized.length < 2) return null;
@@ -290,6 +297,8 @@ function computeVolatilityMetrics(rows) {
     threeMonthChangePct: percentageChange(currentRow.close, threeMonth?.close),
     sixMonthChangePct: percentageChange(currentRow.close, sixMonth?.close),
     ytdChangePct: percentageChange(currentRow.close, priorYearClose?.close),
+    // Where the reading stands among the 252 sessions before it (the Predictive Markets board's 1Y rank).
+    yearPercentile: yearPercentile(currentRow.close, normalized.slice(0, -1).slice(-252).map((row) => row.close)),
   };
 }
 
@@ -817,4 +826,5 @@ module.exports = {
   percentageChange,
   previousTradingDateKey,
   quoteFreshness,
+  yearPercentile,
 };

@@ -1284,8 +1284,10 @@ const loadHedgaiResearch = options => hedgaiResearchWorker.loadResearch(options)
 
 // Predictive Markets Review setup board: Hedgeye Tick/Trade/Trend, price and
 // Risk Range position for every tracked Kalshi market.
-const { createSetupBoardLoader, emailPublishedAt, extraCboeSeries } = require('./src/services/predictionSetupBoard.cjs');
+const { createSetupBoardLoader, deribitSeries, emailPublishedAt, extraCboeSeries } = require('./src/services/predictionSetupBoard.cjs');
+const { fetchDvolRows } = require('./src/services/deribitVolatility.cjs');
 const PREDICTION_EXTRA_CBOE_SERIES = extraCboeSeries();
+const PREDICTION_DVOL_SERIES = deribitSeries();
 const predictionRangeHistoryCache = new Map();
 // History takes the dashboard alias for an index (SPX for ^GSPC); caret symbols are not accepted there.
 const predictionHistorySymbol = (symbol) => (symbol.startsWith('^')
@@ -1312,8 +1314,12 @@ const predictionBoardInputs = {
     const quote = await getQuote(symbol).catch(() => null);
     return quote?.price && isQuoteUsableNow(quote, symbol) ? [symbol, quote] : null;
   }))).filter(Boolean)),
-  loadVolatility: async () => ({ ...await volatilitySnapshotService.fetchSnapshot(),
-    ...await volatilitySnapshotService.fetchCboeRows(PREDICTION_EXTRA_CBOE_SERIES).catch(() => ({})) }),
+  loadVolatility: async () => Object.assign({}, ...await Promise.all([volatilitySnapshotService.fetchSnapshot(),
+    volatilitySnapshotService.fetchCboeRows(PREDICTION_EXTRA_CBOE_SERIES).catch(() => ({})),
+    // Deribit's Bitcoin and Ether options indices.
+    fetchDvolRows(PREDICTION_DVOL_SERIES)])),
+  // Five-minute prices for each market's realized volatility over the last 24 hours and 7 days.
+  loadIntradayBars: require('./src/services/predictionVolatilityWindows.cjs').createIntradayBarsLoader(),
   loadUsdCorrelations: () => usdCorrelationService.getSnapshot(),
   loadPeriodReturns: (symbol) => getPeriodReturnsCached(symbol),
   loadKalshiEvents: (series) => require('./src/services/kalshiClient')

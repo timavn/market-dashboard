@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { alphaCodeBreaks, buildSetupBoard, contractRoll, createSetupBoardLoader, evaluateSetup, priceSymbols, rollContracts, selectEvents } = require('./predictionSetupBoard.cjs');
+const { alphaCodeBreaks, buildSetupBoard, contractRoll, createSetupBoardLoader, evaluateSetup, priceSymbols, rollContracts, selectEvents, deribitSeries, intradaySymbols } = require('./predictionSetupBoard.cjs');
 
 const rule = { bottomThird: 0.3333, topThird: 0.6667 };
 const tick = (direction) => ({ direction });
@@ -943,4 +943,26 @@ test('Solana and XRP read their own Crypto Quant ranges and Kalshi 5 PM events, 
   assert.equal(row('xrp').events[0].eventTicker, 'KXXRPD-26NOV2517');
   // No published Trade: no setup, whatever the Trend.
   assert.equal(row('solana').setup.side, null);
+});
+
+test('each row carries annualized volatility by window; Ether reads DVOL without opening the sizing’s far lines', () => {
+  const asOf = '2026-12-21T17:00:00Z';
+  const bars = Array.from({ length: 3400 }, (_, index) => ({ at: Date.parse(asOf) - (3399 - index) * 300_000, close: index % 2 ? 1481 : 1480 }));
+  const dvol = (lastPx, yearPercentile) => ({ lastPx, dayChangePct: 4, fifteenDayChangePct: 16, monthChangePct: 13, yearPercentile, asOf, availability: 'available' });
+  const board = buildSetupBoard({ asOf, marketDate: '2026-12-21', priceHistory: {}, intradayBars: { 'ETH-USD': bars, 'BTC-USD': bars },
+    quotes: { 'ETH-USD': { price: 1481, asOf }, 'BTC-USD': { price: 45000, asOf } },
+    volatility: { DVOL_ETH: dvol(74.1, 88), DVOL_BTC: dvol(66.2, 95), BITVX: { ...dvol(80.4, 97), weekChangePct: 11.6 } } });
+  const row = (id) => board.rows.find((item) => item.id === id);
+  assert.deepEqual(row('bitcoin').volWindows.options, [{ symbol: 'BITVX', value: 80.4, percentile: 97 }, { symbol: 'DVOL', value: 66.2, percentile: 95 }]);
+  assert.equal(row('bitcoin').volatility.symbol, 'BITVX');
+  assert.equal(row('ethereum').volatility.symbol, 'DVOL');
+  assert.equal('w1' in row('ethereum').volatility, false);
+  assert.ok(row('ethereum').volWindows.d1 > 0 && row('ethereum').volWindows.d7 > 0);
+  assert.equal(row('ethereum').volWindows.d30, null);
+  assert.equal(row('gold').volWindows, null);
+  // Saved boards from before the windows keep their shape.
+  assert.equal('volWindows' in buildSetupBoard({}).rows[0], false);
+  assert.deepEqual(deribitSeries(), [{ name: 'DVOL_BTC', currency: 'BTC' }, { name: 'DVOL_ETH', currency: 'ETH' }]);
+  const symbols = intradaySymbols(new Date(asOf));
+  assert.ok(symbols.includes('CLG27.NYM') && symbols.includes('^TNX') && !symbols.includes('CL=F') && !symbols.includes('UST2Y'));
 });

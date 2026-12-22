@@ -506,6 +506,13 @@
         "key": "BITVX",
         "label": "Bitcoin Volatility Index"
       },
+      "volatilityAlso": {
+        "symbol": "DVOL",
+        "source": "volatility-snapshot",
+        "key": "DVOL_BTC",
+        "label": "Deribit Bitcoin Volatility Index",
+        "deribitCurrency": "BTC"
+      },
       "usdCorrelationKey": "BTC"
     },
     {
@@ -566,6 +573,13 @@
       },
       "volume": {
         "symbol": "ETHA"
+      },
+      "volatility": {
+        "symbol": "DVOL",
+        "source": "volatility-snapshot",
+        "key": "DVOL_ETH",
+        "label": "Deribit Ether Volatility Index",
+        "deribitCurrency": "ETH"
       },
       "usdCorrelationKey": "ETH"
     },
@@ -976,6 +990,7 @@
         "fit": "exact",
         "label": "2Y Treasury yield"
       },
+      "intraday": null,
       "volume": {
         "symbol": "SHY",
         "inverse": true
@@ -1067,6 +1082,7 @@
         "fit": "close",
         "label": "10Y Treasury yield"
       },
+      "intraday": "^TNX",
       "volume": {
         "symbol": "IEF",
         "inverse": true
@@ -1158,6 +1174,7 @@
         "fit": "close",
         "label": "30Y Treasury yield"
       },
+      "intraday": "^TYX",
       "volume": {
         "symbol": "TLT",
         "inverse": true
@@ -1278,7 +1295,7 @@
       "label": "GDP"
     }
   ],
-  "volatilityGaps": "No volatility index is available in the dashboard feeds for copper, natural gas, Ethereum, Solana or XRP.",
+  "volatilityGaps": "No volatility index is available for copper, natural gas, Solana or XRP. Ether reads Deribit's DVOL, which carries no weekly change so it never opens the sizing's far lines. The 2Y yield has no intraday feed (`intraday` null), so its 24h and 7D realized volatility read N/A.",
   "priceSymbolNote": "Use explicit provider symbols (GC=F, NG=F, BTC-USD, …). Bare symbols such as SI, HG, CL, NG, BTC and ETH resolve to unrelated US stocks/ETFs when IBKR is connected.",
   "usd": {
     "symbol": "DX-Y.NYB",

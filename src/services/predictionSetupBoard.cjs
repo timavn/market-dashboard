@@ -8,6 +8,7 @@ const { emailPublishedAt } = require('../utils/researchPublicationTime.cjs');
 const { brokenAlphaCodeLine } = require('./analyst/alphaCodeWatch.cjs');
 const { allocateLines, fitLadder, kalshiAccountValue, kalshiLine, scoreConviction, sizedMarket } = require('./predictionSizing.cjs');
 const { realizedVolReading } = require('./predictionExpectedMove.cjs');
+const { barsFor, volatilityWindows } = require('./predictionVolatilityWindows.cjs');
 const { applyLineMonitor, bookCandidates, eventOf, heldDirection, heldPositions, ladderLines, marketIdForTicker, offPrice } = require('./predictionLineMonitor.cjs');
 const { bankroll, settleDay, ticketRoom, trackRollHigh } = require('./predictionBankroll.cjs');
 
@@ -104,14 +105,14 @@ function priceReading(symbol, label, fit, quotes) {
 }
 
 /** Section volatility gauge from the dashboard's verified volatility snapshot or quotes. */
-function volatilityReading(market, { volatility, quotes, riskRanges }) {
-  const spec = market.volatility;
+function volatilityReading(market, { volatility, quotes, riskRanges }, spec = market.volatility) {
   if (!spec) return null;
   let value = null;
   let changePct = null;
   let d15 = null;
   let m1 = null;
   let w1 = null;
+  let yearPercentile = null;
   let asOf = null;
   // A configured gauge without a usable reading still holds its row, shown as unavailable.
   const unavailable = { symbol: spec.symbol, label: spec.label, value: null, regimeKey: spec.regimeKey || null, unavailable: true };
@@ -125,6 +126,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
     d15 = finite(row.fifteenDayChangePct);
     m1 = finite(row.monthChangePct);
     w1 = finite(row.weekChangePct);
+    yearPercentile = finite(row.yearPercentile);
     asOf = row.asOf || null;
   } else {
     const quote = quotes?.[spec.key];
@@ -134,7 +136,7 @@ function volatilityReading(market, { volatility, quotes, riskRanges }) {
   }
   if (value === null) return unavailable;
   const range = spec.riskRangeTicker ? riskRanges?.ranges?.[spec.riskRangeTicker] : null;
-  return { symbol: spec.symbol, label: spec.label, value, changePct, d15, m1, ...(w1 === null ? {} : { w1 }), asOf, regimeKey: spec.regimeKey || null,
+  return { symbol: spec.symbol, label: spec.label, value, changePct, d15, m1, ...(w1 === null ? {} : { w1 }), ...(yearPercentile === null ? {} : { yearPercentile }), asOf, regimeKey: spec.regimeKey || null,
     ...(range && finite(range.lrr) !== null && finite(range.hrr) !== null
       ? { low: finite(range.lrr), high: finite(range.hrr), trend: direction(range.trend), rangeDate: range.date || null } : {}) };
 }
@@ -579,7 +581,7 @@ const allTimeHighSymbol = (market) => market.hedgeye.riskRange?.priceSymbol || m
 
 function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence, nowcast, quotes, volatility, usdCorrelations,
   usdPeriods, eventsBySeries, morningSnapshots, latestEditions, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory,
-  priceHistory, cpiConsensus, gdpOutlook, publishedStatements, alphaCodeWatch, marketDate, asOf = new Date().toISOString() } = {}) {
+  priceHistory, intradayBars, cpiConsensus, gdpOutlook, publishedStatements, alphaCodeWatch, marketDate, asOf = new Date().toISOString() } = {}) {
   // Saved boards from before volume keep their original shape.
   // Bond ETFs (SHY, IEF, TLT) move opposite to the yield their Trend describes.
   const volumeFor = ({ symbol, inverse } = {}, trend) => {
@@ -638,6 +640,10 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
         priceChange: priceChangeReading(mismatch && rangePrice === price ? null : price, priceHistory[market.price.symbol]),
         // The last month's realized volatility of the market's own price, for the implied premium and expected moves.
         realizedVol: realizedVolReading(price, priceHistory[market.price.symbol], market.group) } : {}),
+      // Annualized volatility from every angle: the options indices, and the price's own last 24 hours, 7 days and 30 days.
+      ...(intradayBars ? { volWindows: volatilityWindows({ group: market.group, price, now: asOf,
+        gauges: [market.volatility, market.volatilityAlso].filter(Boolean).map((spec) => volatilityReading(market, { volatility, quotes, riskRanges }, spec)),
+        history: priceHistory?.[market.price.symbol], bars: barsFor(intradaySymbolsFor(market, new Date(asOf)), intradayBars, price) }) } : {}),
     };
   });
   const usd = usdReading({ quotes, riskRanges, securityIntelligence, usdPeriods, hedgai, marketDate });
@@ -710,6 +716,11 @@ const volumeSymbols = () => [...new Set(UNIVERSE.markets.map((market) => market.
   .concat(UNIVERSE.usd.volumeSymbol).filter(Boolean))];
 const zScoreSymbols = () => [...new Set(UNIVERSE.markets.map((market) => market.price?.symbol)
   .concat(UNIVERSE.usd.symbol).filter(Boolean))];
+/** Where a market's five-minute prices come from: each near delivery month where futures roll, or none (the 2Y yield). */
+const intradaySymbolsFor = (market, now = new Date()) => (market.roll ? rollContracts(market, now).map((contract) => contract.symbol)
+  : [market.intraday === undefined ? market.price?.symbol : market.intraday]).filter(Boolean);
+const intradaySymbols = (now = new Date()) => [...new Set(UNIVERSE.markets.filter((market) => !['inflation', 'growth'].includes(market.group))
+  .flatMap((market) => intradaySymbolsFor(market, now)))];
 const allTimeHighSymbols = () => [...new Set(UNIVERSE.markets.filter((market) => market.hedgeye.riskRange)
   .map(allTimeHighSymbol).concat(UNIVERSE.usd.symbol).filter(Boolean))];
 const tradeTickers = () => [...new Set(UNIVERSE.markets.flatMap((market) => [market.hedgeye.trade?.ticker, market.hedgeye.trade?.proxy])
@@ -721,7 +732,7 @@ const tradeTickers = () => [...new Set(UNIVERSE.markets.flatMap((market) => [mar
  */
 function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, loadSecurityIntelligence,
   loadNowcast, loadQuotes, loadVolatility, loadUsdCorrelations, loadPeriodReturns, loadKalshiEvents, loadMorningProducts, loadLatestEditions,
-  loadRiskRangeHistory, loadCryptoQuantHistory, loadAllTimeHighs, loadVolumeHistory, loadPriceHistory, loadCpiConsensus,
+  loadRiskRangeHistory, loadCryptoQuantHistory, loadAllTimeHighs, loadVolumeHistory, loadPriceHistory, loadIntradayBars, loadCpiConsensus,
   loadGdpOutlook = readGdpOutlook, loadPublishedStatements, loadAlphaCodeWatch, loadKalshiMarkets, loadKalshiBalance, loadKalshiPositions, loadKalshiOrderbook,
   marketDateFor, orderbookTtlMs = 30_000, rollHighFile = null }) {
   // Order books read in the last orderbookTtlMs, by line ticker, so back-to-back board reads do not re-read them.
@@ -755,7 +766,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
     const loadedMorning = settle(loadMorningProducts ? loadMorningProducts({ marketDate, products }) : Promise.resolve(null));
     const [riskRanges, cryptoQuant, hedgai, securityIntelligence, nowcast, quotes, volatility, usdCorrelations, usdPeriods,
       events, morning, latestEditions, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory, priceHistory, cpiConsensus,
-      publishedStatements, gdpOutlook] = await Promise.all([
+      publishedStatements, gdpOutlook, intradayBars] = await Promise.all([
       loadedRanges,
       settle(loadCryptoQuant()),
       settle(full(() => loadHedgai({ now }))),
@@ -782,6 +793,8 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       optional(loadPublishedStatements, { date: marketDate }),
       // Hedgeye's quarterly GDP path, for the GDP row beside CPI.
       optional(loadGdpOutlook),
+      // Five-minute prices for each market's realized volatility over the last 24 hours and 7 days.
+      optional(loadIntradayBars, intradaySymbols(now)),
     ]);
     if (researchDate && morning.value) morning.value = { 'crypto-quant': {}, ...morning.value };
     const board = buildSetupBoard({
@@ -798,6 +811,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       ...(volumeHistory ? { volumeHistory: volumeHistory.value || {} } : {}),
       // A failed load still yields a board whose Z-scores and CPI consensus read unavailable.
       ...(priceHistory ? { priceHistory: priceHistory.value || {} } : {}),
+      ...(intradayBars ? { intradayBars: intradayBars.value || {} } : {}),
       ...(cpiConsensus ? { cpiConsensus: cpiConsensus.value || { releases: [] } } : {}),
       ...(gdpOutlook?.value ? { gdpOutlook: gdpOutlook.value } : {}),
       ...(publishedStatements?.value ? { publishedStatements: publishedStatements.value } : {}),
@@ -808,7 +822,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       nowcast, quotes, volatility, usdCorrelations, kalshi: events, ...(loadMorningProducts ? { morningResearch: morning } : {}),
       ...(riskRangeHistory ? { riskRangeHistory } : {}), ...(cryptoQuantHistory ? { cryptoQuantHistory } : {}),
       ...(allTimeHighs ? { allTimeHighs } : {}), ...(volumeHistory ? { volumeHistory } : {}),
-      ...(priceHistory ? { priceHistory } : {}), ...(cpiConsensus ? { cpiConsensus } : {}),
+      ...(priceHistory ? { priceHistory } : {}), ...(intradayBars ? { intradayBars } : {}), ...(cpiConsensus ? { cpiConsensus } : {}),
       ...(publishedStatements ? { publishedStatements } : {}) })
       .map(([key, result]) => [key, result.error ? 'failed' : 'ready']));
     if (loadKalshiMarkets && !researchDate) {
@@ -890,7 +904,11 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
 const extraCboeSeries = () => UNIVERSE.markets.map((market) => market.volatility)
   .filter((spec) => spec?.cboeSymbol).map((spec) => ({ name: spec.key, symbol: spec.cboeSymbol }));
 
-module.exports = { contractRoll, rollContracts, gdpEventQuarter, gdpForecasts, readGdpOutlook, allTimeHighSymbols, alphaCodeBreaks, volumeSymbols, zScoreSymbols, buildSetupBoard, extraCboeSeries, createSetupBoardLoader, emailPublishedAt, evaluateSetup, eventSortKey, selectEvents, selectWeeklyEvent,
+/** Deribit's options indices, which Cboe does not publish: Ether's gauge, and Bitcoin's second reading beside BITVX. */
+const deribitSeries = () => UNIVERSE.markets.flatMap((market) => [market.volatility, market.volatilityAlso])
+  .filter((spec) => spec?.deribitCurrency).map((spec) => ({ name: spec.key, currency: spec.deribitCurrency }));
+
+module.exports = { contractRoll, rollContracts, gdpEventQuarter, gdpForecasts, readGdpOutlook, allTimeHighSymbols, alphaCodeBreaks, volumeSymbols, zScoreSymbols, buildSetupBoard, extraCboeSeries, deribitSeries, intradaySymbols, createSetupBoardLoader, emailPublishedAt, evaluateSetup, eventSortKey, selectEvents, selectWeeklyEvent,
   priceSymbols, seriesNames, tradeTickers,
   // Shared with the Options Review board (src/services/optionsReviewBoard.cjs).
   riskRangeReading, tickReading, tradeReading, volumeReading, rangeHistory, structureReading, STRUCTURE_SESSIONS };

@@ -49,22 +49,22 @@ const sessionWidth = ({ low, high }, unit) => {
   return unit === '%' ? Math.round((top - bottom) * 100) : ((top - bottom) / ((top + bottom) / 2)) * 100;
 };
 const widthText = (width, unit) => (unit === '%' ? `${width} bp` : `${width.toFixed(1)}%`);
-/** Width under the highs and lows: a tick a session, wider or narrower; a click shows each session's percent change. */
-function WidthLeg({ sessions, unit }) {
+const hasWidths = (sessions, unit) => sessions.length >= 2 && sessions.every(session => sessionWidth(session, unit) !== null);
+/** Width, set apart under the highs and lows with the all-time high on its left: a tick a session, wider or narrower. */
+function WidthLeg({ sessions, unit, ath }) {
   const widths = sessions.map(session => sessionWidth(session, unit));
-  if (widths.length < 2 || widths.some(width => width === null)) return null;
   const reading = rangeWidthRun(widths);
   const format = width => widthText(width, unit);
   const listed = sessions.map((session, index) => `${session.date} ${format(widths[index])}`).join(' · ');
   const label = `Width: ${rangeWidthSentence(reading, widths, format)} · ${listed}`;
-  return <span className="analyst-prediction-stack analyst-prediction-structure-leg" title={label}>
-    <span className="analyst-prediction-structure-count" />
+  return <span className="analyst-prediction-stack analyst-prediction-structure-leg analyst-prediction-structure-width-leg" title={label}>
+    <span className="analyst-prediction-structure-count">{ath}</span>
     <RangeWidthTicks widths={widths} label={label}
       className="analyst-prediction-structure-steps analyst-prediction-structure-widths" />
   </span>;
 }
 /** The highs' and the lows' run count, each with its sessions oldest to today, then the width of each session's range. */
-function StructureRuns({ low, high, sessions, unit }) {
+function StructureRuns({ low, high, sessions, unit, ath }) {
   const [open, setOpen] = useState(null);
   const legs = [['high', ...high], ['low', ...low]];
   // A tick compares a session with the one before it, so there is one more session than ticks. Reports saved
@@ -94,12 +94,12 @@ function StructureRuns({ low, high, sessions, unit }) {
       </span>
     </span>;
   });
-  if (!clickable) return <>{rows}</>;
+  if (!clickable || !hasWidths(sessions, unit)) return <>{rows}{ath}</>;
   const session = open && sessions[open.index + 1];
   return <span className="analyst-prediction-structure-runs"
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null); }}>
     {rows}
-    <WidthLeg sessions={sessions} unit={unit} />
+    <WidthLeg sessions={sessions} unit={unit} ath={ath} />
     {session && <span role="tooltip" className="analyst-prediction-structure-note">
       {`${session.date} · Low ${session.low}${unit} · High ${session.high}${unit}${sessionWidth(session, unit) === null ? ''
         : ` · Width ${widthText(sessionWidth(session, unit), unit)}`}`}</span>}
@@ -129,8 +129,8 @@ export default function StructureCell({ match, ...span }) {
     <span className="analyst-prediction-stack analyst-prediction-structure-moves">
       {moves.map(move => <span key={move.text} className={`analyst-prediction-structure-move${move.tone}`}>{move.text}</span>)}
     </span>
-    <StructureRuns low={[lowSteps, lowRun]} high={[highSteps, highRun]} sessions={parseSessions(sessions)} unit={unit} />
-    {ath ? <AthLine level={athLevel} date={athDate} />
-      : <span className="analyst-prediction-stack analyst-prediction-stack--muted">ATH N/A</span>}
+    <StructureRuns low={[lowSteps, lowRun]} high={[highSteps, highRun]} sessions={parseSessions(sessions)} unit={unit}
+      ath={ath ? <AthLine level={athLevel} date={athDate} />
+        : <span className="analyst-prediction-stack analyst-prediction-stack--muted">ATH N/A</span>} />
   </td>;
 }

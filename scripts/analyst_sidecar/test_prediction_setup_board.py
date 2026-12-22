@@ -344,6 +344,23 @@ class SetupBoardRenderTests(unittest.TestCase):
         self.assertEqual((rows[1]["left"], rows[1].get("implied")), ("4d", None))
         self.assertEqual((rows[2]["implied"], rows[2]["realized"], rows[2]["kalshi"]), ("90 bp", "71 bp", None))
 
+    def test_annualized_volatility_sets_kalshi_realized_windows_and_options_side_by_side(self):
+        from prediction_setup_board import _ordinal, _window_rows
+        rows = _window_rows([
+            {"label": "Bitcoin", "expectedMove": {"events": [{"duration": "daily", "kalshiAnnual": 57.3, "lines": 9}, {"duration": "weekly", "kalshiAnnual": 61.2, "lines": 12}]},
+             "volWindows": {"unit": "%", "d1": 52.8, "d7": 64.5, "d30": 81.9,
+                            "options": [{"symbol": "BITVX", "value": 80.39, "percentile": 97.2}, {"symbol": "DVOL", "value": 66.24, "percentile": 95.3}]}},
+            {"label": "Ethereum", "expectedMove": {"events": [{"duration": "daily", "kalshiAnnual": 66.0, "lines": 2}]},
+             "volWindows": {"unit": "%", "d1": 59.3, "d7": 78.2, "d30": 75.1, "options": [{"symbol": "DVOL", "value": 74.14, "percentile": 88.2}]}},
+            {"label": "UST 2Y", "volWindows": {"unit": "bp", "d1": None, "d7": None, "d30": 89.3, "options": [{"symbol": "MOVE", "value": 87.04, "percentile": None}]}},
+            {"label": "CPI", "volWindows": None}, {"label": "Saved before windows"}])
+        self.assertEqual([row["market"] for row in rows], ["Bitcoin", "Ethereum", "UST 2Y"])
+        self.assertEqual((rows[0]["kalshi"], rows[0]["options"], rows[0]["rank"], rows[0]["twoLines"]),
+                         ("57% daily · 61% weekly", "80% BITVX · 66% DVOL", "97th · 95th", None))
+        self.assertEqual((rows[1]["d1"], rows[1]["d7"], rows[1]["d30"], rows[1]["twoLines"]), ("59%", "78%", "75%", True))
+        self.assertEqual((rows[2]["kalshi"], rows[2]["d1"], rows[2]["d30"], rows[2]["options"], rows[2]["rank"]), ("", "N/A", "89 bp", "87 bp MOVE", "N/A"))
+        self.assertEqual([_ordinal(value) for value in (1, 2, 3, 11, 12, 21, 72.6, 100)], ["1st", "2nd", "3rd", "11th", "12th", "21st", "73rd", "100th"])
+
     def test_boards_without_morning_research_keep_their_layout(self):
         report = render_setup_board(board())
         self.assertNotIn("Alpha Code", report)

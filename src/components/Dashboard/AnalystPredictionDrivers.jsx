@@ -16,7 +16,10 @@ export function parsePredictionDrivers(text) {
       : null;
     // Boards since 2026-12-08 also carry each market's expected moves.
     const moves = Array.isArray(value.moves) ? value.moves.filter(row => row && typeof row.market === 'string') : [];
-    return cells.length || volatility.length || correlations?.rows.length || moves.length ? { cells, volatility, correlations, moves } : null;
+    // Boards since 2026-12-21 also carry each market's annualized volatility by window.
+    const windows = Array.isArray(value.windows) ? value.windows.filter(row => row && typeof row.market === 'string') : [];
+    return cells.length || volatility.length || correlations?.rows.length || moves.length || windows.length
+      ? { cells, volatility, correlations, moves, windows } : null;
   } catch {
     return null;
   }
@@ -123,6 +126,25 @@ function MovesTable({ rows }) {
   </table>;
 }
 
+// Annualized volatility from every angle: what Kalshi's lines imply, what the price has done lately, and what options expect.
+function WindowsTable({ rows }) {
+  return <table className="analyst-drivers__table" aria-label="Annualized volatility">
+    <thead><tr><th>Annualized volatility</th>
+      <th title="What Kalshi's own lines imply for each close, annualized">Kalshi</th>
+      <th title="Realized over the last 24 trading hours, from five-minute changes">24h</th>
+      <th title="Realized over the last 7 days, from hourly changes">7D</th>
+      <th title="Realized over the last 30 days, from daily closes">30D</th>
+      <th title="What the options market expects over the next 30 days">Options</th>
+      <th title="Where the options index stands in its own past year: 88th means higher than on 88% of days">1Y rank</th></tr></thead>
+    <tbody>{rows.map(row => <tr key={row.market}>
+      <td>{row.market}</td>
+      <td title={row.twoLines ? 'Only two Kalshi lines are near the price, so this is a rougher reading' : undefined}>{stacked(row.kalshi)}</td>
+      {['d1', 'd7', 'd30'].map(key => <td key={key}>{row[key] && row[key] !== 'N/A' ? row[key] : <span className="is-muted">N/A</span>}</td>)}
+      <td>{stacked(row.options)}</td><td>{stacked(row.rank)}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
 // Same heat rules as the dashboard USD correlation table: neutral up to |0.50|, colored beyond, outlined from |0.75|.
 export function correlationHeatClass(text) {
   const value = Number(String(text).replace('+', ''));
@@ -148,7 +170,7 @@ function CorrelationTable({ correlations }) {
 }
 
 export default function AnalystPredictionDrivers({ drivers }) {
-  const { cells = [], volatility = [], correlations = null, moves = [] } = drivers;
+  const { cells = [], volatility = [], correlations = null, moves = [], windows = [] } = drivers;
   if (cells.length) {
     // Earlier saved layout: cells on the left, volatility on the right.
     return <div className="analyst-drivers has-volatility">
@@ -165,5 +187,6 @@ export default function AnalystPredictionDrivers({ drivers }) {
     {volatility.length > 0 && <VolatilityTable rows={volatility} />}
     {correlations?.rows.length > 0 && <CorrelationTable correlations={correlations} />}
     {moves.length > 0 && <MovesTable rows={moves} />}
+    {windows.length > 0 && <WindowsTable rows={windows} />}
   </div>;
 }

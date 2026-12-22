@@ -78,6 +78,15 @@ test('the month shown is the one with the most volume over three sessions, and a
   assert.deepEqual(liveCandidates(contract('ES'), expired, NOW).map((item) => item.symbol), ['ESH27.CME']);
 });
 
+test('each month a row can show carries today\'s volume, its share of it, and its three-session average', () => {
+  const board = buildFuturesBoard({ now: NOW, quotes: { 'ZSF27.CBT': quote(1269, 27000), 'ZSH27.CBT': quote(1266, 9000), 'ZSK27.CBT': quote(1280, 0) },
+    histories: { 'ZSF27.CBT': bars(5, { volume: 130000 }) } });
+  assert.deepEqual(row(board, 'ZS').months, [
+    { symbol: 'ZSF27.CBT', month: 'Jan 27', volume: 27000, share: 75, average: 130000 },
+    { symbol: 'ZSH27.CBT', month: 'Mar 27', volume: 9000, share: 25, average: null },
+    { symbol: 'ZSK27.CBT', month: 'May 27', volume: 0, share: 0, average: null }]);
+});
+
 test('changes use the same delivery month: prior close, 15 sessions, then calendar months', () => {
   const history = bars(140, { close: (back) => (back === 14 ? 80 : back < 14 ? 90 : 50) });
   const changes = priceChanges({ mark: 100, previousClose: 90, timestamp: AT }, history);
@@ -172,7 +181,7 @@ test('a picked month fills its row from its own price and history, and one no lo
   const standard = build([]);
   assert.equal(standard.contract.symbol, 'ESH27.CME');
   // December stopped trading hours before the rest, so it has expired; September last traded a day ago and is only quiet.
-  assert.deepEqual(standard.months, [{ symbol: 'ESH27.CME', month: 'Mar 27' }, { symbol: 'ESM27.CME', month: 'Jun 27' }, { symbol: 'ESU27.CME', month: 'Sep 27' }]);
+  assert.deepEqual(standard.months.map(({ symbol, month }) => ({ symbol, month })), [{ symbol: 'ESH27.CME', month: 'Mar 27' }, { symbol: 'ESM27.CME', month: 'Jun 27' }, { symbol: 'ESU27.CME', month: 'Sep 27' }]);
   const june = build(['ESM27.CME', 'CLH27.NYM']);
   assert.deepEqual(june.contract, { symbol: 'ESM27.CME', month: 'Jun 27' });
   assert.equal(june.activeContract, 'ESH27.CME');

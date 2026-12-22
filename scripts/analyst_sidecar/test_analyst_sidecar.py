@@ -2685,6 +2685,45 @@ class LiveDataGuardTests(unittest.IsolatedAsyncioTestCase):
             "coverageComplete": False,
         })
 
+    async def test_portfolio_values_a_short_future_per_contract(self):
+        observed = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        contract = {
+            "symbol": "M6E", "localSymbol": "M6EH7", "conId": 103, "secType": "FUT",
+            "exchange": "CME", "currency": "USD", "multiplier": "12500",
+        }
+
+        async def request(path, **_kwargs):
+            if path == "/status":
+                return {"connected": True, "status": "connected", "accounts": []}
+            if path == "/portfolio/live-positions":
+                return {
+                    "ok": True,
+                    "source": "ibkr_live_session",
+                    "from_cache": False,
+                    "accounts": [],
+                    "positions_observed_at": observed,
+                    "positions": [{**contract, "position": -3, "avgCost": 13416.25}],
+                }
+            if path == "/quotes":
+                return {
+                    "quotes": [{
+                        **contract,
+                        "last": 1.0783,
+                        "dataType": "live",
+                        "priceState": "market_mark",
+                        "entitlementStatus": "tick_by_tick",
+                        "timestamp": observed,
+                    }],
+                    "errors": [],
+                }
+            raise AssertionError(path)
+
+        result = await IbkrReader(request=request).portfolio_context()
+        position = result["data"]["positions"][0]
+
+        self.assertAlmostEqual(position["marketValue"], -40436.25)
+        self.assertAlmostEqual(position["unrealizedPnlEstimate"], -187.5)
+
     async def test_portfolio_does_not_fabricate_missing_average_cost_or_cost_basis(self):
         observed = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 

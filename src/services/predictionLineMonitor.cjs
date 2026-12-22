@@ -415,7 +415,7 @@ function applyLineMonitor(board, { balance, positions, marketsByEvent, now = new
     const fitted = (duration, ticker) => {
       const listed = ticker ? marketsByEvent.get(ticker) : null;
       if (!Array.isArray(listed)) return null;
-      return { duration, event: ticker, ladder: fitLadder(quotedLines(listed).filter((line) => midOf(line) !== null), SIZING),
+      return { duration, event: ticker, ladder: fitLadder(quotedLines(listed).filter((line) => midOf(line) !== null), { ...SIZING, minPoints: 2 }),
         closeTime: listed.map((market) => market.close_time).filter(Boolean).sort()[0] || null };
     };
     const expectedMove = 'setup' in row

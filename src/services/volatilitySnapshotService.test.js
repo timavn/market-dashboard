@@ -149,6 +149,12 @@ describe('parseCboeHistoryCsv', () => {
 });
 
 describe('computeVolatilityMetrics', () => {
+  test('ranks the reading among the 252 sessions before it, and only with most of a year behind it', () => {
+    // Closes climb a step a session, so the last one stands above all the others.
+    expect(computeVolatilityMetrics(tradingRows('2025-01-02', 300, 10)).yearPercentile).toBe(100);
+    expect(computeVolatilityMetrics(tradingRows('2025-01-02', 120, 10)).yearPercentile).toBeNull();
+  });
+
   test('replaces a same-date history close with the current quote without duplicating the session', () => {
     const combined = combineCurrentQuote(
       [

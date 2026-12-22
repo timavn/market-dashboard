@@ -10,11 +10,11 @@ function normalizeIbkrPosition(raw, marketQuote = null) {
   const quantity = Number.isFinite(quantityValue) ? quantityValue : null;
   const avgCost = Number.isFinite(avgCostValue) ? avgCostValue : null;
   const isPredictionMarket = isPredictionMarketContract(raw);
-  // An option is quoted per share and held per contract (100 shares for US equity options). IBKR's average cost
-  // is already per contract, so only the mark needs the multiplier.
+  // Options and futures are quoted per unit and held per contract (100 shares for US equity options, 12,500 euros
+  // for M6E). IBKR's average cost is already per contract, so only the mark needs the multiplier.
   const multiplierValue = Number(raw.multiplier);
   const multiplier =
-    ['OPT', 'FOP'].includes(String(raw.secType || '').toUpperCase()) && Number.isFinite(multiplierValue) && multiplierValue > 0
+    ['OPT', 'FOP', 'FUT'].includes(String(raw.secType || '').toUpperCase()) && Number.isFinite(multiplierValue) && multiplierValue > 0
       ? multiplierValue
       : 1;
   const marketQuoteValue =

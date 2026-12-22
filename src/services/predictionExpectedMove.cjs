@@ -19,20 +19,20 @@ const isRates = (group) => group === 'rates';
 const isCrypto = (group) => group === 'crypto';
 const weekday = (ms) => !['Sat', 'Sun'].includes(new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short' }));
 
-/** Annualized volatility of the 21 daily changes before the quote's day: log returns in %, or yield changes in bp. */
-function realizedVolReading(price, history, group) {
+/** Annualized volatility of the last 21 (or `sessions`) daily changes before the quote's day: log returns in %, or yield changes in bp. */
+function realizedVolReading(price, history, group, sessions = REALIZED_SESSIONS) {
   const day = etDay(price?.asOf);
   const closes = (history || [])
     .filter((bar) => /^\d{4}-\d{2}-\d{2}$/.test(String(bar?.date || '')) && finite(bar.close) !== null && bar.close > 0 && (!day || bar.date < day))
-    .sort((left, right) => left.date.localeCompare(right.date)).slice(-(REALIZED_SESSIONS + 1));
-  if (closes.length < REALIZED_SESSIONS + 1) return null;
+    .sort((left, right) => left.date.localeCompare(right.date)).slice(-(sessions + 1));
+  if (closes.length < sessions + 1) return null;
   const changes = closes.slice(1).map((bar, index) => (isRates(group)
     ? (bar.close - closes[index].close) * 100 : Math.log(bar.close / closes[index].close) * 100));
   const mean = changes.reduce((sum, value) => sum + value, 0) / changes.length;
   const sd = Math.sqrt(changes.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (changes.length - 1));
   if (!(sd > 0)) return null;
   return { value: sd * Math.sqrt(isCrypto(group) ? 365 : 252), unit: isRates(group) ? 'bp' : '%',
-    sessions: REALIZED_SESSIONS, through: closes.at(-1).date };
+    sessions, through: closes.at(-1).date };
 }
 
 /** The time left to a close as a share of a trading year. */
@@ -59,7 +59,7 @@ function eventMove({ duration, event, ladder, closeTime }, row, now) {
   const realized = finite(row.realizedVol?.value);
   const options = implied === null ? null : implied * scale;
   return { duration, event, closes: closeTime, hours: (Date.parse(closeTime) - new Date(now).getTime()) / 3_600_000,
-    centre, kalshi, kalshiAnnual: kalshi / scale, options, realized: realized === null ? null : realized * scale,
+    lines: ladder.points ?? null, centre, kalshi, kalshiAnnual: kalshi / scale, options, realized: realized === null ? null : realized * scale,
     vsOptionsPct: versus(kalshi, options), vsRealizedPct: versus(kalshi, realized === null ? null : realized * scale) };
 }
 

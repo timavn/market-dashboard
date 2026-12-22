@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { allocateLines, fitLadder, invPhi, kalshiAccountValue, kalshiLine, phi, scoreConviction } = require('./predictionSizing.cjs');
+const { allocateLines, fitLadder, invPhi, kalshiAccountValue, kalshiLine, phi, scoreConviction, SIZING } = require('./predictionSizing.cjs');
 
 // A ladder priced off a normal curve: centre 4000, one-sigma 40, lines every 20, 2¢ wide.
 const ladder = ({ centre = 4000, sigma = 40, step = 20, half = 0.01 } = {}) => Array.from({ length: 13 }, (_, index) => {
@@ -67,6 +67,10 @@ test('the ladder fit recovers the centre and one-sigma move', () => {
   assert.ok(Math.abs(fit.centre - 4000) < 0.5);
   assert.ok(Math.abs(fit.sigma - 40) < 0.5);
   assert.equal(fitLadder(ladder().slice(0, 2)), null);
+  // The expected-move tables take two lines, which still give the curve's own centre and move.
+  const two = fitLadder(ladder({ step: 30 }).slice(5, 7), { ...SIZING, minPoints: 2 });
+  assert.equal(two.points, 2);
+  assert.ok(Math.abs(two.centre - 4000) < 0.5 && Math.abs(two.sigma - 40) < 0.5);
 });
 
 const strikes = (split) => split.lines.map((line) => line.strike);

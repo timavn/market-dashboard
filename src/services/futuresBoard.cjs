@@ -114,6 +114,20 @@ function activeContract(live, histories) {
   return pool.reduce((best, item) => (!best || item.volume > best.volume ? item : best), null)?.candidate || null;
 }
 
+/**
+ * Volume for each month a row can show: today so far, its share of today's volume across those months, and the average
+ * of its last completed sessions (the figure the active month is chosen on; null for a month too thin to have been read).
+ */
+function monthVolumes(selectable, histories) {
+  const today = selectable.map((candidate) => finite(candidate.quote.volume));
+  const total = today.reduce((sum, volume) => sum + (volume || 0), 0);
+  return selectable.map(({ symbol, month }, index) => {
+    const sessions = completedBars(histories?.[symbol]).slice(-ACTIVE_VOLUME_SESSIONS);
+    return { symbol, month, volume: today[index], share: total > 0 && today[index] !== null ? (today[index] / total) * 100 : null,
+      average: sessions.length ? sessions.reduce((sum, bar) => sum + (finite(bar.volume) || 0), 0) / sessions.length : null };
+  });
+}
+
 const change = (price, reference) => (price !== null && reference > 0 ? (price / reference - 1) * 100 : null);
 
 /** Price changes of one delivery month: against its prior close, 15 sessions back, and 1, 3 and 6 calendar months back. */
@@ -248,7 +262,7 @@ function buildFuturesBoard({ quotes, histories, volatility, cftc, months = new S
       id: contract.root, group: contract.group, name: contract.name, format: contract.format,
       contract: shown ? { symbol: shown.symbol, month: shown.month } : null,
       activeContract: active?.symbol || null,
-      months: selectable.map(({ symbol, month }) => ({ symbol, month })),
+      months: monthVolumes(selectable, histories),
       price: price === null ? null : { value: price, asOf: shown.quote.timestamp },
       changes: priceChanges(shown?.quote, bars),
       ...researchReading(contract, active, { ...research, shown, live, quotes, now: asOf }),
