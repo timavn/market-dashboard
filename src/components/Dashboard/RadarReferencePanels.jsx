@@ -5,6 +5,7 @@ import { MarketDataService } from '../../services/api/marketDataService';
 import CFTCNetLongCard, { getCftcFreshness } from './CFTCNetLongCard';
 import DelayedDataMarker from './DelayedDataMarker';
 import { delayedMarkerMarketContext } from '../../utils/delayedMarkerMarketContext';
+import { extendedReading } from '../../utils/extendedQuotePresentation';
 import MoneyFlowPanel, { MoneyFlowPreview } from './MoneyFlowPanel';
 import GlobalQuadsCard, { QuadsPreview } from './GlobalQuadsCard';
 import { useGlobalQuads } from '../../hooks/useGlobalQuads';
@@ -225,6 +226,7 @@ const CurrenciesPreview = ({
           const status = getRowQuoteStatus(row, providerStatus);
           const available = status !== 'unavailable';
           const quoteAsOf = row?.lastVerifiedAt || row?.quoteAsOf || row?.timestamp || row?.asOf;
+          const extended = available ? extendedReading(row.extended) : null;
           const delayedTitle = row?.displayDelayed
             ? `Refresh delayed · last verified ${quoteAsOf || 'time unavailable'}`
             : status === 'historical'
@@ -236,9 +238,9 @@ const CurrenciesPreview = ({
               <td>
                 {available ? (
                   <span className="efr-backdrop-price">
-                    <span>{formatNumber(row.price, Number(row.price) < 10 ? 3 : 2)}</span>
+                    <span>{formatNumber(extended?.price ?? row.price, Number(row.price) < 10 ? 3 : 2)}</span>
                     <DelayedDataMarker status={status} title={delayedTitle} updatedAt={quoteAsOf}
-                      {...delayedMarkerMarketContext(row)} />
+                      {...delayedMarkerMarketContext(row)} extended={extended} />
                   </span>
                 ) : '—'}
               </td>

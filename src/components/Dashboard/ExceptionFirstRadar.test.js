@@ -289,7 +289,7 @@ describe('Exception-First header', () => {
     expect(BACKDROP_GROUPS.map(({ rows }) => rows
       .filter(({ summary }) => summary).map(({ symbols }) => symbols[0])))
       .toEqual([
-        ['SPX', 'RSP', 'MID', 'RUT', 'NDX', 'SMH', 'XLF', 'VNQ'],
+        ['SPX', 'RSP', 'MID', 'RUT', 'NDX', 'IXIC', 'SMH', 'XLF', 'VNQ'],
         ['STOXX600', 'SX5E', 'FTSE', 'DAX', 'CAC', 'FTSEMIB', 'IBEX', 'SMI'],
         ['N225', 'HSI', 'CSI300', 'NIFTY50', 'KOSPI', 'TAIEX', 'AXJO', 'JKSE'],
         ['CRB', 'CL', 'BZ', 'NG', 'GC', 'SI', 'HG', 'ZC', 'ZS'],
@@ -319,7 +319,7 @@ describe('Exception-First header', () => {
     expect(reference.parentElement).toBe(primaryGrid);
   });
 
-  test('keeps eight rows in each top market summary, nine in Commodities and Crypto and twelve in Rates when provider observations are unavailable', () => {
+  test('keeps eight rows in each top market summary, nine in US, Commodities and Crypto and twelve in Rates when provider observations are unavailable', () => {
     const onDashboardStatusChange = jest.fn();
     render(<ExceptionFirstRadar onDashboardStatusChange={onDashboardStatusChange} />);
 
@@ -327,7 +327,7 @@ describe('Exception-First header', () => {
     for (const label of ['US', 'Europe', 'Asia', 'Commodities', 'Rates', 'Crypto']) {
       const card = within(backdrop).getByRole('region', { name: label });
       const rows = within(card).getAllByRole('row').slice(1);
-      expect(rows).toHaveLength({ Commodities: 9, Rates: 12, Crypto: 9 }[label] || 8);
+      expect(rows).toHaveLength({ US: 9, Commodities: 9, Rates: 12, Crypto: 9 }[label] || 8);
       for (const row of rows) {
         const valueCells = within(row).getAllByRole('cell').slice(1);
         expect(valueCells.map(({ textContent }) => textContent))
@@ -346,7 +346,7 @@ describe('Exception-First header', () => {
 
     const usSection = screen.getByRole('region', { name: 'US' });
     const trigger = within(usSection).getByRole('button', { name: 'Expand US markets' });
-    expect(within(usSection).getAllByRole('row')).toHaveLength(9);
+    expect(within(usSection).getAllByRole('row')).toHaveLength(10);
     expect(within(usSection).getByText('S&P MidCap 400')).toBeInTheDocument();
     expect(within(usSection).queryByText('Dow 30')).not.toBeInTheDocument();
 
@@ -501,7 +501,7 @@ describe('Exception-First header', () => {
     };
     const { rerender } = render(<ExceptionFirstRadar marketData={{ us: [nasdaq] }} />);
 
-    let row = screen.getByRole('row', { name: /Nasdaq/ });
+    let row = screen.getByRole('row', { name: /Nasdaq 100/ });
     let priceCell = within(row).getAllByRole('cell')[1];
     expect(priceCell).toHaveTextContent('26,233');
     expect(priceCell).toHaveAttribute('data-source', 'yahoo');
@@ -516,7 +516,7 @@ describe('Exception-First header', () => {
       us: [{ ...nasdaq, quoteAsOf: olderObservationTime }],
     }} />);
 
-    row = screen.getByRole('row', { name: /Nasdaq/ });
+    row = screen.getByRole('row', { name: /Nasdaq 100/ });
     priceCell = within(row).getAllByRole('cell')[1];
     expect(within(priceCell).getByRole('button', { name: /Yahoo Finance · Delayed/i }))
       .toHaveTextContent('D');

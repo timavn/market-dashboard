@@ -70,7 +70,9 @@ const mergeMarketRowPreservingPeriods = (
   [...PERIOD_RETURN_FIELDS, ...PERIOD_RETURN_BPS_FIELDS, ...PERIOD_RETURN_REFERENCE_FIELDS].forEach((field) => {
     const unsupported = hasIncomingPeriods && row.periodObservationFrequency === 'monthly'
       && MONTHLY_UNSUPPORTED_FIELDS.has(field);
-    if (inheritPeriods && !unsupported && row[field] == null && previous[field] != null) {
+    // Current history without a daily change says there is none to show; an earlier one would be out of date.
+    const withdrawn = hasIncomingPeriods && field === 'latestObservationChange';
+    if (inheritPeriods && !unsupported && !withdrawn && row[field] == null && previous[field] != null) {
       merged[field] = previous[field];
       retainedProvenance[field] = { ...periodProvenance(previous, field), retained: true };
     }

@@ -10,7 +10,7 @@
       { "symbol": "RUT", "label": "Russell 2000", "summary": true, "provider": { "provider": "auto", "ibkrSymbol": "RUT", "yahooSymbol": "^RUT", "conId": 416888, "secType": "IND", "exchange": "RUSSELL", "currency": "USD" } },
       { "symbol": "NDX", "label": "Nasdaq 100", "summary": true, "provider": { "provider": "yahoo", "yahooSymbol": "^NDX", "secType": "IND" } },
       { "symbol": "DJI", "label": "Dow 30", "summary": false, "provider": { "provider": "auto", "ibkrSymbol": "INDU", "yahooSymbol": "^DJI", "conId": 1935181, "secType": "IND", "exchange": "CME", "currency": "USD" } },
-      { "symbol": "IXIC", "label": "Nasdaq Composite", "summary": false, "provider": { "provider": "auto", "ibkrSymbol": "COMP", "yahooSymbol": "^IXIC", "conId": 18342287, "secType": "IND", "exchange": "NASDAQ", "currency": "USD" } },
+      { "symbol": "IXIC", "label": "Nasdaq Composite", "summary": true, "provider": { "provider": "auto", "ibkrSymbol": "COMP", "yahooSymbol": "^IXIC", "conId": 18342287, "secType": "IND", "exchange": "NASDAQ", "currency": "USD" } },
       { "symbol": "SMH", "label": "Semiconductors", "summary": true, "provider": { "provider": "yahoo", "yahooSymbol": "SMH", "secType": "ETF" } },
       { "symbol": "XLK", "label": "Technology", "summary": false, "provider": { "provider": "yahoo", "yahooSymbol": "XLK", "secType": "ETF" } },
       { "symbol": "XLC", "label": "Communication Services", "summary": false, "provider": { "provider": "yahoo", "yahooSymbol": "XLC", "secType": "ETF" } },

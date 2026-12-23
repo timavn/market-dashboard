@@ -75,6 +75,16 @@ describe('DelayedDataMarker', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
+  it.each([['extended', 'E'], ['overnight', 'O']])('marks an %s price %s instead of a close', (session, letter) => {
+    render(<DelayedDataMarker status="live" updatedAt="2026-09-01T20:00:00.000Z" extended={{ session, label: 'Trading now' }} />);
+    const marker = screen.getByRole('button', { name: 'Trading now' });
+    expect(marker).toHaveTextContent(letter);
+    expect(marker).toHaveAttribute('data-data-age', 'same-session');
+    expect(marker).not.toHaveAttribute('data-settled-close');
+    fireEvent.click(marker);
+    expect(screen.getByRole('status')).toHaveTextContent('Trading now');
+  });
+
   it('keeps daily historical observations on their source date', () => {
     expect(formatDelayedDataTimestamp('2026-08-31T00:00:00.000Z', 'historical'))
       .toBe('Updated Aug 31, 2026');

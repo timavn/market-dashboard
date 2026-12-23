@@ -5,6 +5,8 @@ import {
 } from './portfolioPositionsModel';
 import SecurityRangeMeter from '../SecurityRangeMeter';
 import SecurityRangeChart from '../SecurityRangeChart';
+import DelayedDataMarker from '../DelayedDataMarker';
+import useExtendedQuotes from '../../../hooks/useExtendedQuotes';
 import useSecurityRiskRanges from '../../../hooks/useSecurityRiskRanges';
 
 export const HoldingMarkWarning = ({ holding }) => {
@@ -81,6 +83,11 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
   } = positions.filters;
   const { availabilityLabel: portfolioAvailabilityLabel, isRefreshing, onRefresh: handleManualRefresh } = refresh;
   const riskRanges = useSecurityRiskRanges([...ledgerLongs, ...ledgerShorts].map(holding => holding.symbol));
+  // While IBKR's price is only the last close, the price trading now is shown in its place. It is for reading alone:
+  // the range meter, day change, position value and sizing stay on IBKR's verified mark.
+  const extendedQuotes = useExtendedQuotes([...ledgerLongs, ...ledgerShorts]
+    .filter(holding => ['STK', 'ETF'].includes(String(holding.secType || holding.assetType || '').toUpperCase()))
+    .map(holding => holding.symbol));
 
   const renderLedgerRows = (rows, isLongs) => {
     if (rows.length === 0) {
@@ -98,6 +105,8 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
       const {
         rowId, isExpanded, healthStatus, researchNeedsAttention, positionSizeReference, riskMetricsError,
       } = research.describeRow(holding, isLongs, index);
+      const extended = mark?.state === 'historical_close' && ['STK', 'ETF'].includes(String(holding.secType || holding.assetType || '').toUpperCase())
+        ? extendedQuotes[String(holding.symbol || '').toUpperCase()] || null : null;
 
       return (
         <React.Fragment key={rowId}>
@@ -172,13 +181,15 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
             </td>
             <td
               className="pcv2-num pcv2-price-value"
-              aria-label={mark?.ariaLabel || 'Price unavailable'}
-              title={mark?.title || 'Verified live price or completed-session close unavailable'}
+              aria-label={extended ? `Price ${formatPrice(extended.price)}. ${extended.label}` : mark?.ariaLabel || 'Price unavailable'}
+              title={extended?.label || mark?.title || 'Verified live price or completed-session close unavailable'}
             >
               {mark === null ? '—' : (
                 <span className="pcv2-price-reading">
-                  <span>{formatPrice(mark.value)}</span>
-                  {mark.statusLabel ? (
+                  {extended
+                    ? <span>{formatPrice(extended.price)}<DelayedDataMarker extended={extended} /></span>
+                    : <span>{formatPrice(mark.value)}</span>}
+                  {!extended && mark.statusLabel ? (
                     <span className="pcv2-price-state">{mark.statusLabel}</span>
                   ) : null}
                 </span>

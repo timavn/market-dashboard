@@ -5,6 +5,9 @@ import { MarketDataService } from '../../services/api/marketDataService';
 import { SECURITY_INTELLIGENCE_V2_ENABLED } from '../../hooks/useSecurityIntelligence';
 import { canonicalProductState, getCanonicalRiskRange } from '../../utils/securityIntelligenceV2';
 import { SECURITIES_LIST, ASSET_CLASS_NAMES } from '../../constants/securitiesList';
+import DelayedDataMarker from './DelayedDataMarker';
+import useExtendedQuotes from '../../hooks/useExtendedQuotes';
+import { isListedResearchSecurity } from '../../utils/extendedQuotePresentation';
 import ReferencePanelShell from './ReferencePanelShell';
 import ResourceDataStatusChip from './ResourceDataStatusChip';
 import { startVisibilityAwarePolling } from '../../utils/visibilityAwarePolling';
@@ -281,6 +284,8 @@ const SignalStrengthPanel = ({
   );
   const visibleTickers = useMemo(() => visibleRows.map((row) => row.ticker), [visibleRows]);
   const visibleTickerKey = visibleTickers.join(',');
+  // Outside regular hours a row without a live IBKR price shows the one trading now; its range position stays blank.
+  const extendedQuotes = useExtendedQuotes(visibleTickers.filter(isListedResearchSecurity));
 
   const loadProviderAndQuotes = useCallback(async () => {
     setQuoteLoading(true);
@@ -528,7 +533,9 @@ const SignalStrengthPanel = ({
                   <td className="reference-table__ticker">{row.ticker}</td>
                   <td>{row.name}</td>
                   <td>{ASSET_CLASS_NAMES[row.assetClass] || row.assetClass}</td>
-                  <td className="reference-table__number">{quoteLoading && !row.quote ? '…' : formatNumber(row.spot)}</td>
+                  <td className="reference-table__number">{!row.quote && extendedQuotes[row.ticker]
+                    ? <span title={extendedQuotes[row.ticker].label}>{formatNumber(extendedQuotes[row.ticker].price)}<DelayedDataMarker extended={extendedQuotes[row.ticker]} /></span>
+                    : quoteLoading && !row.quote ? '…' : formatNumber(row.spot)}</td>
                   <td className={`reference-table__number ${row.weekly > 0 ? 'reference-table__positive' : row.weekly < 0 ? 'reference-table__negative' : ''}`}>{formatPercent(row.weekly)}</td>
                   <td className={`reference-table__number ${row.monthly > 0 ? 'reference-table__positive' : row.monthly < 0 ? 'reference-table__negative' : ''}`}>{formatPercent(row.monthly)}</td>
                   <td className={row.trend === 'BULLISH' ? 'reference-table__positive' : row.trend === 'BEARISH' ? 'reference-table__negative' : 'reference-table__muted'}>{row.trend || (SECURITY_INTELLIGENCE_V2_ENABLED ? row.researchStatus === 'unavailable' ? 'UNAVAILABLE' : 'N/A' : '—')}</td>

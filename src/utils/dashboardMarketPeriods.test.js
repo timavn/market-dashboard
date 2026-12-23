@@ -126,3 +126,11 @@ test.each([
 ])('does not inherit rejected independent period evidence: %j', (invalid) => {
   expect(mergeMarketRowPreservingPeriods(indexHistory('SPX', invalid), indexQuote()).oneYearChangePct).toBeNull();
 });
+
+test('current history without a daily change does not get an earlier one back', () => {
+  const latestObservationChange = { value: 0.54, interval: 'daily', status: 'historical' };
+  const previous = indexHistory('JKSE', { latestObservationChange });
+  const current = indexHistory('JKSE', { periodReturnsAsOf: '2026-09-30', latestObservationChange: null });
+  expect(mergeMarketRowPreservingPeriods(previous, current).latestObservationChange).toBeNull();
+  expect(mergeMarketRowPreservingPeriods(previous, indexQuote('JKSE')).latestObservationChange).toEqual(latestObservationChange);
+});

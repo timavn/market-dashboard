@@ -669,6 +669,12 @@ export class MarketDataService {
     return response.data;
   }
 
+  // Display-only prices from outside regular US hours.
+  static async getExtendedQuotes(symbols, { signal } = {}) {
+    const response = await dedupedGet('/api/extended-quotes', { params: { symbols: symbols.join(',') }, signal, timeout: 15000 });
+    return response.data;
+  }
+
   static async getSecurityRecords(symbols, { fields = 'research', signal } = {}) {
     const response = await dedupedGet('/api/security-universe', { params: { symbols: symbols.join(','), fields }, signal, timeout: 30000 });
     return response.data;

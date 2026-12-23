@@ -3785,7 +3785,11 @@ async function fetchYahooDailyClosesSeries(symbol, range = '2y') {
   for (let i = 0; i < timestamps.length; i++) {
     const c = quote.close?.[i];
     if (c == null || c === undefined) continue;
-    out.push({ t: timestamps[i] * 1000, close: scaleRateProxyValue(c, isRateProxy) });
+    out.push({
+      t: timestamps[i] * 1000,
+      close: scaleRateProxyValue(c, isRateProxy),
+      ...(i > 0 && quote.close[i - 1] == null ? { afterMissingBar: true } : {}),
+    });
   }
   // Month, quarter and year boundaries follow the exchange's own calendar day
   // (a Sydney session opens before midnight UTC).
@@ -7497,6 +7501,11 @@ const overviewStreamSubscription = createOverviewStreamSubscription({
   isUnavailable: (row) => compositeMarketDataProvider.hasIbkrMiss(row, 3),
 });
 
+// Prices from outside regular US hours, shown beside the official ones and never used in their place.
+const { createExtendedHoursQuotes, createExtendedQuotesHandler } = require('./src/services/extendedHoursQuotes.cjs');
+const extendedHoursQuotes = createExtendedHoursQuotes({ httpClient: axios });
+app.get('/api/extended-quotes', createExtendedQuotesHandler(extendedHoursQuotes));
+
 // Multi-Region Quotes endpoint - fetches quotes and sparklines for all regions
 app.get('/api/multi-region-quotes', async (req, res) => {
   const startTime = Date.now();
@@ -7560,10 +7569,12 @@ app.get('/api/multi-region-quotes', async (req, res) => {
       if (isQuoteUsableNow(row)) return row;
       return markRetainedReference(row, 'observation_expired_during_refresh');
     }).filter(Boolean);
-    const delivered = Object.fromEntries(Object.entries(results).map(([key, value]) => [key,
-      key === 'meta' ? value : Array.isArray(value) ? revalidateRows(value)
-        : Object.fromEntries(Object.entries(value).map(([tab, rows]) => [tab, revalidateRows(rows)])),
-    ]));
+    // Added after the last-verified store has the rows, so an extended-hours price is never retained as a reading.
+    const deliverRows = (rows) => extendedHoursQuotes.attach(revalidateRows(rows));
+    const delivered = Object.fromEntries(await Promise.all(Object.entries(results).map(async ([key, value]) => [key,
+      key === 'meta' ? value : Array.isArray(value) ? await deliverRows(value)
+        : Object.fromEntries(await Promise.all(Object.entries(value).map(async ([tab, rows]) => [tab, await deliverRows(rows)]))),
+    ])));
     res.json(delivered);
   } catch (error) {
     const totalTime = Date.now() - startTime;

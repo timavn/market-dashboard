@@ -17,6 +17,7 @@ import {
 import { formatMarketMonthDay } from '../../utils/timeUtils';
 import { formatOverviewPrice } from '../../utils/formatOverviewPrice';
 import { delayedMarkerMarketContext, sourceMarketSessionDate } from '../../utils/delayedMarkerMarketContext';
+import { extendedReading } from '../../utils/extendedQuotePresentation';
 import {
   isCurrentVolatilityRow as isCurrentSnapshotRow,
   isHistoricalVolatilityRow as isHistoricalSnapshotRow,
@@ -463,8 +464,10 @@ const BackdropRow = ({ descriptor, row, providerStatus, detailed, research }) =>
   // Legacy curve fields contain absolute deltas despite their Pct names.
   // Only use the separately calculated percentage series for those rows.
   const percentageReturns = isBasisPointRow ? row?.backdropPercentageReturns : row?.backdropPercentageReturns || row;
+  // Outside regular hours the price shown is the one trading now; the day change stays the last session's.
+  const extended = available ? extendedReading(row?.extended) : null;
   const price = available
-    ? formatLevel(row?.price, '', row?.symbol || descriptor.symbols[0], unit, detailed)
+    ? formatLevel(extended?.price ?? row?.price, '', row?.symbol || descriptor.symbols[0], unit, detailed)
     : '—';
   const provenance = quoteProvenanceLabel(row, status);
   const quoteAsOf = row?.lastVerifiedAt || row?.quoteAsOf || row?.timestamp || row?.asOf;
@@ -548,8 +551,8 @@ const BackdropRow = ({ descriptor, row, providerStatus, detailed, research }) =>
         >{descriptor.place ? `${descriptor.label} (${descriptor.place})` : descriptor.label}</DashboardResearchLabel>
       </td>
       <td
-        title={available && isFiniteNumber(row?.price) ? `${row.price} · ${provenance}` : provenance}
-        aria-label={`${descriptor.label} price ${price}. ${provenance}`}
+        title={extended ? extended.label : available && isFiniteNumber(row?.price) ? `${row.price} · ${provenance}` : provenance}
+        aria-label={`${descriptor.label} price ${price}. ${extended ? extended.label : provenance}`}
         data-source={row?.source || row?.provider || 'unavailable'}
         data-availability={row?.availability || 'unavailable'}
         data-quote-status={status}
@@ -557,7 +560,7 @@ const BackdropRow = ({ descriptor, row, providerStatus, detailed, research }) =>
         <span className="efr-backdrop-price">
           <span>{price}</span>
           <DelayedDataMarker status={status} popoverLabel={provenance} updatedAt={quoteAsOf}
-            observationFrequency={observationFrequency} {...markerMarket} />
+            observationFrequency={observationFrequency} {...markerMarket} extended={extended} />
         </span>
       </td>
       {renderReturn(dayChange)}
@@ -883,6 +886,7 @@ const USDCurrencyCells = ({ row, providerStatus, usdIndexBiasState, researchRead
   const available = status !== 'unavailable';
   const quoteAsOf = row?.lastVerifiedAt || row?.quoteAsOf || row?.timestamp || row?.asOf;
   const markerMarket = delayedMarkerMarketContext(row);
+  const extended = available ? extendedReading(row.extended) : null;
   const delayedTitle = status === 'refresh-delayed'
     ? `Refresh delayed · last verified ${quoteAsOf || 'time unavailable'}`
     : status === 'historical'
@@ -931,11 +935,11 @@ const USDCurrencyCells = ({ row, providerStatus, usdIndexBiasState, researchRead
           formatBound={(value) => dollarIndex ? formatUsdIndexLevel(value) : formatLevel(value, isDollarBenchmark(row) ? '' : 'FX', row.symbol)}
         />
       </td>
-      <td title={available && isFiniteNumber(row.price) ? `${row.price} · ${quoteProvenanceLabel(row, status)}` : undefined}>
+      <td title={extended ? extended.label : available && isFiniteNumber(row.price) ? `${row.price} · ${quoteProvenanceLabel(row, status)}` : undefined}>
         {available ? (
           <span className="efr-backdrop-price">
-            <span>{dollarIndex ? formatUsdIndexLevel(row.price) : formatLevel(row.price, isDollarBenchmark(row) ? '' : 'FX', row.symbol)}</span>
-            <DelayedDataMarker status={status} title={delayedTitle} updatedAt={quoteAsOf} {...markerMarket} />
+            <span>{dollarIndex ? formatUsdIndexLevel(row.price) : formatLevel(extended?.price ?? row.price, isDollarBenchmark(row) ? '' : 'FX', row.symbol)}</span>
+            <DelayedDataMarker status={status} title={delayedTitle} updatedAt={quoteAsOf} {...markerMarket} extended={extended} />
           </span>
         ) : '—'}
       </td>

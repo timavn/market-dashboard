@@ -8,6 +8,12 @@ test('uses the last actual daily observations across a weekend with their origin
   });
 });
 
+test('a close that follows a session with no close is not a daily change', () => {
+  const rows = [close('2026-12-21', 5191.83), { ...close('2026-12-23', 5218.46), afterMissingBar: true }];
+  expect(latestObservationChange(rows, Date.parse('2026-12-25'))).toBeNull();
+  expect(latestObservationChange([...rows, close('2026-12-24', 5230)], Date.parse('2026-12-25'))).toMatchObject({ value: 0.22, interval: 'daily' });
+});
+
 test('labels monthly observations separately from daily returns', () => {
   expect(latestObservationChange([close('2026-05-01', 3), close('2026-06-01', 2.97)]))
     .toMatchObject({ value: -1, interval: 'monthly', asOf: '2026-06-01T00:00:00.000Z' });

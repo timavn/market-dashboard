@@ -2,6 +2,9 @@ const axios = require('axios');
 const { withQuoteObservation } = require('../normalize/quoteContract.cjs');
 const { normalizeYahooLegacy } = require('../normalize/normalizeQuote');
 const { normalizeCboeTreasuryYield } = require('../../../utils/treasuryYieldScale.cjs');
+const { createIndexQuoteCorrection } = require('./indexPreviousClose.cjs');
+
+const correctIndexQuote = createIndexQuoteCorrection({ httpClient: axios });
 
 /** @type {((symbol: string) => { source: string, ticker: string })|null} */
 let getTickerMappingFn = null;
@@ -53,6 +56,13 @@ async function fetchYahooQuote(yahooTicker) {
 
     if (currentPrice == null) return null;
 
+    // Yahoo's one-day chart compares an index with the close of one session too early.
+    const index = await correctIndexQuote(String(yahooTicker).toUpperCase(), meta);
+    if (index) {
+      currentPrice = index.price;
+      previousClose = index.previousClose;
+    }
+
     if (isRateProxyTicker) {
       currentPrice = normalizeCboeTreasuryYield(currentPrice);
       previousClose = previousClose == null ? null : normalizeCboeTreasuryYield(previousClose);
@@ -68,9 +78,10 @@ async function fetchYahooQuote(yahooTicker) {
       change: previousClose == null ? null : String(currentPrice - previousClose),
       changePercent: previousClose > 0 ? (((currentPrice - previousClose) / previousClose) * 100).toFixed(2) : null,
       previousClose: previousClose == null ? null : String(previousClose),
-      timestamp: Number.isFinite(meta.regularMarketTime)
+      timestamp: index?.timestamp ?? (Number.isFinite(meta.regularMarketTime)
         ? new Date(meta.regularMarketTime * 1000).toISOString()
-        : null,
+        : null),
+      source: index?.source || 'yahoo',
     };
   } catch {
     return null;
@@ -101,10 +112,13 @@ async function getQuote(symbolOrInstrument) {
   const raw = await fetchYahooQuote(mapping.ticker);
   const canonical = withQuoteObservation({
     ...normalizeYahooLegacy(raw, symbol),
+    source: raw?.source || 'yahoo',
     providerSymbol: raw?.providerSymbol || mapping.ticker,
     currency: raw?.currency || null,
     exchange: raw?.exchange || null,
   }, { instrument: symbolOrInstrument, receivedAt: raw?.receivedAt ?? Date.now() });
+  // CNBC's reading of an index is its own provider's quote, not Yahoo's fallback for one.
+  if (canonical.valid && canonical.source === 'cnbc') return { canonical, error: null };
   if (!canonical.valid) {
     canonical.warning = (canonical.warning ? `${canonical.warning}; ` : '') + 'yahoo_fallback';
   } else {

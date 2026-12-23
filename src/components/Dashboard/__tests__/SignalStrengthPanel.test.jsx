@@ -8,7 +8,7 @@ import PersistentSurface from '../../common/PersistentSurface';
 jest.mock('../../../constants/securitiesList', () => ({
   SECURITIES_LIST: [
     { ticker: 'AAA', name: 'Alpha', assetClass: 'equity' },
-    { ticker: 'BBB', name: 'Beta', assetClass: 'fixedIncome' },
+    { ticker: 'BBB', name: 'Beta Fund (BBB)', assetClass: 'fixedIncome' },
   ],
   ASSET_CLASS_NAMES: { equity: 'Equity', fixedIncome: 'Fixed Income' },
 }));
@@ -17,6 +17,7 @@ jest.mock('../../../services/api/marketDataService', () => ({
   MarketDataService: {
     getProviderStatus: jest.fn(),
     getQuotes: jest.fn(),
+    getExtendedQuotes: jest.fn().mockResolvedValue({ quotes: {} }),
     getRiskRanges: jest.fn(),
     getHistoricalData: jest.fn(),
     getHedgeyeSnapshot: jest.fn(),
@@ -79,6 +80,20 @@ describe('SignalStrengthPanel', () => {
     const callsAtUnmount = MarketDataService.getQuotes.mock.calls.length;
     await act(async () => { jest.advanceTimersByTime(60000); });
     expect(MarketDataService.getQuotes).toHaveBeenCalledTimes(callsAtUnmount);
+  });
+
+  test('shows the price trading overnight only where there is no live IBKR price', async () => {
+    jest.setSystemTime(Date.parse('2026-12-23T04:40:00Z'));
+    MarketDataService.getQuotes.mockResolvedValue({
+      AAA: { price: '101.25', source: 'ibkr', dataType: 'live', timestamp: new Date().toISOString() },
+    });
+    MarketDataService.getExtendedQuotes.mockResolvedValueOnce({ quotes: {
+      BBB: { session: 'overnight', price: 48.75, officialClose: 49.5, timestamp: '2026-12-23T04:30:00Z', source: 'cnbc' },
+    } });
+    render(<SignalStrengthPanel onClose={jest.fn()} changelog={{}} onRefreshChangelog={jest.fn()} />);
+    expect(await screen.findByText('48.75')).toHaveTextContent('48.75O');
+    expect(await screen.findByText('101.25')).toBeInTheDocument();
+    expect(MarketDataService.getExtendedQuotes.mock.calls[0][0]).toEqual(['BBB']);
   });
 
   test('clears live values when the provider refresh reports offline', async () => {

@@ -331,6 +331,8 @@ const DelayedDataMarker = ({
   popoverLabel,
   // Only a price can be a close (C); day changes, returns and report dates keep D.
   priceMarker = true,
+  // The price beside this marker is from outside regular hours: { session, label } (E extended, O overnight).
+  extended = null,
   className = '',
 }) => {
   const normalizedStatus = String(status || '').trim().toLowerCase();
@@ -342,20 +344,20 @@ const DelayedDataMarker = ({
   const popoverId = useId();
   const updatedLabel = formatDelayedDataTimestamp(updatedAt, normalizedStatus, observationFrequency);
   const displayedLabel = popoverLabel || updatedLabel;
-  const markerVisible = shouldMarkDataDelayed(normalizedStatus);
+  const markerVisible = Boolean(extended) || shouldMarkDataDelayed(normalizedStatus);
   const nextChangeAt = continuous ? Date.parse(String(updatedAt || '')) + DAY_MS : undefined;
   const nowMs = useDelayedDataMarkerClock(markerVisible, nextChangeAt);
   const dataAge = getDelayedDataAgeStatus({
     updatedAt, observationFrequency, marketSessionDate, marketTimeZone,
     marketOpenTime, marketCalendar, marketHolidays, continuous, nowMs,
   });
-  const closeState = markerVisible && priceMarker ? settledCloseState({
+  const closeState = markerVisible && priceMarker && !extended ? settledCloseState({
     status: normalizedStatus, updatedAt, observationFrequency, marketSessionDate, marketTimeZone,
     marketOpenTime, marketCloseTime, marketCalendar, marketHolidays, marketSchedule, continuous, nowMs,
   }) : null;
   const settledClose = closeState !== null;
   const closeNote = closeState === 'older' ? 'Close from an earlier session, not updating' : 'Close, market closed';
-  const shownLabel = settledClose ? `${displayedLabel} · ${closeNote}` : displayedLabel;
+  const shownLabel = extended ? extended.label : settledClose ? `${displayedLabel} · ${closeNote}` : displayedLabel;
 
   useEffect(() => {
     if (!markerVisible && open) setOpen(false);
@@ -442,19 +444,20 @@ const DelayedDataMarker = ({
         className="dashboard-delayed-data-marker-trigger"
         title=""
         data-data-status={normalizedStatus}
-        data-data-age={dataAge}
+        data-data-age={extended ? 'same-session' : dataAge}
+        data-extended-session={extended?.session}
         data-settled-close={settledClose ? 'true' : undefined}
         data-close-age={closeState || undefined}
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
-        aria-label={`${popoverLabel || `${accessibleLabel}. ${updatedLabel}`}${settledClose ? `. ${closeNote}` : ''}`}
+        aria-label={extended ? extended.label : `${popoverLabel || `${accessibleLabel}. ${updatedLabel}`}${settledClose ? `. ${closeNote}` : ''}`}
         onClick={(event) => {
           event.stopPropagation();
           setPopoverPosition(INITIAL_POPOVER_POSITION);
           setOpen((current) => !current);
         }}
       >
-        <sub className={`dashboard-delayed-data-marker dashboard-delayed-data-marker--${closeState === 'older' ? 'close-older' : settledClose ? 'close' : dataAge}`} aria-hidden="true">{settledClose ? 'C' : 'D'}</sub>
+        <sub className={`dashboard-delayed-data-marker dashboard-delayed-data-marker--${extended ? 'same-session' : closeState === 'older' ? 'close-older' : settledClose ? 'close' : dataAge}`} aria-hidden="true">{extended ? extended.session === 'overnight' ? 'O' : 'E' : settledClose ? 'C' : 'D'}</sub>
       </button>
       {open && typeof document !== 'undefined'
         ? createPortal(

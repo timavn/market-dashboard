@@ -141,6 +141,10 @@ async function getCanonicalQuote(symbolOrInstrument) {
   }
 
   const yahooResult = await yahoo.getQuote(symbolOrInstrument);
+  // An index Yahoo was behind on, read from CNBC instead.
+  if (yahooResult.canonical?.valid && yahooResult.canonical.source === 'cnbc') {
+    return yahooResult.canonical;
+  }
   if (yahooResult.canonical) {
     yahooResult.canonical.source = 'yahoo';
     yahooResult.canonical.warning = [
