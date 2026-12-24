@@ -727,7 +727,7 @@ test('a stance card on options names them and orders in contracts', () => {
     ], current: { side: 'SHORT', quantity: 1, weightPct: null, label: 'Long put' }, target: { side: null, quantity: 0, weightPct: 0 }, order: { verb: 'SELL', quantity: 1, unit: 'contract', note: 'to close short' } } } });
   render(<AnalystInbox findings={[alert]} onCitation={jest.fn()} onAcknowledge={jest.fn()} />);
   const [calls, order] = within(screen.getByRole('heading', { name: 'NVDA' }).closest('article')).getAllByRole('table');
-  expect(within(calls).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Risk Ranges', 'TREND', 'Dec 17', 'BULLISH']);
+  expect(within(calls).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Risk Ranges', '—', 'Dec 17', 'Trend BULLISH']);
   expect(within(order).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Long put', '0.00%', 'SELL 1 contract']);
   expect(within(order).getByText('Long put')).toHaveClass('analyst-inbox-signal--negative');
 });

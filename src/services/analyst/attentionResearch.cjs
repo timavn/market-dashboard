@@ -969,11 +969,19 @@ function stanceOrder(context, symbol, state, side, partial, now) {
     order: { verb, quantity: Math.round((quantity - remaining) * 100) / 100, upTo: true, note: `stays ${side.toLowerCase()}` } };
 }
 const orderLine = ({ order }) => `${order.verb} ${order.quantity === null ? 'some' : `${amount(order.quantity)} ${order.unit || 'share'}${order.quantity === 1 ? '' : 's'}`}`;
-// The three most recent product calls on a held security, either way: the published Trade and Trend, the
-// standing ones and the book's earlier calls, one row per product, action and day.
-const latestCalls = ({ opposing, supporting, history, signals }) => [...new Map([...(signals || []).map(signal => signal.call), ...[...opposing, ...supporting, ...(history || [])].map(stanceCall)]
-  .map(call => [[call.product, call.action, call.date].join('|'), call])).values()]
-  .sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product)).slice(0, 3);
+// Three product calls on a held security, one row per product, action and day: the call the card is about first
+// (the newest one against the position, a published Trade or Trend included), then the most recent of the rest
+// either way: the published Trade and Trend, the standing calls and the book's earlier ones. A newer Trend that
+// backs the position never stands above the alert.
+const latestCalls = ({ opposing, supporting, history, signals, against }) => {
+  const id = call => [call.product, call.action, call.date].join('|');
+  const calls = [...new Map([...(signals || []).map(signal => signal.call), ...[...opposing, ...supporting, ...(history || [])].map(stanceCall)]
+    .map(call => [id(call), call])).values()]
+    .sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product));
+  const reasons = [...(against || []).map(signal => signal.call), ...opposing.slice(0, 1).map(stanceCall)].sort((a, b) => b.date.localeCompare(a.date));
+  const lead = reasons.length ? id(reasons[0]) : null;
+  return [...calls.filter(call => id(call) === lead), ...calls.filter(call => id(call) !== lead)].slice(0, 3);
+};
 // A position held past the alert that closed Hedgeye's view of it. Another product still listing the held side
 // keeps it covered; with none it has no product view at all and leads the list.
 function untrackedFinding(context, now, scanned, state, sourceLinks) {

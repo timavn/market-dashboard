@@ -304,7 +304,9 @@ test('a newer reading that backs the held side outranks an old removal; an older
 test('a dated reading no longer decision-grade is shown but never clears or drives an alert', () => {
   const early = { decision: {}, directReferences: [], lastVerifiedDecision: { trade: { status: 'historical', value: 'BULLISH', sourceId: 'early-look', sourceLabel: 'Early Look', sourceDate: '2026-12-02', publishedAt: '2026-12-02T12:49:00Z' } } };
   const [card] = nvda({ quantity: 10 }, early);
-  assert.deepEqual(card.presentation.stance.calls[0], { product: 'Early Look', action: 'TRADE', date: '2026-12-02', bias: 'BULLISH' });
+  // The removal the card is about leads; the dated reading follows it.
+  assert.deepEqual(card.presentation.stance.calls.slice(0, 2), [{ product: 'Signal Strength', action: 'REMOVE', date: '2026-10-13', bias: 'NEUTRAL' },
+    { product: 'Early Look', action: 'TRADE', date: '2026-12-02', bias: 'BULLISH' }]);
   assert.equal(card.publicationTime.slice(0, 10), '2026-10-13');
 });
 
@@ -314,7 +316,9 @@ test('a newer Trend never clears a Sell-SOME or a name still listed the other wa
   const context = { ...verified([{ symbol: 'NVDA', quantity: 10 }], book), marketDate: '2026-12-17', research: { scanComplete: true, bySymbol: { NVDA: riskRange('BULLISH') } } };
   context.holdings.asOf = new Date(now.getTime() - 5000).toISOString();
   const [card] = evaluateResearchAttention(context, now).findings.filter(item => item.severity === 'action-required');
-  assert.deepEqual([card.action, card.presentation.stance.calls[0].product], ['trim', 'Risk Ranges']);
+  // The alert behind the card leads, above the newer Trend that backs the position.
+  assert.deepEqual([card.action, ...card.presentation.stance.calls.map(call => `${call.product} ${call.action} ${call.date}`)],
+    ['trim', 'Real-Time Alert SELL SOME 2026-12-15', 'Risk Ranges TREND 2026-12-17']);
 });
 
 test('one long put is a bearish position, never Long 1 share', () => {

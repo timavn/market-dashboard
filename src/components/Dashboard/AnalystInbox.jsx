@@ -241,9 +241,14 @@ function StanceCopy({ ticker, stance, freshHoldings }) {
     <table className="analyst-inbox-stance-table">
       <colgroup><col style={{ width: '35%' }} /><col style={{ width: '24%' }} /><col style={{ width: '16%' }} /><col style={{ width: '25%' }} /></colgroup>
       <thead><tr><th scope="col">Product</th><th scope="col">Action</th><th scope="col">Date</th><th scope="col">Bias</th></tr></thead>
-      <tbody>{calls.map((call, index) => <tr key={index}>
-        <td>{call.product}</td><td><Toned value={call.action} /></td><td>{callDate(call.date)}</td><td><Toned value={call.bias} /></td>
-      </tr>)}</tbody>
+      <tbody>{calls.map((call, index) => {
+        // A published Trade or Trend is a reading, not something Hedgeye did: no action, and the bias says which it is.
+        const reading = { TRADE: 'Trade', TREND: 'Trend' }[call.action];
+        return <tr key={index}>
+          <td>{call.product}</td><td>{reading ? '—' : <Toned value={call.action} />}</td><td>{callDate(call.date)}</td>
+          <td>{reading && `${reading} `}<Toned value={call.bias} /></td>
+        </tr>;
+      })}</tbody>
     </table>
     <table className="analyst-inbox-stance-table analyst-inbox-stance-order">
       <colgroup><col style={{ width: '32%' }} /><col style={{ width: '32%' }} /><col style={{ width: '36%' }} /></colgroup>
