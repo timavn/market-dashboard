@@ -6,7 +6,7 @@ import './AnalystOptionsReview.css';
 
 // The Options Review: one card per watchlist security, with the Tick, Trade, Trend and Risk Range Hedgeye publishes for
 // it and IBKR's call and put quotes at three expiries
-// (about three weeks for Trade, about three months for Trend, and one between), emitted
+// (about three weeks for Trade, about three months for Trend, and one between), with each one's skew and put spread, emitted
 // by the review as one ```analyst-options-review JSON block (src/services/optionsReviewBoard.cjs builds it). This
 // file only lays the board out. A reading the review could not establish arrives as null and shows as N/A.
 
@@ -245,6 +245,39 @@ function Contracts({ row }) {
   </table>;
 }
 
+const priced = value => (isNum(value) ? fixed(value) : NA);
+
+/** Which side the market pays up for, about one implied move out, and the put at the price against a put spread. */
+function PutSpread({ row }) {
+  const terms = row.option.terms.filter(term => term.skew);
+  if (!terms.length) return null;
+  return <table className="analyst-options__table analyst-options__spread" aria-label={`${row.symbol} skew and put spread`}>
+    <colgroup>{[16, 17, 13, 12, 15, 12, 15].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
+    <thead>
+      <tr><th scope="col" rowSpan={2}>Expiry</th>
+        <th scope="col" rowSpan={2} title="Implied volatility of the put about one implied move below the price against the call as far above it, in volatility points">Skew</th>
+        <th scope="colgroup" colSpan={5} title="Buy the put at the price at its ask, sell the lower put at its bid">Put spread</th></tr>
+      <tr>{[['Sell', 'Strike of the put sold'], ['Cost', 'The ask paid less the bid received, per share'], ['B/E', 'Break-even at expiry'],
+        ['Max', 'The most the spread can gain at expiry, per share'], ['Put <', 'Below this price at expiry the put alone makes more than the spread']]
+        .map(([name, title]) => <th key={name} scope="col" title={title}>{name}</th>)}</tr>
+    </thead>
+    <tbody>{terms.map(({ id, label, expiry, reason, skew, putSpread, put, wingsReason }) => {
+      const missing = wingsReason || reason || undefined;
+      const compared = putSpread ? [`Put alone ${fixed(put.ask)}, break-even ${fixed(put.breakEven)}`,
+        `selling the ${Number(putSpread.soldStrike)} put pays back ${putSpread.savedPct}% of it`,
+        isNum(putSpread.breakEvenPct) ? `spread break-even ${Math.abs(putSpread.breakEvenPct).toFixed(1)}% ${putSpread.breakEvenPct < 0 ? 'below' : 'above'} the price` : null,
+        `${dollars(putSpread.cost * 100)} at risk per spread`].filter(Boolean).join(' · ') : missing || 'No two-sided price for the spread';
+      return <tr key={id}>
+        <td>{expiry ? day(expiry) : <span className="analyst-options__na">{label}</span>}</td>
+        <td title={isNum(skew.points) ? `${Number(skew.putStrike)} put ${percent(skew.putVol)} against ${Number(skew.callStrike)} call ${percent(skew.callVol)}` : missing}>
+          {!isNum(skew.points) ? NA : skew.points === 0 ? 'Even' : `${skew.points > 0 ? 'Puts' : 'Calls'} ${Math.abs(skew.points).toFixed(1)}`}</td>
+        <td title={compared}>{putSpread ? Number(putSpread.soldStrike) : NA}</td>
+        {['cost', 'breakEven', 'maxGain', 'putBetterBelow'].map(key => <td key={key} title={compared}>{priced(putSpread?.[key])}</td>)}
+      </tr>;
+    })}</tbody>
+  </table>;
+}
+
 function Card({ row, single, marketDate }) {
   const vol = isNum(row.volatility?.premiumPct) ? row.volatility : null;
   const quoted = row.option.terms.map(term => term.call?.asOf || term.put?.asOf).find(Boolean) || row.tradable.asOf;
@@ -255,7 +288,7 @@ function Card({ row, single, marketDate }) {
         prime ? `Prime ${prime}: Trade and Trend ${prime === 'long' ? 'bullish, bottom' : 'bearish, top'} third of the range, volume under its 30-day average` : null].filter(Boolean).join(' · ')}>
       <span className="analyst-options__ticker">{row.symbol}</span>
     </header>
-    <Research row={row} single={single} marketDate={marketDate} />{!single && <Link row={row} />}<Readings symbol={row.symbol} vol={vol} volume={row.volume} /><Contracts row={row} />
+    <Research row={row} single={single} marketDate={marketDate} />{!single && <Link row={row} />}<Readings symbol={row.symbol} vol={vol} volume={row.volume} /><Contracts row={row} /><PutSpread row={row} />
   </section>;
 }
 

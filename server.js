@@ -1426,7 +1426,8 @@ const loadOptionsReviewBoard = createOptionsBoardLoader({
     }
   }))),
   loadOptionChains: ({ symbols }) => sidecarRequest('/options/board', {
-    method: 'POST', body: { symbols }, timeoutMs: 150_000 }),
+    // The sidecar may spend a minute of this on the outer strikes (option_chain.py WINGS_BUDGET_SEC).
+    method: 'POST', body: { symbols }, timeoutMs: 180_000 }),
 });
 // One read at a time: a second request while a board is loading shares it instead of asking IBKR twice.
 let optionsReviewBoardLoading = null;

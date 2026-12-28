@@ -5,7 +5,7 @@ const { buildOptionsBook } = require('./optionsBook.cjs');
 // Options Review board: one row per security Hedgeye publishes a range on that has listed options. The range and Trend
 // are the ones printed on that security itself (Risk Ranges, Crypto Quant or ETF Pro); Trade and Tick are read under its
 // own ticker, or under the underlying or related fund the universe names. The option side is IBKR's own quote for one
-// call and one put at each of three expiries (about three weeks, about three months, one between), and `book` is what
+// call and one put at each of three expiries (about three weeks, about three months, one between), with the skew and a put spread from one lower put and one higher call, and `book` is what
 // the account holds in options. Nothing here sizes, recommends or places a trade.
 
 const OPPOSITE = { BULLISH: 'BEARISH', BEARISH: 'BULLISH', NEUTRAL: 'NEUTRAL' };
@@ -70,6 +70,35 @@ function shareVolume(symbol, bars) {
   return { date: read.date, volume: read.volume, d1: pct(read.d1), d15: pct(read.d15), d30: pct(read.d30), d90: pct(read.d90) };
 }
 
+/**
+ * How much more the put about one implied move below the price costs than the call as far above it, in volatility points
+ * (positive: the puts are dearer). Both volatilities are IBKR's own; one missing side leaves no skew.
+ */
+function skewReading(wings, lowerPut, upperCall) {
+  const put = positive(lowerPut?.impliedVol);
+  const call = positive(upperCall?.impliedVol);
+  return { points: put === null || call === null ? null : round((put - call) * 100, 1), putVol: round(put), callVol: round(call),
+    putStrike: positive(lowerPut?.strike), callStrike: positive(upperCall?.strike), impliedMove: round(positive(wings?.impliedMove), 2) };
+}
+
+/**
+ * The put at the price against the same put with the lower one sold: bought at the ask, sold at the bid, at expiry, per share.
+ * Under `putBetterBelow` the put alone ends worth more; above it the spread does, by what the sold put brought in.
+ */
+function putSpread(put, strike, lowerPut, spot) {
+  const sold = positive(lowerPut?.strike);
+  const credit = positive(lowerPut?.bid);
+  if (!put || put.ask === null || strike === null || sold === null || credit === null || sold >= strike) return null;
+  const cost = put.ask - credit;
+  const maxGain = strike - sold - cost;
+  // Quotes this wide apart describe no spread anyone would buy.
+  if (cost <= 0 || maxGain <= 0) return null;
+  const breakEven = strike - cost;
+  return { soldStrike: sold, credit: round(credit), cost: round(cost), breakEven: round(breakEven),
+    breakEvenPct: spot === null ? null : round((breakEven / spot - 1) * 100, 2), maxGain: round(maxGain), putBetterBelow: round(sold - credit),
+    savedPct: round((credit / put.ask) * 100, 0) };
+}
+
 /** One expiry of a row: its call and put, or why there is none. Every row carries every term, in order. */
 function termReading(term, read, spot) {
   const strike = positive(read?.strike);
@@ -83,7 +112,10 @@ function termReading(term, read, spot) {
     realizedDays: finite(read?.realizedDays), premiumPct: premium, read: premiumRead(premium),
     status: read?.status || 'unavailable', reason: read?.reason || (read ? null : 'IBKR sent no quote'),
     expiry: read?.expiry || null, daysToExpiry: finite(read?.daysToExpiry), monthly: read?.monthly === true, strike,
-    call, put };
+    call, put,
+    // Absent from reviews saved before the outer strikes were read.
+    ...(read?.wings === undefined ? {} : { skew: skewReading(read.wings, read.wings?.lowerPut, read.wings?.upperCall),
+      putSpread: putSpread(put, strike, read.wings?.lowerPut, spot), wingsReason: read.wings?.reason || null }) };
 }
 
 function optionReading(chain) {
@@ -383,4 +415,4 @@ function createOptionsBoardLoader({ loadRiskRanges, loadCryptoQuant, loadEtfPro,
   };
 }
 
-module.exports = { buildOptionsBoard, completedVolumeBars, VOLUME_SETTLE_MS, createOptionsBoardLoader, equalDollarExample, optionLeg, rangedSecurities };
+module.exports = { buildOptionsBoard, completedVolumeBars, VOLUME_SETTLE_MS, createOptionsBoardLoader, equalDollarExample, optionLeg, putSpread, rangedSecurities, skewReading };

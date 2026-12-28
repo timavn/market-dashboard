@@ -3,7 +3,8 @@
 For each underlying: its own price, its implied against realized volatility (option_volatility.py), and three listed expiries (about three
 weeks, about three months, and one in between); for each expiry the strike
 nearest the price and one snapshot each of that call and put (bid, ask,
-implied volatility, delta). When the exchange is shut a snapshot carries no bid or
+implied volatility, delta), then a put below and a call above, each about one implied move
+away, for the skew and a put spread. When the exchange is shut a snapshot carries no bid or
 ask, so the last session's closing pair is read over a second connection set to
 frozen market data and marked ``closing``. Nothing here places, changes or
 previews an order; every broker message is a contract lookup or a snapshot.
@@ -42,6 +43,11 @@ MAX_SYMBOLS = 80
 # Wider than this share of the price, a bid and ask say nothing about where between them the price is.
 MAX_MID_SPREAD = 0.02
 SYMBOL_CONCURRENCY = 10
+# The lower put and higher call come after the pair at the price, and never cost it: no board spends longer than this on them.
+WINGS_BUDGET_SEC = 60.0
+WING_ATTEMPTS = 6
+# A listed strike stands in for one implied move only within this share of it.
+WING_REACH = (0.5, 1.5)
 
 
 def _finite(value: Any) -> Optional[float]:
@@ -123,6 +129,21 @@ def nearest_strikes(strikes: Iterable[Any], price: float, count: int = STRIKE_AT
     """Listed strikes nearest the price, the lower one first on a tie."""
     listed = sorted({number for number in (_positive(value) for value in strikes or []) if number is not None})
     return sorted(listed, key=lambda strike: (abs(strike - price), strike))[:count]
+
+
+def implied_move(price: float, implied_vol: Any, days: Any) -> Optional[float]:
+    """One standard deviation by expiry, as the option at the price is priced: price x IV x sqrt(days / 365)."""
+    volatility, left = _positive(implied_vol), _positive(days)
+    return None if volatility is None or left is None else price * volatility * math.sqrt(left / 365)
+
+
+def wing_strikes(strikes: Iterable[Any], price: float, move: float, center: float, right: str) -> List[float]:
+    """Listed strikes about one implied move out: under the center strike for a put, over it for a call."""
+    side = -1 if right == "P" else 1
+    near, far = (reach * move for reach in WING_REACH)
+    usable = [strike for strike in nearest_strikes(strikes, price + side * move, count=10_000)
+              if near <= side * (strike - price) <= far and side * (strike - center) > 0]
+    return usable[:WING_ATTEMPTS]
 
 
 def pick_chain(chains: Iterable[Any], symbol: str) -> Optional[Any]:
@@ -263,7 +284,7 @@ async def _option_snapshot(manager: Any, contract: Any, timeout_sec: float, gate
 def _empty_term(term: Dict[str, Any], reason: Optional[str]) -> Dict[str, Any]:
     return {"id": term["id"], "targetDays": term.get("targetDays"), "expiry": term.get("expiry"),
             "daysToExpiry": term.get("daysToExpiry"), "monthly": term.get("monthly"),
-            "strike": None, "call": None, "put": None,
+            "strike": None, "call": None, "put": None, "wings": None,
             "status": "no-options" if term.get("expiry") is None else "unavailable", "reason": reason}
 
 
@@ -276,28 +297,73 @@ def _remembered(manager: Any, today: date) -> Dict[Any, Any]:
     return memory
 
 
-async def _listed_pair(manager: Any, symbol: str, chain: Any, expiry: str, strike: float, memory: Dict[Any, Any]) -> Optional[List[Any]]:
-    """The call and the put at one strike, or None when this expiry does not list it."""
-    key = (symbol, expiry, strike)
+async def _listed_leg(manager: Any, symbol: str, chain: Any, expiry: str, strike: float, right: str,
+                      memory: Dict[Any, Any]) -> Optional[Any]:
+    """One listed option, or None when this expiry does not list the strike."""
+    key = (symbol, expiry, strike, right)
     if key not in memory:
-        legs = []
-        for right in ("C", "P"):
-            option = Option(symbol, expiry, strike, right, "SMART", tradingClass=chain.tradingClass, currency="USD")
-            qualified, error = await manager._qualify_contract(option, f"{symbol} {expiry} {strike:g} {right}")
-            if qualified is None:
-                # Only IBKR's own "no such contract" is remembered, never a timeout.
-                if str(error or "").startswith("Could not qualify"):
-                    memory[key] = None
-                return None
-            legs.append(qualified)
-        memory[key] = legs
-    # Copies, so two reads at once never share one broker request.
-    return None if memory[key] is None else [copy.copy(leg) for leg in memory[key]]
+        option = Option(symbol, expiry, strike, right, "SMART", tradingClass=chain.tradingClass, currency="USD")
+        qualified, error = await manager._qualify_contract(option, f"{symbol} {expiry} {strike:g} {right}")
+        if qualified is None:
+            # Only IBKR's own "no such contract" is remembered, never a timeout.
+            if str(error or "").startswith("Could not qualify"):
+                memory[key] = None
+            return None
+        memory[key] = qualified
+    # A copy, so two reads at once never share one broker request.
+    return None if memory[key] is None else copy.copy(memory[key])
+
+
+async def _listed_pair(manager: Any, symbol: str, chain: Any, expiry: str, strike: float, memory: Dict[Any, Any]) -> Optional[List[Any]]:
+    """The call and the put at one strike, or None when this expiry does not list both."""
+    legs = []
+    for right in ("C", "P"):
+        leg = await _listed_leg(manager, symbol, chain, expiry, strike, right, memory)
+        if leg is None:
+            return None
+        legs.append(leg)
+    return legs
+
+
+async def _quote(manager: Any, contract: Any, closing_session: Any, gate: asyncio.Semaphore) -> Dict[str, Any]:
+    if closing_session is not None:
+        return await _closing_quote(closing_session, contract, gate)
+    return await _option_snapshot(manager, contract, OPTION_QUOTE_TIMEOUT_SEC, gate)
+
+
+async def read_wings(manager: Any, symbol: str, chain: Any, term: Dict[str, Any], price: float, pair: Dict[str, Any],
+                     closing_session: Any, gate: asyncio.Semaphore, memory: Dict[Any, Any], until: float) -> Dict[str, Any]:
+    """The put one implied move below the price and the call one above. A side with no such strike or no quote is None."""
+    volatility = next((leg["impliedVol"] for leg in (pair["call"], pair["put"]) if leg["impliedVol"] is not None), None)
+    move = implied_move(price, volatility, term.get("daysToExpiry"))
+    out: Dict[str, Any] = {"impliedMove": move, "lowerPut": None, "upperCall": None, "reason": None}
+    if move is None:
+        return {**out, "reason": "No implied volatility at the price"}
+
+    async def one(right: str) -> Optional[Dict[str, Any]]:
+        for strike in wing_strikes(chain.strikes, price, move, pair["strike"], right):
+            leg = await _listed_leg(manager, symbol, chain, term["expiryCode"], strike, right, memory)
+            if leg is not None:
+                return await _quote(manager, leg, closing_session, gate)
+        return None
+
+    left = until - asyncio.get_running_loop().time()
+    if left <= 0:
+        return {**out, "reason": "Out of time for the outer strikes"}
+    try:
+        out["lowerPut"], out["upperCall"] = await asyncio.wait_for(asyncio.gather(one("P"), one("C")), timeout=left)
+    except asyncio.TimeoutError:
+        return {**out, "reason": "Out of time for the outer strikes"}
+    except Exception as exc:  # the outer strikes never cost the pair at the price
+        return {**out, "reason": type(exc).__name__}
+    if out["lowerPut"] is None or out["upperCall"] is None:
+        out["reason"] = "No listed strike about one implied move away"
+    return out
 
 
 async def read_term(manager: Any, symbol: str, chain: Any, term: Dict[str, Any], price: float,
-                    closing_session: Any, gate: asyncio.Semaphore, memory: Dict[Any, Any]) -> Dict[str, Any]:
-    """The call and the put of one expiry at the listed strike nearest the price."""
+                    closing_session: Any, gate: asyncio.Semaphore, memory: Dict[Any, Any], wings_until: float) -> Dict[str, Any]:
+    """The call and the put of one expiry at the listed strike nearest the price, with the two outer strikes."""
     expiry = term.get("expiryCode")
     if expiry is None:
         return _empty_term(term, "No listed expiry in reach")
@@ -306,11 +372,11 @@ async def read_term(manager: Any, symbol: str, chain: Any, term: Dict[str, Any],
         legs = await _listed_pair(manager, symbol, chain, expiry, strike, memory)
         if legs is None:
             continue
-        call, put = await asyncio.gather(*(
-            _closing_quote(closing_session, leg, gate) if closing_session is not None
-            else _option_snapshot(manager, leg, OPTION_QUOTE_TIMEOUT_SEC, gate) for leg in legs))
+        call, put = await asyncio.gather(*(_quote(manager, leg, closing_session, gate) for leg in legs))
+        wings = await read_wings(manager, symbol, chain, term, price, {"strike": strike, "call": call, "put": put},
+                                 closing_session, gate, memory, wings_until)
         quoted = all(leg["bid"] is not None and leg["ask"] is not None for leg in (call, put))
-        return {**_empty_term(term, None), "strike": strike, "call": call, "put": put,
+        return {**_empty_term(term, None), "strike": strike, "call": call, "put": put, "wings": wings,
                 "status": "ready" if quoted else "partial",
                 "reason": None if quoted else "IBKR sent no two-sided quote"}
     return _empty_term(term, "No listed strike near the price for this expiry")
@@ -321,7 +387,7 @@ def _blank_row(symbol: str, reason: Optional[str] = None) -> Dict[str, Any]:
 
 
 async def read_symbol(manager: Any, symbol: str, *, today: date, closing_session: Any,
-                      gate: asyncio.Semaphore) -> Dict[str, Any]:
+                      gate: asyncio.Semaphore, wings_until: float) -> Dict[str, Any]:
     out = _blank_row(symbol)
     stock, error = await manager._identify_contract(Stock(symbol, "SMART", "USD"), symbol)
     if stock is None:
@@ -357,7 +423,7 @@ async def read_symbol(manager: Any, symbol: str, *, today: date, closing_session
 
     async def one(term: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            return await read_term(manager, symbol, chain, term, price["value"], closing_session, gate, memory)
+            return await read_term(manager, symbol, chain, term, price["value"], closing_session, gate, memory, wings_until)
         except Exception as exc:  # one expiry never costs the others
             return _empty_term(term, type(exc).__name__)
 
@@ -382,11 +448,13 @@ async def read_option_board(
     wanted = list(dict.fromkeys(str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()))[:MAX_SYMBOLS]
     names = asyncio.Semaphore(SYMBOL_CONCURRENCY)
     quotes = asyncio.Semaphore(OPTION_QUOTE_CONCURRENCY if closing_session is None else CLOSING_QUOTE_CONCURRENCY)
+    wings_until = asyncio.get_running_loop().time() + WINGS_BUDGET_SEC
 
     async def one(symbol: str) -> Dict[str, Any]:
         async with names:
             try:
-                return await read_symbol(manager, symbol, today=today, closing_session=closing_session, gate=quotes)
+                return await read_symbol(manager, symbol, today=today, closing_session=closing_session, gate=quotes,
+                                         wings_until=wings_until)
             except Exception as exc:  # one underlying never costs the others
                 return _blank_row(symbol, type(exc).__name__)
 

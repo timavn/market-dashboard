@@ -312,3 +312,24 @@ test('a blue border marks agreeing Trade and Trend at the right end of the range
   // A yield's top is the bond fund's low end.
   expect([prime('BULLISH', 'BULLISH', 128, -5, { inverse: true }), prime('BULLISH', 'BULLISH', 102, -5, { inverse: true })]).toEqual([true, false]);
 });
+
+test('each expiry shows its skew and the put against a put spread; a saved review without them shows no table', () => {
+  const value = current();
+  const { rerender } = render(<AnalystOptionsReview board={value} />);
+  expect(screen.queryByRole('table', { name: 'UUP skew and put spread' })).toBeNull();
+  const [short, between, long] = value.rows[0].option.terms;
+  const skew = { points: 7.5, putVol: 0.226, callVol: 0.151, putStrike: 29, callStrike: 31, impliedMove: 1 };
+  Object.assign(short, { skew, wingsReason: null, putSpread: { soldStrike: 29, credit: 0.4, cost: 0.6, breakEven: 29.4, breakEvenPct: -2.62, maxGain: 0.4, putBetterBelow: 28.6, savedPct: 40 } });
+  Object.assign(between, { skew: { points: null }, putSpread: null, wingsReason: null });
+  Object.assign(long, { skew: { ...skew, points: -1.2 }, putSpread: null, wingsReason: null });
+  rerender(<AnalystOptionsReview board={value} />);
+  const lines = within(screen.getByRole('table', { name: 'UUP skew and put spread' })).getAllByRole('row');
+  expect(lines[1]).toHaveTextContent(/^SellCostB\/EMaxPut <$/);
+  expect(lines[2]).toHaveTextContent(/^Dec 31Puts 7\.5290\.6029\.400\.4028\.60$/);
+  expect(within(lines[2]).getAllByRole('cell')[1]).toHaveAttribute('title', '29 put 22.6% against 31 call 15.1%');
+  expect(within(lines[2]).getAllByRole('cell')[3]).toHaveAttribute('title',
+    'Put alone 1.00, break-even 29.00 · selling the 29 put pays back 40% of it · spread break-even 2.6% below the price · $60 at risk per spread');
+  expect(lines[3]).toHaveTextContent(/^In betweenN\/AN\/AN\/AN\/AN\/AN\/A$/);
+  expect(lines[4]).toHaveTextContent(/^Mar 19Calls 1\.2N\/A/);
+  expect(within(lines[4]).getAllByRole('cell')[3]).toHaveAttribute('title', 'IBKR sent no two-sided quote');
+});

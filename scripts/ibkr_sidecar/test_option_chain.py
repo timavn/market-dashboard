@@ -169,11 +169,51 @@ class BoardTests(unittest.TestCase):
         self.assertTrue(all(term["realizedVol"] > 0 for term in row["terms"]))
         # 81.5 is nearest but not listed: tried first for each expiry, then 81 for both rights.
         self.assertEqual([step[1:] for step in manager.qualified if step[0] == "20270219"], [(81.5, "C"), (81.0, "C"), (81.0, "P")])
-        self.assertEqual(len(manager.qualified), 9)
+        # Nine for the pairs, and one 80 put asked about as the three-week lower strike.
+        self.assertEqual(len(manager.qualified), 10)
         self.assertEqual(manager.released, 6)
         # The day's contracts are remembered: a second read asks only for quotes.
         asyncio.run(read_option_board(manager, ["TLT"], today=TODAY))
-        self.assertEqual((len(manager.qualified), manager.released), (9, 12))
+        self.assertEqual((len(manager.qualified), manager.released), (10, 12))
+
+    def wing_manager(self, **changes):
+        chain = SimpleNamespace(exchange="SMART", tradingClass="TLT", multiplier="100", expirations={"20261231", "20270219", "20270319"},
+                                strikes={74.0, 76.0, 79.0, 80.0, 81.0, 83.0, 84.0, 86.0, 88.0})
+        return FakeManager(chains=[chain], listed_strikes=changes.pop("listed", chain.strikes))
+
+    def test_the_outer_strikes_sit_about_one_implied_move_from_the_price(self):
+        row = asyncio.run(read_option_board(self.wing_manager(), ["TLT"], today=TODAY))["rows"][0]
+        # 81.45 at 10.95% moves 2.14 in 21 days, 3.93 in 71 and 4.64 in 99.
+        self.assertEqual([(round(term["wings"]["impliedMove"], 2), term["wings"]["lowerPut"]["strike"], term["wings"]["upperCall"]["strike"])
+                          for term in row["terms"]], [(2.14, 79.0, 84.0), (3.93, 79.0, 86.0), (4.64, 76.0, 86.0)])
+        short = row["terms"][0]["wings"]
+        self.assertEqual((short["lowerPut"]["right"], short["upperCall"]["right"], short["reason"]), ("P", "C", None))
+
+    def test_an_outer_strike_the_expiry_does_not_list_is_passed_over_and_none_in_reach_is_empty(self):
+        row = asyncio.run(read_option_board(self.wing_manager(listed={81.0, 80.0, 86.0}), ["TLT"], today=TODAY))["rows"][0]
+        short = row["terms"][0]
+        self.assertEqual((short["wings"]["lowerPut"]["strike"], short["wings"]["upperCall"]), (80.0, None))
+        self.assertEqual(short["wings"]["reason"], "No listed strike about one implied move away")
+        self.assertEqual((row["status"], short["status"]), ("ready", "ready"))
+        self.assertEqual(option_chain.wing_strikes([80, 81, 81.5, 82], 81.45, 0.2, 81.5, "P"), [])
+
+    def test_the_outer_strikes_never_cost_the_pair_at_the_price(self):
+        with patch.object(option_chain, "WINGS_BUDGET_SEC", 0.0):
+            late = asyncio.run(read_option_board(self.wing_manager(), ["TLT"], today=TODAY))["rows"][0]
+        self.assertEqual((late["status"], late["terms"][0]["call"]["ask"], late["terms"][0]["wings"]["lowerPut"]), ("ready", 1.4, None))
+        self.assertEqual(late["terms"][0]["wings"]["reason"], "Out of time for the outer strikes")
+        manager = self.wing_manager()
+        original = manager._qualify_contract
+
+        async def hang(contract, label):
+            if contract.strike != 81.0:
+                await asyncio.sleep(5)
+            return await original(contract, label)
+
+        manager._qualify_contract = hang
+        with patch.object(option_chain, "WINGS_BUDGET_SEC", 0.2):
+            slow = asyncio.run(read_option_board(manager, ["TLT"], today=TODAY))["rows"][0]
+        self.assertEqual((slow["status"], slow["terms"][0]["wings"]["reason"]), ("ready", "Out of time for the outer strikes"))
 
     def test_an_expiry_with_no_listed_strike_is_unavailable_beside_the_quoted_ones(self):
         manager = FakeManager()

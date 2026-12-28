@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const UNIVERSE = require('../constants/optionsReviewUniverse.json');
-const { buildOptionsBoard, completedVolumeBars, createOptionsBoardLoader, equalDollarExample, optionLeg, rangedSecurities } = require('./optionsReviewBoard.cjs');
+const { buildOptionsBoard, completedVolumeBars, createOptionsBoardLoader, equalDollarExample, optionLeg, putSpread, rangedSecurities, skewReading } = require('./optionsReviewBoard.cjs');
 
 const chain = (symbol, price, strike, call, put, changes = {}) => ({ symbol, status: 'ready', reason: null,
   underlying: { value: price, basis: 'last', asOf: '2026-12-10T18:53:00Z', dataType: 'live' },
@@ -300,4 +300,44 @@ test('TLT and ZROZ both take the 30-year yield\'s Trade, the opposite way round'
   for (const symbol of ['TLT', 'ZROZ']) {
     assert.deepEqual([found[symbol].inverse, found[symbol].hedgeye.trade.ticker, found[symbol].hedgeye.tick.ticker], [true, 'UST30Y', 'PFIX'], symbol);
   }
+});
+
+test('skew is the lower put\'s volatility less the higher call\'s, and needs both', () => {
+  const wings = { impliedMove: 41.234 };
+  assert.deepEqual(skewReading(wings, { strike: 640, impliedVol: 0.226 }, { strike: 720, impliedVol: 0.151 }),
+    { points: 7.5, putVol: 0.226, callVol: 0.151, putStrike: 640, callStrike: 720, impliedMove: 41.23 });
+  assert.equal(skewReading(wings, { strike: 640, impliedVol: 0.15 }, { strike: 720, impliedVol: 0.17 }).points, -2);
+  assert.equal(skewReading(wings, { strike: 640, impliedVol: null }, { strike: 720, impliedVol: 0.17 }).points, null);
+  assert.equal(skewReading(null, undefined, undefined).points, null);
+});
+
+test('a put spread buys at the ask and sells at the bid, and says where the put alone does better', () => {
+  const put = optionLeg({ bid: 13.8, ask: 14 }, 'put', 680, 681);
+  const spread = putSpread(put, 680, { strike: 640, bid: 4, ask: 4.2 }, 681);
+  assert.deepEqual(spread, { soldStrike: 640, credit: 4, cost: 10, breakEven: 670, breakEvenPct: -1.62, maxGain: 30, putBetterBelow: 636, savedPct: 29 });
+  // At 636 the two are worth the same at expiry; under it the put is ahead.
+  const putAt = (price) => Math.max(680 - price, 0) - 14;
+  const spreadAt = (price) => Math.max(680 - price, 0) - Math.max(640 - price, 0) - 10;
+  assert.equal(putAt(636), spreadAt(636));
+  assert.ok(putAt(630) > spreadAt(630) && putAt(650) < spreadAt(650));
+  assert.equal(spreadAt(600), spread.maxGain);
+  // No bid for the put sold, no ask for the one bought, or a quote that prices the spread at nothing: no spread.
+  assert.equal(putSpread(put, 680, { strike: 640, bid: null, ask: 4.2 }, 681), null);
+  assert.equal(putSpread(optionLeg({ bid: 13.8, ask: null }, 'put', 680, 681), 680, { strike: 640, bid: 4 }, 681), null);
+  assert.equal(putSpread(put, 680, { strike: 640, bid: 15 }, 681), null);
+  assert.equal(putSpread(put, 680, { strike: 678, bid: 1 }, 681), null);
+  assert.equal(putSpread(put, 680, null, 681), null);
+});
+
+test('each expiry carries its skew and put spread; a sidecar without the outer strikes adds neither', () => {
+  const plain = inputs();
+  const terms = rowOf(buildOptionsBoard(plain), 'TLT').option.terms;
+  assert.ok(terms.every((term) => !('skew' in term) && !('putSpread' in term)));
+  const tlt = plain.chains.rows.find((row) => row.symbol === 'TLT');
+  const read = tlt.terms.find((term) => term.id === 'short');
+  read.wings = { impliedMove: 2.14, lowerPut: { strike: read.strike - 2, bid: 0.2, ask: 0.22, impliedVol: 0.12 },
+    upperCall: { strike: read.strike + 3, bid: 0.3, ask: 0.32, impliedVol: 0.1 }, reason: null };
+  const short = rowOf(buildOptionsBoard(plain), 'TLT').option.terms.find((term) => term.id === 'short');
+  assert.equal(short.skew.points, 2);
+  assert.equal(short.putSpread.cost, Number((short.put.ask - 0.2).toFixed(4)));
 });

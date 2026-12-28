@@ -61,6 +61,9 @@
 .analyst-panel-v2 .analyst-options .analyst-options__card table.analyst-options__readings, .analyst-options .analyst-options__card table.analyst-options__readings { margin: 0; border-style: hidden; border-top-style: solid; }
 .analyst-panel-v2 .analyst-options table.analyst-options__readings tr.is-keys > *, .analyst-options table.analyst-options__readings tr.is-keys > * { background: #f3f4f6; }
 
+/* The put spread follows the contracts, which are the table pushed to the card's foot. */
+.analyst-panel-v2 .analyst-options .analyst-options__card table.analyst-options__spread, .analyst-options .analyst-options__card table.analyst-options__spread { margin: 0; border-style: hidden; border-top-style: solid; }
+
 /* Worked example: what the dollars buy on the left, what each is worth at expiry on the right. */
 .analyst-options__example-grid { display: grid; grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr); gap: 10px; align-items: start; }
 .analyst-options__example-grid table.analyst-options__table { margin: 0; }
