@@ -47,17 +47,14 @@ test('the first verified read after Gateway connects raises every standing contr
   const findings = evaluateResearchAttention(verified(BOOK, book), NOW).findings.filter(item => item.severity === 'action-required');
   const stance = symbol => findings.find(item => item.symbol === symbol).presentation.stance;
   const call = (product, action, date, bias) => ({ product, action, date, bias });
-  assert.deepEqual(Object.fromEntries(findings.map(item => [item.symbol, item.action])), { EFX: 'exit', MPC: 'trim' });
+  assert.deepEqual(Object.fromEntries(findings.map(item => [item.symbol, item.action])), { EFX: 'exit', MPC: 'trim', LCID: 'trim' });
   assert.deepEqual(stance('EFX').calls, [call('Signal Strength', 'LONG', '2026-10-26', 'BULLISH')]);
   // The retired Signal Strength Shorts list raises nothing: its removals are no alert and its listings no coverage.
   const all = evaluateResearchAttention(verified(BOOK, book), NOW).findings;
   assert.deepEqual(all.filter(item => ['GIII', 'BRBR'].includes(item.symbol)), []);
-  // A covered short still held is untracked, not an alert.
-  const lcid = all.find(item => item.symbol === 'LCID');
-  assert.deepEqual([lcid.action, lcid.severity, lcid.priority], ['untracked', undefined, 1]);
-  assert.deepEqual(lcid.presentation.untracked, { side: 'SHORT', closedBy: call('Real-Time Alert', 'COVER', '2026-10-26', 'NEUTRAL'), since: '2026-10-26', listed: [],
-    calls: [call('Real-Time Alert', 'COVER', '2026-10-26', 'NEUTRAL')] });
-  assert.equal(lcid.presentation.rows.find(row => row.label === 'Action').text, 'Real-Time Alert Cover Oct 26 → no product view; watch closer.');
+  // A Cover-SOME on a short still held is an alert (user-specified 2026-12-28), named as published.
+  assert.deepEqual(stance('LCID').calls, [call('Real-Time Alert', 'COVER SOME', '2026-10-26', 'NEUTRAL')]);
+  assert.deepEqual(stance('LCID').order, { verb: 'BUY', quantity: null, note: 'some · stays short' });
   assert.deepEqual(stance('MPC').calls, [call('Real-Time Alert', 'SELL SOME', '2026-10-26', 'BULLISH')]);
   assert.deepEqual(stance('EFX').order, { verb: 'BUY', quantity: 13.75, note: 'to close short' });
   assert.deepEqual(stance('EFX').target, { side: null, quantity: 0, weightPct: 0 });
@@ -104,8 +101,8 @@ test('an alert shows the last three calls on its security, newest first, as the 
   // The slot keeps only the latest alert; the alert card shows the three newest calls.
   assert.equal(book.tickers.DRAM['real-time-alert'].date, '2026-10-26');
   const findings = evaluateResearchAttention({ ...verified([{ symbol: 'DRAM', quantity: -40 }], book), marketDate: '2026-10-26' }, at).findings;
-  assert.deepEqual(findings.find(item => item.symbol === 'DRAM').presentation.untracked.calls, [
-    { product: 'Real-Time Alert', action: 'COVER', date: '2026-10-26', bias: 'NEUTRAL' },
+  assert.deepEqual(findings.find(item => item.symbol === 'DRAM').presentation.stance.calls, [
+    { product: 'Real-Time Alert', action: 'COVER SOME', date: '2026-10-26', bias: 'NEUTRAL' },
     { product: 'ETF Pro', action: 'SHORT', date: '2026-10-21', bias: 'BEARISH' },
     { product: 'Real-Time Alert', action: 'SHORT', date: '2026-10-02', bias: 'BEARISH' }]);
   assert.equal(foldStanceEvents(book, events, at).changed, false);
@@ -163,6 +160,21 @@ test('acting on a partial call clears it; a new call raises it again', () => {
   assert.equal(evaluateResearchAttention(again, next).findings[0].action, 'trim');
 });
 
+test('a partial call acted on stays cleared on later scans; the short left after a Cover-SOME is Untracked', () => {
+  const { book } = foldStanceEvents(undefined, OCTOBER, NOW);
+  const scan = (symbol, quantity, previous) => evaluateResearchAttention({ ...verified([{ symbol, quantity }], book), previousAttention: previous }, NOW).findings;
+  // The scan after the trim resolves the card; the one after that sees it resolved and must not raise it again.
+  const [sell] = scan('MPC', 7.5);
+  for (const state of ['open', 'resolved']) assert.deepEqual(scan('MPC', 4, [{ ...sell, state }]), []);
+  const [cover] = scan('LCID', -650);
+  assert.deepEqual([cover.action, cover.severity], ['trim', 'action-required']);
+  for (const state of ['open', 'resolved']) {
+    const [left] = scan('LCID', -400, [{ ...cover, state }]);
+    assert.deepEqual([left.action, left.severity], ['untracked', undefined]);
+    assert.equal(left.presentation.rows.find(row => row.label === 'Action').text, 'Real-Time Alert Cover some Oct 26 → no product view; watch closer.');
+  }
+});
+
 test('a partial call expires after a week, an alert after a month and a removal after a quarter', () => {
   const old = [alert('MPC', 'SELL', 'Real-Time Alert: Sell Signal (x): MPC -KM', '2026-09-20'),
     alert('VLO', 'SELL-SOME', 'Real-Time Alert: Sell-SOME Signal (x): VLO -KM', '2026-10-19'),
@@ -215,9 +227,13 @@ test('a full cover or sell leaves the product with no view; a Cover-SOME closes 
   assert.deepEqual(row.opposing.map(item => [item.stance, item.action]), [['EXIT_SHORT', 'COVER']]);
   const ctx = verified([{ symbol: 'XYZ', quantity: -10 }], foldStanceEvents(undefined, full, NOW).book);
   const [card] = evaluateResearchAttention(ctx, NOW).findings;
-  assert.deepEqual([card.action, card.priority, card.presentation.untracked.listed], ['untracked', 1, []]);
-  assert.deepEqual(Object.fromEntries(card.presentation.rows.slice(0, 4).map(item => [item.label, item.text])),
-    { 'Current position': 'Short', Action: 'Real-Time Alert Cover Oct 26 → no product view; watch closer.', Untracked: '1 day', 'Real-Time Alert': 'COVER Oct 26 · NEUTRAL' });
+  // A full cover on a short still held is an alert to close it (user-specified 2026-12-28).
+  assert.deepEqual([card.action, card.severity, card.priority], ['exit', 'action-required', 0]);
+  assert.deepEqual(card.presentation.stance.calls.map(item => item.action), ['COVER']);
+  assert.deepEqual(card.presentation.stance.order, { verb: 'BUY', quantity: 10, note: 'to close short' });
+  // Another product still listing the short does not soften it.
+  const etf = foldStanceEvents(undefined, [...full, ledger('XYZ', 'etf-pro', 'position_change', 'data.changes[0]', 'ADD SHORT', '2026-10-20')], NOW).book;
+  assert.equal(evaluateResearchAttention(verified([{ symbol: 'XYZ', quantity: -10 }], etf), NOW).findings[0].severity, 'action-required');
   // The body row arrives in a later fold: the alert is recorded as Cover-SOME and still closes the short.
   const later = foldStanceEvents(foldStanceEvents(undefined, full, NOW).book,
     [ledger('SOME', 'real-time-alert', 'position_change', 'article.bodyText', 'COVERING SHORT XYZ — book-SOME here', '2026-10-26')], NOW).book;

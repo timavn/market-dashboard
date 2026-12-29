@@ -973,12 +973,14 @@ const orderLine = ({ order }) => `${order.verb} ${order.quantity === null ? 'som
 // (the newest one against the position, a published Trade or Trend included), then the most recent of the rest
 // either way: the published Trade and Trend, the standing calls and the book's earlier ones. A newer Trend that
 // backs the position never stands above the alert.
+// The card names a Cover-SOME as published, though the book reads it as the end of the short.
+const cardCall = item => (item.action === 'COVER-SOME' ? { ...stanceCall(item), action: 'COVER SOME' } : stanceCall(item));
 const latestCalls = ({ opposing, supporting, history, signals, against }) => {
   const id = call => [call.product, call.action, call.date].join('|');
-  const calls = [...new Map([...(signals || []).map(signal => signal.call), ...[...opposing, ...supporting, ...(history || [])].map(stanceCall)]
+  const calls = [...new Map([...(signals || []).map(signal => signal.call), ...[...opposing, ...supporting, ...(history || [])].map(cardCall)]
     .map(call => [id(call), call])).values()]
     .sort((a, b) => b.date.localeCompare(a.date) || a.product.localeCompare(b.product));
-  const reasons = [...(against || []).map(signal => signal.call), ...opposing.slice(0, 1).map(stanceCall)].sort((a, b) => b.date.localeCompare(a.date));
+  const reasons = [...(against || []).map(signal => signal.call), ...opposing.slice(0, 1).map(cardCall)].sort((a, b) => b.date.localeCompare(a.date));
   const lead = reasons.length ? id(reasons[0]) : null;
   return [...calls.filter(call => id(call) === lead), ...calls.filter(call => id(call) !== lead)].slice(0, 3);
 };
@@ -987,7 +989,7 @@ const latestCalls = ({ opposing, supporting, history, signals, against }) => {
 function untrackedFinding(context, now, scanned, state, sourceLinks) {
   const { symbol, side, opposing, supporting } = scanned;
   const exit = opposing[0];
-  const closed = stanceCall(exit);
+  const closed = cardCall(exit);
   const calls = latestCalls(scanned);
   const held = side === 'LONG' ? 'Long' : 'Short';
   const listed = [...new Set(supporting.map(item => stanceCall(item).product).filter(Boolean))];
@@ -1013,24 +1015,31 @@ function stanceFindings(context, now, verified) {
     const { symbol, opposing, supporting, against } = scanned;
     const state = holdingState(context.holdings, symbol, true, now);
     if (!heldSide(state)) continue;
-    const partial = opposing.every(item => item.partial);
+    // A Cover-SOME ends the published short like a full cover, but its instruction is still to buy back only some.
+    const partial = opposing.every(item => item.partial || item.action === 'COVER-SOME');
     const sourceLinks = opposing.map(item => ({ label: STANCE_PRODUCT_NAMES[item.product], citation: { id: `cite_${hash([item.sourceUri, item.slot, item.date, item.stance]).slice(0, 24)}`,
       title: `${STANCE_PRODUCT_NAMES[item.product]}: ${symbol} ${item.label}`, product: item.product, publicationDate: item.date, sourceUri: item.sourceUri, excerpt: item.headline || `${symbol} ${item.label}`,
       ...emailClip(item.sourceMessageId, symbol) } }));
-    // A full Real-Time Alert sell or cover is the end of Hedgeye's view, not an instruction against the position
-    // (user-specified 2026-11-24): a position still held past it joins the Untracked list in blue.
-    if (opposing.every(item => item.slot === 'real-time-alert' && item.stance.startsWith('EXIT_'))) {
+    // A full Real-Time Alert sell is the end of Hedgeye's view, not an instruction against the position
+    // (user-specified 2026-11-24): a long still held past it joins the Untracked list in blue. A Cover-SOME or
+    // full cover on a short still held is a red alert (user-specified 2026-12-28).
+    if (opposing.every(item => item.slot === 'real-time-alert' && item.stance === 'EXIT_LONG')) {
       output.push(untrackedFinding(context, now, scanned, state, sourceLinks));
       continue;
     }
     const key = [symbol, 'stance', scanned.side];
-    // A Sell/Cover-SOME is acted on once the position shrinks from where it stood when first raised.
+    // A Sell/Cover-SOME is acted on once the position shrinks from where it stood when first raised. The resolved
+    // card still holds that size: without it the next scan would raise the same alert on what is left.
     const latest = opposing[0];
     const previous = (context.previousAttention || []).find(item => item.id === `attention:portfolio:${hash(key).slice(0, 28)}`
-      && !['resolved', 'superseded'].includes(item.state));
+      && item.state !== 'superseded');
     const size = state.option ? state.option.contracts : state.quantity;
     const baseline = previous?.stanceBaseline?.date === latest.date ? previous.stanceBaseline : { date: latest.date, quantity: size };
-    if (partial && Math.abs(size) < Math.abs(baseline.quantity)) continue;
+    if (partial && Math.abs(size) < Math.abs(baseline.quantity)) {
+      // Some was covered: what is left of the short has no Real-Time Alert view, so it is Untracked.
+      if (opposing.every(item => item.action === 'COVER-SOME')) output.push(untrackedFinding(context, now, scanned, state, sourceLinks));
+      continue;
+    }
     const calls = latestCalls(scanned);
     const plan = stanceOrder(context, symbol, state, scanned.side, partial, now);
     const rows = [...positionRows(state),
