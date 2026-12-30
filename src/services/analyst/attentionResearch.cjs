@@ -8,6 +8,7 @@ const { STANCE_PRODUCTS, retiredStanceEvent, foldStanceEvents, scanHoldings, sta
 const { MESSAGE_ID, TERM } = require('../../utils/sourceEmailClip.cjs');
 const { alphaCodeVerdict, brokenAlphaCodeLine } = require('./alphaCodeWatch.cjs');
 const { sessionsBetween } = require('./marketLevels.cjs');
+const { coveredSince } = require('./shortCovers.cjs');
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const text = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
@@ -531,9 +532,10 @@ function accountState(book, symbol) {
   return { holdingsVerified: true, holdingsVerifiedAt: book.fetchedAt || book.asOf, quantity, currentHolding: null, account: book.account };
 }
 // A product that adds a position the book does not hold is a blue Action to open it (user-specified 2026-12-08:
-// "if I don't have that long, make that an alert too", for every product). An add to a position book (Investing
-// Ideas, ETF Pro, Go-Anywhere) stands a week, the way a one-time trim does. A Real-Time Alert is a call for that
-// day's price, and Signal Strength adds several names a day to a screen, not a book: both stand for their market date only.
+// "if I don't have that long, make that an alert too", for every product). An add to a list (Investing Ideas,
+// ETF Pro, Go-Anywhere, and Signal Strength since 2026-12-29, user-specified) stands a week, so one published while
+// the Gateway was down still gets its card when holdings return. A Real-Time Alert is a call for that day's price
+// and stands for its market date only.
 const ADD_WINDOW_DAYS = 7;
 const daysSince = (date, today) => Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${String(date).slice(0, 10)}T00:00:00Z`)) / 86400000);
 const addIsCurrent = (date, today, window = ADD_WINDOW_DAYS) => { const age = daysSince(date, today); return age >= 0 && age <= window; };
@@ -1035,9 +1037,12 @@ function stanceFindings(context, now, verified) {
       && item.state !== 'superseded');
     const size = state.option ? state.option.contracts : state.quantity;
     const baseline = previous?.stanceBaseline?.date === latest.date ? previous.stanceBaseline : { date: latest.date, quantity: size };
-    if (partial && Math.abs(size) < Math.abs(baseline.quantity)) {
+    const coverSome = opposing.every(item => item.action === 'COVER-SOME');
+    // A cover made before the card was first raised never shows as a smaller size, so the trade reports count it.
+    const covered = coverSome && scanned.side === 'SHORT' && !state.option && coveredSince(context.shortCovers, symbol, latest);
+    if (covered || (partial && Math.abs(size) < Math.abs(baseline.quantity))) {
       // Some was covered: what is left of the short has no Real-Time Alert view, so it is Untracked.
-      if (opposing.every(item => item.action === 'COVER-SOME')) output.push(untrackedFinding(context, now, scanned, state, sourceLinks));
+      if (coverSome) output.push(untrackedFinding(context, now, scanned, state, sourceLinks));
       continue;
     }
     const calls = latestCalls(scanned);
@@ -1077,7 +1082,7 @@ function stanceAddFindings(context, now, verified) {
       if (entry.roster && book.rosters?.[slot] && (entry.seen || entry.date) < book.rosters[slot]) continue; // Dropped off its list.
       const alert = slot === 'real-time-alert';
       const added = alert ? entry.date : entry.since || entry.date;
-      if (!addIsCurrent(added, context.marketDate, entry.product === 'etf-pro' ? ADD_WINDOW_DAYS : 0)) continue;
+      if (!addIsCurrent(added, context.marketDate, alert ? 0 : ADD_WINDOW_DAYS)) continue;
       const state = holdingState(context.holdings, symbol, true, now);
       if (heldSide(state)) continue;
       const said = alert ? `${product} ${entry.label} signal on ${symbol}` : `${product} added ${symbol} (${side})`;

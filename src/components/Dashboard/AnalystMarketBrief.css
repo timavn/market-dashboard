@@ -1,0 +1,97 @@
+/* The Brief (The Analyst): one module per section on a scrolling sheet, contents on the left. Light mode only. */
+.market-brief { --brief-ink: #172033; --brief-muted: #667085; --brief-line: #dbe1e8; --brief-head: #f3f4f6; --brief-blue: #2563eb; --brief-up: #059669; --brief-down: #dc2626;
+  display: flex; flex: 1; flex-direction: column; min-height: 0; color: var(--brief-ink); background: #fff; font-size: 10px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.market-brief button { padding: 0; color: inherit; background: none; border: 0; border-radius: 0; cursor: pointer; font: inherit; }
+.market-brief button:focus-visible { outline: 1px solid var(--brief-blue); outline-offset: 1px; }
+.market-brief > .analyst-chat-header { position: relative; }
+.market-brief > .analyst-chat-header .analyst-chat-back { padding: 3px 6px 3px 2px; }
+.market-brief > .analyst-chat-header time { position: absolute; right: 16px; color: var(--brief-muted); }
+.market-brief__main { display: flex; flex: 1; min-height: 0; }
+.market-brief .is-up { color: var(--brief-up); }
+.market-brief .is-down { color: var(--brief-down); }
+.market-brief .is-middle { color: #925b0a; }
+.market-brief__na { color: #98a2b3; }
+
+.market-brief__rail { box-sizing: border-box; flex: none; width: 184px; padding: 10px 0; overflow-y: auto; background: #fafbfc; border-right: 1px solid var(--brief-line); }
+.market-brief :is(h2, h3) { letter-spacing: normal; text-transform: none; }
+.market-brief__rail h3 { margin: 0; font-size: 10px; font-weight: 600; }
+.market-brief__rail-head { display: flex; align-items: center; justify-content: space-between; min-height: 16px; padding: 0 10px 5px 12px; }
+.market-brief__rail-head button { color: var(--brief-blue); }
+.market-brief button.market-brief__link { display: block; box-sizing: border-box; width: 100%; padding: 5px 10px; border-left: 2px solid transparent; font-size: 11px; text-align: left; }
+.market-brief__link small { display: block; min-height: 14px; color: var(--brief-muted); font-size: 10px; }
+.market-brief__link small b { color: var(--brief-ink); font-weight: 400; }
+.market-brief button.market-brief__link:hover { background: #eef2f7; }
+.market-brief button.market-brief__link.is-active { color: var(--brief-blue); background: #eef4fe; border-left-color: var(--brief-blue); }
+.market-brief__products { margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--brief-line); }
+.market-brief__products h3 { padding: 0 12px 5px; }
+.market-brief__products div { display: flex; justify-content: space-between; padding: 1.5px 10px 1.5px 12px; }
+.market-brief__products .is-waiting { color: #98a2b3; }
+
+/* The space under the last section lets the contents bring it to the top like any other. */
+.market-brief__scroll { flex: 1; min-width: 0; padding: 0 16px 70vh; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.market-brief__module { padding: 6px 0 18px; border-bottom: 1px solid #aab4c0; }
+.market-brief__module > header { position: sticky; z-index: 4; top: 0; display: flex; box-sizing: border-box; height: 32px; align-items: center; gap: 8px; background: #fff; }
+.market-brief__module h2 { flex: 1; margin: 0; color: var(--brief-blue); font-size: 14px; font-weight: 400; }
+.market-brief__stamp { color: var(--brief-muted); }
+.market-brief__stamp.is-down { color: var(--brief-down); }
+.market-brief button.market-brief__refresh { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; color: var(--brief-muted); border: 1px solid var(--brief-line); }
+.market-brief button.market-brief__refresh:hover { color: var(--brief-blue); }
+
+.market-brief table { width: 100%; margin: 0 0 8px; border-collapse: collapse; table-layout: fixed; font-size: 10px; line-height: 1.4; }
+.market-brief :is(th, td) { padding: 3px 6px; overflow: hidden; border: 1px solid var(--brief-line); font-size: 10px; font-weight: 400; text-align: center; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
+.market-brief thead th { background: var(--brief-head); font-weight: 600; }
+.market-brief :is(th[scope='row'], thead th:first-child, .is-text) { text-align: left; }
+.market-brief .is-even :is(th, td), .market-brief .is-even thead th:first-child { text-align: center; }
+.market-brief .is-correlations :is(th, td) { padding: 3px 2px; }
+.market-brief .is-correlations th:first-child { padding-left: 6px; }
+.market-brief .is-strong { padding: 0 3px; outline: 1px solid currentColor; outline-offset: -1px; }
+
+.market-brief .market-brief__sheet :is(th, td) { height: 17px; padding: 0 5px; line-height: 16px; text-align: right; }
+.market-brief .market-brief__sheet :is(th[scope='row'], thead th:first-child) { text-align: left; }
+.market-brief .market-brief__sheet .is-center { text-align: center; }
+.market-brief .market-brief__sheet .market-brief__group th { background: #eceff2; font-weight: 600; text-align: left; }
+/* The column names stay in sight under the section's title; a stuck cell loses its collapsed borders, so it draws its own. */
+.market-brief .market-brief__sheet thead th { position: sticky; z-index: 3; top: 32px; box-shadow: inset 0 1px 0 var(--brief-line), inset 0 -1px 0 var(--brief-line); }
+.market-brief__range { position: relative; display: block; height: 9px; margin: 0 2px; }
+.market-brief__range :is(i, u, b) { position: absolute; }
+.market-brief__range i { top: 4px; right: 0; left: 0; height: 1px; background: #aab4c0; }
+.market-brief__range u { top: 1px; width: 1px; height: 7px; }
+.market-brief__range u.is-low { left: 33.33%; background: var(--brief-down); }
+.market-brief__range u.is-high { left: 66.67%; background: var(--brief-up); }
+.market-brief__range b { top: 1.5px; width: 6px; height: 6px; margin-left: -3px; background: var(--brief-blue); border-radius: 50%; }
+.market-brief__range b.is-below { background: var(--brief-down); }
+.market-brief__range b.is-above { background: var(--brief-up); }
+
+.market-brief table.market-brief__excerpts { margin: 9px 0 0; border: 1px solid var(--brief-line); }
+.market-brief .market-brief__excerpts :is(th, td) { overflow: visible; border-width: 0; text-align: left; vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+.market-brief .market-brief__excerpts td { border-top: 1px solid #eef0f3; }
+.market-brief .market-brief__excerpts .is-first > * { border-top: 1px solid var(--brief-line); }
+.market-brief .market-brief__excerpts th[scope='rowgroup'] { font-weight: 500; }
+.market-brief .market-brief__excerpts :is(th[scope='rowgroup'] span, .is-market, .is-source, .is-waiting td) { color: var(--brief-muted); font-weight: 400; }
+.market-brief .market-brief__excerpts .is-source { text-align: right; }
+.market-brief__excerpts .is-source button:is(:hover, [aria-expanded='true']) { color: var(--brief-blue); }
+.market-brief__new { margin-right: 5px; color: var(--brief-blue); }
+
+.market-brief__pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+.market-brief .is-signals .is-positive { color: var(--brief-up); background: #e7f6f0; }
+.market-brief .is-signals .is-neutral { color: #925b0a; background: #fdf0d5; }
+.market-brief .is-signals .is-negative { color: var(--brief-down); background: #fdeaea; }
+.market-brief .is-signals .is-off { color: #98a2b3; }
+.market-brief__levels { position: relative; margin: 6px 26px 2px; }
+.market-brief__levels span { position: absolute; }
+.market-brief__levels .is-band { height: 10px; background: #dfe9fb; }
+.market-brief__levels .is-axis { right: 0; left: 0; height: 2px; background: #c9d1db; }
+.market-brief__levels .is-strike { width: 1px; height: 14px; background: #8894a3; }
+.market-brief__levels .is-strike.is-zero { width: 2px; background: var(--brief-down); }
+.market-brief__levels .is-spot { width: 10px; height: 10px; margin-left: -5px; background: var(--brief-blue); border-radius: 50%; box-shadow: 0 0 0 2px #fff; }
+.market-brief__levels .is-label { line-height: 13px; text-align: center; white-space: nowrap; transform: translateX(-50%); }
+.market-brief__levels .is-label.is-zero { color: var(--brief-down); }
+.market-brief__levels .is-label.is-price { color: var(--brief-blue); }
+.market-brief__levels .is-quiet { color: var(--brief-muted); }
+.market-brief__words { margin-top: 6px; }
+.market-brief__words p { margin: 0 0 4px; }
+.market-brief__charts { display: grid; gap: 8px; margin-top: 8px; }
+.market-brief__charts button { border: 1px solid var(--brief-line); }
+.market-brief__charts img { display: block; width: 100%; height: 104px; object-fit: cover; object-position: top; }
+.market-brief button.market-brief__enlarged { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; background: rgba(15, 23, 42, 0.55); }
+.market-brief__enlarged img { max-width: 92%; max-height: 92vh; background: #fff; }

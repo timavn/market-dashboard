@@ -558,6 +558,21 @@ def _fact_text(item: dict[str, Any], row: dict[str, Any]) -> list[dict[str, Any]
     if kind == "structureLevels":
         number = lambda value: f"{value:,.0f}" if abs(value) >= 1000 else f"{value:g}"
         present = lambda key: isinstance(item.get(key), (int, float)) and not isinstance(item.get(key), bool)
+        def ranked(key: str) -> str:
+            # Where the reading stands among the same chart's earlier editions, and how far back those go.
+            rank = item.get(key)
+            if not isinstance(rank, dict) or not isinstance(rank.get("percentile"), (int, float)):
+                return ""
+            gex = item.get("gexRank") if key == "gammaThrottleRank" else None
+            # SqueezeMetrics' SPX gamma exposure: a different measure, so it is always named.
+            beside = f"; GEX {_ordinal(gex['percentile'])} over 1Y" if isinstance(gex, dict) and isinstance(gex.get("percentile"), (int, float)) else ""
+            if rank.get("window"):
+                return f" ({_ordinal(rank['percentile'])} percentile over {rank['window']}{beside})"
+            try:
+                since = datetime.strptime(str(rank.get("since")), "%Y-%m-%d")
+            except ValueError:
+                return ""
+            return f" ({_ordinal(rank['percentile'])} percentile since {since:%b} {since.day}{beside})"
         facts = []
         if present("zeroGamma"):
             facts.append(f"Zero gamma: {number(item['zeroGamma'])}")
@@ -566,9 +581,9 @@ def _fact_text(item: dict[str, Any], row: dict[str, Any]) -> list[dict[str, Any]
         if item.get("strikesInPlay"):
             facts.append("Strikes in play: " + ", ".join(number(value) for value in item["strikesInPlay"]))
         if present("gammaThrottle"):
-            facts.append(f"Gamma throttle: {number(item['gammaThrottle'])}")
+            facts.append(f"Gamma throttle: {number(item['gammaThrottle'])}{ranked('gammaThrottleRank')}")
         if present("realizedVolatility"):
-            facts.append(f"10D realized vol: {number(item['realizedVolatility'])}%")
+            facts.append(f"10D realized vol: {number(item['realizedVolatility'])}%{ranked('realizedVolatilityRank')}")
         return [{"text": fact, "tone": None} for fact in facts]
     return []
 

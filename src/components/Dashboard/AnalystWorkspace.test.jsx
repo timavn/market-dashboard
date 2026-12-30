@@ -781,7 +781,7 @@ test('new chat creates no row; search is server-side and review actions remain a
   expect(screen.getByRole('button', { name: 'Predictive Markets Review' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Balance Review' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('group', { name: 'Start a review' })).getAllByRole('button').map(button => [button.getAttribute('aria-label'), button.textContent, button.getAttribute('aria-keyshortcuts')])).toEqual([
-    ['Portfolio Review', 'Portfolio ReviewP', 'P'], ['Daily Review', 'Daily ReviewD', 'D'], ['Options Review', 'Options ReviewO', 'O'],
+    ['The Brief', 'The BriefB', 'B'], ['Portfolio Review', 'Portfolio ReviewP', 'P'], ['Daily Review', 'Daily ReviewD', 'D'], ['Options Review', 'Options ReviewO', 'O'],
     ['Predictive Markets Review', 'Predictive MarketsM', 'M'], ['Portfolio Audit', 'Portfolio AuditA', 'A']]);
   fireEvent.keyDown(screen.getByRole('dialog', { name: 'The Analyst', exact: true }), { key: 'U' });
   expect(screen.getByRole('group', { name: 'Start a review' })).toBeVisible();
@@ -3606,4 +3606,20 @@ test('history days read newest first even when an older row arrives first', asyn
   expect(headings[0]).toBe('Today');
   expect(screen.getAllByRole('button', { name: /^Open conversation: Chat (?:older|newer)$/ }).map(button => button.getAttribute('aria-label')))
     .toEqual(['Open conversation: Chat newer', 'Open conversation: Chat older']);
+});
+
+test('The Brief opens from its button or B as a view of its own, starts no review and leads back home', async () => {
+  render(<AnalystPanel />);
+  const actions = within(await screen.findByRole('group', { name: 'Start a review' }));
+  expect(actions.getAllByRole('button')[0]).toHaveAccessibleName('The Brief');
+  fireEvent.click(actions.getByRole('button', { name: 'The Brief' }));
+  expect(await screen.findByRole('navigation', { name: 'Contents' })).toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: 'Message The Analyst' })).toBeNull();
+  await waitFor(() => expect(screen.getAllByText('Unavailable')).toHaveLength(7));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to The Analyst' }));
+  expect(screen.getByRole('textbox', { name: 'Message The Analyst' })).toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole('dialog', { name: 'The Analyst' }), { key: 'b' });
+  expect(screen.getByRole('navigation', { name: 'Contents' })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByText('Unavailable')).toHaveLength(7));
+  expect(api.request.mock.calls.some(([path]) => path.startsWith('/daily/'))).toBe(false);
 });

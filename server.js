@@ -176,6 +176,7 @@ const {
   getConfig: getFlexConfig,
   getReconciliation: getFlexReconciliation,
   publicConfigStatus: getFlexPublicConfigStatus,
+  readAccountClosingTrades: readFlexAccountClosingTrades,
   readAccountPositions: readFlexAccountPositions,
   startFlexActivitySync,
   stopFlexActivitySync,
@@ -1289,6 +1290,8 @@ const { fetchDvolRows } = require('./src/services/deribitVolatility.cjs');
 const PREDICTION_EXTRA_CBOE_SERIES = extraCboeSeries();
 const PREDICTION_DVOL_SERIES = deribitSeries();
 const predictionRangeHistoryCache = new Map();
+let predictionStructureHistory = null;
+const loadSpxGex = require('./src/services/marketStructureSeries.cjs').createGexLoader();
 // History takes the dashboard alias for an index (SPX for ^GSPC); caret symbols are not accepted there.
 const predictionHistorySymbol = (symbol) => (symbol.startsWith('^')
   ? Object.keys(YAHOO_TICKER_MAP).find((key) => YAHOO_TICKER_MAP[key] === symbol) || symbol : symbol);
@@ -1345,6 +1348,21 @@ const predictionBoardInputs = {
       .then((result) => (result.Item ? [product, result.Item] : null))))).filter(Boolean)),
   loadLatestEditions: async ({ products }) => Object.fromEntries(await Promise.all(products.map((product) =>
     queryLatestSnapshotsByType(product, { limit: 1 }).then((rows) => [product, rows[0] || null])))),
+  // Earlier Market Structure editions, which the day's gamma throttle and realized volatility are ranked against.
+  // Past editions never change, so a market day's set is read once.
+  loadStructureHistory: async ({ before }) => {
+    if (predictionStructureHistory?.before === before) return predictionStructureHistory.editions;
+    const editions = (await queryLatestSnapshotsByType('market-structure', { limit: 200 })).filter((row) => row.date < before);
+    if (editions.length) predictionStructureHistory = { before, editions };
+    return editions;
+  },
+  // A year of SPX closes and SPX gamma exposure, for the percentiles of the same two readings.
+  loadStructureSeries: async () => {
+    const [spx, gex] = await Promise.all([fetchYahooMaximumAdjustedHistory(predictionHistorySymbol('^GSPC'))
+      .then(({ bars }) => bars.slice(-800).map((bar) => ({ date: bar.date, close: bar.rawClose })))
+      .catch((error) => { console.warn('[market-structure-spx]', error.message); return []; }), loadSpxGex()]);
+    return { spx, gex };
+  },
   // Earlier primary Risk Ranges publications, for higher highs and higher lows. Weekdays are
   // probed back from the board's publication; holidays simply have none.
   loadRiskRangeHistory: async ({ before, sessions }) => {
@@ -1456,6 +1474,30 @@ const loadFuturesBoard = createFuturesBoardLoader({
   loadCftc: () => queryLatestSnapshotsByType('cftc-positioning', { limit: 1 }).then((rows) => rows[0] || null),
 });
 app.get('/api/futures/board', createFuturesBoardHandler(loadFuturesBoard));
+// The Brief (Analyst): one sheet per market section, on the same readings, with what each of the day's products says about it.
+const marketDailyService = require('./src/services/marketDailyWorkerService.cjs').createMarketDailyWorkerService();
+const { createMarketBriefHandler, createMarketBriefLoader, etfProListing } = require('./src/services/marketBrief.cjs');
+const loadMarketBrief = createMarketBriefLoader({
+  ...predictionBoardInputs,
+  loadRegions: (regions) => loadMultiRegionQuotes({ regions: regions.join(','), includePeriodReturns: 'true' }),
+  loadCftc: () => queryLatestSnapshotsByType('cftc-positioning', { limit: 1 }).then((rows) => rows[0] || null),
+  loadEtfPro: () => buildEtfProResponse().then(etfProListing),
+  loadDaily: () => marketDailyService.getSnapshot(),
+  // Every product stored for the day, without its original email.
+  loadDayProducts: async ({ marketDate }) => {
+    const rows = [];
+    let ExclusiveStartKey;
+    do {
+      const page = await dynamodb.query({ TableName: 'HedgeyeDailySnapshot', KeyConditionExpression: '#date = :date',
+        ExpressionAttributeNames: { '#date': 'date' }, ExpressionAttributeValues: { ':date': marketDate }, ExclusiveStartKey }).promise();
+      rows.push(...(page.Items || []).map(({ htmlSource, ...row }) => row));
+      ExclusiveStartKey = page.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return rows;
+  },
+  publicStructure: buildPublicMarketStructureSnapshot,
+});
+app.get('/api/analyst/brief', createMarketBriefHandler(loadMarketBrief));
 // The market day's Alpha Code lines with live prices, for the Analyst's line watch. The
 // levels are re-read every few minutes as the morning's products arrive; prices on every call.
 const ALPHA_CODE_LEVELS_MS = 5 * 60_000;
@@ -1545,6 +1587,20 @@ app.get('/api/analyst/account-books', (req, res) => {
       positions: roth.positions.map(({ symbol, quantity, marketValue }) => ({ symbol, quantity, marketValue })) } } : {} });
   } catch {
     res.status(503).json({ error: 'Account books unavailable' });
+  }
+});
+
+// Shorts bought back in the live (Gateway) account over the last 45 days, from the newest IBKR activity statement.
+app.get('/api/analyst/short-covers', (req, res) => {
+  try {
+    const { coversFromTrades } = require('./src/services/analyst/shortCovers.cjs');
+    const primary = String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim();
+    const trades = primary ? readFlexAccountClosingTrades(primary) : null;
+    if (!trades) return res.status(503).json({ error: 'Trade reports unavailable' });
+    const from = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10);
+    return res.json({ covers: coversFromTrades(trades).filter(({ date }) => date >= from) });
+  } catch {
+    return res.status(503).json({ error: 'Trade reports unavailable' });
   }
 });
 
@@ -7507,76 +7563,81 @@ const { createExtendedHoursQuotes, createExtendedQuotesHandler } = require('./sr
 const extendedHoursQuotes = createExtendedHoursQuotes({ httpClient: axios });
 app.get('/api/extended-quotes', createExtendedQuotesHandler(extendedHoursQuotes));
 
+/** Every quote in the asked-for regions, as the overview and The Brief read them. */
+async function loadMultiRegionQuotes(query) {
+  const startTime = Date.now();
+  const { requestedRegions, wantPeriodReturns, wantSparklines, requestKey } = parseMultiRegionQuotesQuery(query, Object.keys(MARKET_REGIONS));
+
+  const results = await runInFlight(requestKey, async () => {
+    const payload = {};
+    // Verified quotes out of those requested, per region, for one log line.
+    const regionSummaries = [];
+    const opts = { includeSparklines: wantSparklines, wantPeriodReturns };
+
+    await Promise.all(requestedRegions.map(async (regionKey) => {
+      const region = MARKET_REGIONS[regionKey];
+      if (!region) {
+        console.warn(`[API] Unknown region: ${regionKey}`);
+        return;
+      }
+
+      // Tabbed regions (currently just `rates`) return a nested object keyed
+      // by tab. All other regions return a flat array of quote rows.
+      if (region.tabs) {
+        const tabPayload = await buildRatesPayload(region, opts);
+        payload[regionKey] = tabPayload;
+        const tabCounts = Object.entries(tabPayload)
+          .map(([k, v]) => `${k}=${v.length}`)
+          .join(',');
+        regionSummaries.push(`${regionKey}(${tabCounts})`);
+        return;
+      }
+
+      const quotes = await Promise.all(region.indices.map((index) => buildQuoteRow(index, opts)));
+      const { displayable: displayableQuotes, historyOnly } = splitQuoteRows(quotes);
+      payload[regionKey] = marketQuoteReferenceStore.reconcileRows({
+        mode: wantPeriodReturns ? 'periods' : 'current',
+        scope: regionKey,
+        incomingRows: displayableQuotes,
+        historyRows: historyOnly,
+        expectedSymbols: region.indices.map((index) => index.symbol),
+        retentionReason: `${regionKey}_provider_refresh_unavailable`,
+      });
+      regionSummaries.push(`${regionKey}=${displayableQuotes.length}/${quotes.length}`);
+    }));
+
+    marketQuoteReferenceStore.flush();
+    payload.meta = {
+      observedAt: new Date().toISOString(),
+      displayRole: 'informational',
+      executable: false,
+    };
+    const totalTime = Date.now() - startTime;
+    console.log(`[API] /api/multi-region-quotes verified/requested: ${regionSummaries.join(' ')} (sparklines: ${wantSparklines}, periodReturns: ${wantPeriodReturns})`);
+    console.log(`[API] /api/multi-region-quotes completed in ${totalTime}ms`);
+    return payload;
+  });
+
+  const revalidateRows = (rows) => rows.map((row) => {
+    if (row.availability === 'reference') return row;
+    if (row.source === 'derived') return row;
+    if (isQuoteUsableNow(row)) return row;
+    return markRetainedReference(row, 'observation_expired_during_refresh');
+  }).filter(Boolean);
+  // Added after the last-verified store has the rows, so an extended-hours price is never retained as a reading.
+  const deliverRows = (rows) => extendedHoursQuotes.attach(revalidateRows(rows));
+  return Object.fromEntries(await Promise.all(Object.entries(results).map(async ([key, value]) => [key,
+    key === 'meta' ? value : Array.isArray(value) ? await deliverRows(value)
+      : Object.fromEntries(await Promise.all(Object.entries(value).map(async ([tab, rows]) => [tab, await deliverRows(rows)]))),
+  ])));
+}
+
 // Multi-Region Quotes endpoint - fetches quotes and sparklines for all regions
 app.get('/api/multi-region-quotes', async (req, res) => {
   const startTime = Date.now();
   if (ibkrStreamBridge.STREAM_ENABLED) overviewStreamSubscription.touch();
   try {
-    const { requestedRegions, wantPeriodReturns, wantSparklines, requestKey } = parseMultiRegionQuotesQuery(req.query, Object.keys(MARKET_REGIONS));
-
-    const results = await runInFlight(requestKey, async () => {
-      const payload = {};
-      // Verified quotes out of those requested, per region, for one log line.
-      const regionSummaries = [];
-      const opts = { includeSparklines: wantSparklines, wantPeriodReturns };
-
-      await Promise.all(requestedRegions.map(async (regionKey) => {
-        const region = MARKET_REGIONS[regionKey];
-        if (!region) {
-          console.warn(`[API] Unknown region: ${regionKey}`);
-          return;
-        }
-
-        // Tabbed regions (currently just `rates`) return a nested object keyed
-        // by tab. All other regions return a flat array of quote rows.
-        if (region.tabs) {
-          const tabPayload = await buildRatesPayload(region, opts);
-          payload[regionKey] = tabPayload;
-          const tabCounts = Object.entries(tabPayload)
-            .map(([k, v]) => `${k}=${v.length}`)
-            .join(',');
-          regionSummaries.push(`${regionKey}(${tabCounts})`);
-          return;
-        }
-
-        const quotes = await Promise.all(region.indices.map((index) => buildQuoteRow(index, opts)));
-        const { displayable: displayableQuotes, historyOnly } = splitQuoteRows(quotes);
-        payload[regionKey] = marketQuoteReferenceStore.reconcileRows({
-          mode: wantPeriodReturns ? 'periods' : 'current',
-          scope: regionKey,
-          incomingRows: displayableQuotes,
-          historyRows: historyOnly,
-          expectedSymbols: region.indices.map((index) => index.symbol),
-          retentionReason: `${regionKey}_provider_refresh_unavailable`,
-        });
-        regionSummaries.push(`${regionKey}=${displayableQuotes.length}/${quotes.length}`);
-      }));
-
-      marketQuoteReferenceStore.flush();
-      payload.meta = {
-        observedAt: new Date().toISOString(),
-        displayRole: 'informational',
-        executable: false,
-      };
-      const totalTime = Date.now() - startTime;
-      console.log(`[API] /api/multi-region-quotes verified/requested: ${regionSummaries.join(' ')} (sparklines: ${wantSparklines}, periodReturns: ${wantPeriodReturns})`);
-      console.log(`[API] /api/multi-region-quotes completed in ${totalTime}ms`);
-      return payload;
-    });
-
-    const revalidateRows = (rows) => rows.map((row) => {
-      if (row.availability === 'reference') return row;
-      if (row.source === 'derived') return row;
-      if (isQuoteUsableNow(row)) return row;
-      return markRetainedReference(row, 'observation_expired_during_refresh');
-    }).filter(Boolean);
-    // Added after the last-verified store has the rows, so an extended-hours price is never retained as a reading.
-    const deliverRows = (rows) => extendedHoursQuotes.attach(revalidateRows(rows));
-    const delivered = Object.fromEntries(await Promise.all(Object.entries(results).map(async ([key, value]) => [key,
-      key === 'meta' ? value : Array.isArray(value) ? await deliverRows(value)
-        : Object.fromEntries(await Promise.all(Object.entries(value).map(async ([tab, rows]) => [tab, await deliverRows(rows)]))),
-    ])));
-    res.json(delivered);
+    res.json(await loadMultiRegionQuotes(req.query));
   } catch (error) {
     const totalTime = Date.now() - startTime;
     console.error(`[API] Error in /api/multi-region-quotes after ${totalTime}ms:`, error);
@@ -8286,7 +8347,7 @@ app.get('/api/volume/market-share', createExchangeVolumeHandler({ exchangeVolume
 // Verified, current-week tier-one macro calendar. The provider service owns the
 // bounded upstream cache; the API itself is never browser/proxy cached.
 app.get('/api/market-events', createMarketEventsHandler({ marketEventsService }));
-app.get('/api/market/daily-snapshot', createMarketDailyHandler());
+app.get('/api/market/daily-snapshot', createMarketDailyHandler({ service: marketDailyService }));
 app.get('/api/market/rotation-snapshot', createMarketRotationHandler());
 app.get('/api/market/sp500-contributors', createSp500ContributorsHandler({
   loadMomoSnapshot: async () => {

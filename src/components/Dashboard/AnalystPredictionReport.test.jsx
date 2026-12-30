@@ -469,7 +469,7 @@ test('reported data lists one fact per line, including saved reports that joined
     { product: 'Market Structure', time: '03:30',
       context: 'SPX Gamma Exposure: Negative · Systematic Flow Risk: Bearish · PV Band Risk/Reward: Long · Strategic Allocation: Risk On',
       facts: ['SPX Gamma Exposure: Negative', 'Systematic Flow Risk: Bearish', 'PV Band Risk/Reward: Long', 'Strategic Allocation: Risk On'] },
-    { product: 'Market Structure', time: '03:30', context: 'Zero gamma: 7,733 · PV band: 7,610–7,852 · Gamma throttle: -5.89' },
+    { product: 'Market Structure', time: '03:30', context: 'Zero gamma: 7,733 · PV band: 7,610–7,852 · Gamma throttle: -5.89 (29th percentile since Sep 14)' },
     { product: 'Top 3 Things', time: '05:33', context: 'Immediate-term @Hedgeye Risk Ranges: SP500 = 7611-7852' }] }] };
   const node = { children: [{ tagName: 'code', properties: { className: ['language-analyst-research'] },
     children: [{ type: 'text', value: JSON.stringify(research) }] }] };
@@ -477,7 +477,7 @@ test('reported data lists one fact per line, including saved reports that joined
   const lists = within(screen.getByRole('region', { name: 'Morning research' })).getAllByRole('list');
   expect(lists.map(list => within(list).getAllByRole('listitem').map(item => [...item.children].map(span => span.textContent)))).toEqual([
     [['SPX Gamma Exposure', 'Negative'], ['Systematic Flow Risk', 'Bearish'], ['PV Band Risk/Reward', 'Long'], ['Strategic Allocation', 'Risk On']],
-    [['Zero gamma', '7,733'], ['PV band', '7,610–7,852'], ['Gamma throttle', '-5.89']],
+    [['Zero gamma', '7,733'], ['PV band', '7,610–7,852'], ['Gamma throttle', '-5.89 29th percentile since Sep 14']],
   ]);
   expect(within(lists[0]).getByText('Negative')).toHaveClass('analyst-process--negative');
   expect(within(lists[0]).getByText('Risk On')).toHaveClass('analyst-process--positive');

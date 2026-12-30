@@ -5,7 +5,7 @@ import { previousTradingDateKey } from '../../utils/usEquityMarketCalendar.cjs';
 import { analystWorkspaceApi } from '../../services/analyst/analystClient';
 import AnalystSourceEmail from './AnalystSourceEmail';
 import AnalystSourcePanel from './AnalystSourcePanel';
-import { marketStructureSummary } from '../../utils/marketStructureSummary';
+import { marketStructureSummary, splitPercentile } from '../../utils/marketStructureSummary';
 
 // What this morning's Hedgeye products say about each market in a setup-board
 // section, emitted by the renderer as an ```analyst-research JSON block: one
@@ -119,10 +119,14 @@ function ResearchText({ value, names }) {
 
 function Facts({ facts, names }) {
   return <ul className="analyst-research__facts">
-    {facts.map(([label, value], index) => <li key={`${label}-${index}`}>
-      <span className="analyst-research__fact-label"><ResearchText value={label} names={names} /></span>
-      <span className="analyst-research__fact-value"><ResearchText value={value} names={names} /></span>
-    </li>)}
+    {facts.map(([label, reading], index) => {
+      const { value, percentile } = splitPercentile(reading);
+      return <li key={`${label}-${index}`}>
+        <span className="analyst-research__fact-label"><ResearchText value={label} names={names} /></span>
+        <span className="analyst-research__fact-value"><ResearchText value={value} names={names} />
+          {percentile && <span className="analyst-research__fact-rank">{` ${percentile}`}</span>}</span>
+      </li>;
+    })}
   </ul>;
 }
 

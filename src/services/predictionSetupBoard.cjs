@@ -552,7 +552,7 @@ function gdpForecasts(outlook, eventsBySeries) {
 // A product that prints no send time (Market Structure) shows when the dashboard read it.
 const readAt = (snapshot) => emailPublishedAt(snapshot) || (Number.isFinite(Date.parse(snapshot?.scrapedAt)) ? snapshot.scrapedAt : null);
 
-function morningResearch({ morningSnapshots, latestEditions, cryptoQuant, rows, usd, quotes, marketDate }) {
+function morningResearch({ morningSnapshots, latestEditions, structureHistory, structureSeries, cryptoQuant, rows, usd, quotes, marketDate }) {
   if (!morningSnapshots) return null;
   const references = {};
   const prices = {};
@@ -573,14 +573,14 @@ function morningResearch({ morningSnapshots, latestEditions, cryptoQuant, rows, 
   const riskRangeTickers = Object.fromEntries(UNIVERSE.markets.filter((market) => market.hedgeye.riskRange?.product === 'risk-ranges')
     .map((market) => [market.hedgeye.riskRange.ticker, market.id]).concat([[UNIVERSE.usd.riskRangeTicker, 'usd']]));
   return buildMorningResearch({ snapshots: { ...morningSnapshots, 'crypto-quant': morningSnapshots['crypto-quant'] || cryptoQuant },
-    marketDate, references, prices, riskRangeTickers, publishedAt: readAt, latestEditions });
+    marketDate, references, prices, riskRangeTickers, publishedAt: readAt, latestEditions, structureHistory, structureSeries });
 }
 
 // The instrument a market's range is drawn against, whose all-time high the range top is checked with.
 const allTimeHighSymbol = (market) => market.hedgeye.riskRange?.priceSymbol || market.price?.symbol || null;
 
 function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence, nowcast, quotes, volatility, usdCorrelations,
-  usdPeriods, eventsBySeries, morningSnapshots, latestEditions, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory,
+  usdPeriods, eventsBySeries, morningSnapshots, latestEditions, structureHistory, structureSeries, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory,
   priceHistory, intradayBars, cpiConsensus, gdpOutlook, publishedStatements, alphaCodeWatch, marketDate, asOf = new Date().toISOString() } = {}) {
   // Saved boards from before volume keep their original shape.
   // Bond ETFs (SHY, IEF, TLT) move opposite to the yield their Trend describes.
@@ -674,7 +674,7 @@ function buildSetupBoard({ riskRanges, cryptoQuant, hedgai, securityIntelligence
     row.sizing = scoreConviction({ side: row.setup.side, tick: row.tick, zScore: row.zScore,
       usdCorrelation: row.usdCorrelation, usd, volatility: row.volatility, volume: row.volume });
   }
-  const research = morningResearch({ morningSnapshots, latestEditions, cryptoQuant, rows, usd, quotes, marketDate });
+  const research = morningResearch({ morningSnapshots, latestEditions, structureHistory, structureSeries, cryptoQuant, rows, usd, quotes, marketDate });
   if (research) {
     for (const row of rows) row.research = research.markets[row.id] || { findings: [] };
     if (usd) usd.research = research.markets.usd || { findings: [] };
@@ -731,7 +731,7 @@ const tradeTickers = () => [...new Set(UNIVERSE.markets.flatMap((market) => [mar
  * earlier market day's morning research needs: that day's products, read against the current ranges and prices.
  */
 function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, loadSecurityIntelligence,
-  loadNowcast, loadQuotes, loadVolatility, loadUsdCorrelations, loadPeriodReturns, loadKalshiEvents, loadMorningProducts, loadLatestEditions,
+  loadNowcast, loadQuotes, loadVolatility, loadUsdCorrelations, loadPeriodReturns, loadKalshiEvents, loadMorningProducts, loadLatestEditions, loadStructureHistory, loadStructureSeries,
   loadRiskRangeHistory, loadCryptoQuantHistory, loadAllTimeHighs, loadVolumeHistory, loadPriceHistory, loadIntradayBars, loadCpiConsensus,
   loadGdpOutlook = readGdpOutlook, loadPublishedStatements, loadAlphaCodeWatch, loadKalshiMarkets, loadKalshiBalance, loadKalshiPositions, loadKalshiOrderbook,
   marketDateFor, orderbookTtlMs = 30_000, rollHighFile = null }) {
@@ -766,7 +766,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
     const loadedMorning = settle(loadMorningProducts ? loadMorningProducts({ marketDate, products }) : Promise.resolve(null));
     const [riskRanges, cryptoQuant, hedgai, securityIntelligence, nowcast, quotes, volatility, usdCorrelations, usdPeriods,
       events, morning, latestEditions, riskRangeHistory, cryptoQuantHistory, allTimeHighs, volumeHistory, priceHistory, cpiConsensus,
-      publishedStatements, gdpOutlook, intradayBars] = await Promise.all([
+      publishedStatements, gdpOutlook, intradayBars, structureHistory, structureSeries] = await Promise.all([
       loadedRanges,
       settle(loadCryptoQuant()),
       settle(full(() => loadHedgai({ now }))),
@@ -795,6 +795,11 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       optional(loadGdpOutlook),
       // Five-minute prices for each market's realized volatility over the last 24 hours and 7 days.
       optional(loadIntradayBars, intradaySymbols(now)),
+      // Earlier Market Structure editions, to rank the day's chart readings; an earlier day's research reads them too.
+      loadedMorning.then((result) => (loadStructureHistory && result.value?.['market-structure']
+        ? settle(Promise.resolve().then(() => loadStructureHistory({ before: marketDate }))) : null)),
+      loadedMorning.then((result) => (loadStructureSeries && result.value?.['market-structure']
+        ? settle(Promise.resolve().then(() => loadStructureSeries())) : null)),
     ]);
     if (researchDate && morning.value) morning.value = { 'crypto-quant': {}, ...morning.value };
     const board = buildSetupBoard({
@@ -804,6 +809,8 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       eventsBySeries: Object.fromEntries(events.value || []), marketDate, asOf: now.toISOString(),
       morningSnapshots: loadMorningProducts ? (morning.value || {}) : undefined,
       latestEditions: latestEditions?.value || {},
+      structureHistory: structureHistory?.value || [],
+      structureSeries: structureSeries?.value || {},
       // With a history loader, a failed load still yields a board with structure marked unavailable.
       ...(riskRangeHistory ? { riskRangeHistory: riskRangeHistory.value || [], cryptoQuantHistory: cryptoQuantHistory?.value || [],
         allTimeHighs: allTimeHighs?.value || {} } : {}),
@@ -823,7 +830,7 @@ function createSetupBoardLoader({ loadRiskRanges, loadCryptoQuant, loadHedgai, l
       ...(riskRangeHistory ? { riskRangeHistory } : {}), ...(cryptoQuantHistory ? { cryptoQuantHistory } : {}),
       ...(allTimeHighs ? { allTimeHighs } : {}), ...(volumeHistory ? { volumeHistory } : {}),
       ...(priceHistory ? { priceHistory } : {}), ...(intradayBars ? { intradayBars } : {}), ...(cpiConsensus ? { cpiConsensus } : {}),
-      ...(publishedStatements ? { publishedStatements } : {}) })
+      ...(publishedStatements ? { publishedStatements } : {}), ...(structureHistory ? { structureHistory } : {}) })
       .map(([key, result]) => [key, result.error ? 'failed' : 'ready']));
     if (loadKalshiMarkets && !researchDate) {
       // Account and positions are read once; every event is read once and shared by the sizing tickets,

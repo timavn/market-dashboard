@@ -13,7 +13,9 @@ let closeShown = null;
 // A source read beside the Analyst window, never over or inside what it reads: it mounts in the
 // window (so its clicks stay the window's) but is fixed outside it, so nothing in the window moves.
 // Without room on the right it lies over the window's right edge. Escape or its button closes it.
-export default function AnalystSourcePanel({ host, title, meta, onClose, children }) {
+// Given `reading`, the element being read, it sits left of the window instead, and without room there
+// it covers the window only up to where that element starts.
+export default function AnalystSourcePanel({ host, reading, title, meta, onClose, children }) {
   const panel = useRef(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -38,6 +40,14 @@ export default function AnalystSourcePanel({ host, title, meta, onClose, childre
     if (!surface || !host) return undefined;
     const place = () => {
       const frame = host.getBoundingClientRect();
+      if (reading) {
+        const outside = frame.left - GAP - MARGIN >= PANEL_MIN_WIDTH;
+        const right = Math.max(MARGIN + PANEL_MIN_WIDTH, outside ? frame.left - GAP : reading.getBoundingClientRect().left);
+        const wide = Math.min(PANEL_WIDTH, right - MARGIN);
+        surface.classList.toggle('is-over', !outside);
+        Object.assign(surface.style, { width: `${wide}px`, left: `${right - wide}px`, top: `${frame.top}px`, height: `${frame.height}px` });
+        return;
+      }
       const room = window.innerWidth - frame.right - GAP - MARGIN;
       const beside = room >= PANEL_MIN_WIDTH;
       const width = Math.min(PANEL_WIDTH, beside ? room : window.innerWidth - 2 * MARGIN);
@@ -56,7 +66,7 @@ export default function AnalystSourcePanel({ host, title, meta, onClose, childre
       resized?.disconnect();
       window.removeEventListener('resize', place);
     };
-  }, [host]);
+  }, [host, reading]);
   if (!host) return null;
   return createPortal(<aside ref={panel} className="analyst-source-panel" aria-label={`Source: ${title}`}>
     <header>

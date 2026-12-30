@@ -26,13 +26,20 @@ const LEAN = {
   bearish: -1, 'risk off': -1, short: -1, bullish: 1, 'risk on': 1, long: 1,
 };
 
+// A reading's own percentile, "-0.75 (63rd percentile since Sep 14; GEX 40th over 1Y)", set apart from its value.
+const PERCENTILE = /^(.*\S)\s+\((\d{1,3}(?:st|nd|rd|th) percentile [^()]+)\)$/;
+export const splitPercentile = value => {
+  const match = String(value ?? '').trim().match(PERCENTILE);
+  return match ? { value: match[1], percentile: match[2] } : { value: String(value ?? '').trim(), percentile: null };
+};
+
 const key = value => String(value ?? '').trim().toLowerCase();
 const sentence = value => `${value.charAt(0).toUpperCase()}${value.slice(1)}.`;
 
 export function marketStructureSummary(facts) {
   const reading = new Map((Array.isArray(facts) ? facts : [])
     .filter(fact => Array.isArray(fact) && fact.length === 2)
-    .map(([label, value]) => [key(label), String(value).trim()]));
+    .map(([label, value]) => [key(label), splitPercentile(value).value]));
   const read = (...labels) => labels.map(label => reading.get(label)).find(Boolean);
   const gamma = GAMMA[key(read('spx gamma exposure', 'gamma exposure'))];
   const flow = FLOW[key(read('systematic flow risk'))];

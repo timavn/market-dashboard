@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "note": "The Brief (user-specified 2026-12-29): one module per section, top to bottom. A row takes its price from `quote` (an overview symbol) or `own` (a security's own quote). `market` (predictionMarketUniverse.json) and `futures` (futuresCatalog.json) carry the published Tick, Trade, Trend and Risk Range mapping those windows already use, and `futures` the CFTC series; `published` states a mapping neither has. `fund` is the ETF Pro ticker.",
+  "sections": [
+    { "id": "usd", "label": "US Dollar & Currencies", "regions": ["currencies"], "headline": { "row": "USD", "label": "DXY" },
+      "groups": [{ "label": "Currencies", "rows": [
+        { "id": "USD", "name": "US Dollar Index", "sub": "DXY", "quote": "USD", "futures": "DX", "fund": "UUP", "digits": 2 },
+        { "id": "EURUSD", "name": "Euro", "sub": "EUR/USD", "quote": "EURUSD", "futures": "6E", "fund": "FXE", "digits": 4 },
+        { "id": "USDJPY", "name": "Yen", "sub": "USD/JPY", "quote": "USDJPY", "futures": "6J", "digits": 2 },
+        { "id": "GBPUSD", "name": "British pound", "sub": "GBP/USD", "quote": "GBPUSD", "futures": "6B", "digits": 4 },
+        { "id": "CADUSD", "name": "Canadian dollar", "sub": "CAD/USD", "quote": "USDCAD", "invertQuote": true, "futures": "6C", "fund": "FXC", "digits": 4 },
+        { "id": "AUDUSD", "name": "Australian dollar", "sub": "AUD/USD", "quote": "AUDUSD", "futures": "6A", "digits": 4 },
+        { "id": "USDCHF", "name": "Swiss franc", "sub": "USD/CHF", "quote": "USDCHF", "futures": "6S", "digits": 4 },
+        { "id": "USDMXN", "name": "Mexican peso", "sub": "USD/MXN", "quote": "USDMXN", "futures": "6M", "digits": 2 },
+        { "id": "NZDUSD", "name": "New Zealand dollar", "sub": "NZD/USD", "quote": "NZDUSD", "futures": "6N", "digits": 4 },
+        { "id": "USDCNY", "name": "Chinese yuan", "sub": "USD/CNY", "quote": "USDCNY", "digits": 4 }
+      ] }],
+      "correlations": [["SPX", "SPX"], ["NDX", "NDX"], ["GOLD", "Gold"], ["SILVER", "Silver"], ["COPPER", "Copper"], ["WTI", "WTI"], ["BRENT", "Brent"], ["NATGAS", "Nat gas"], ["CRB", "CRB"], ["UST2Y", "2Y"], ["UST10Y", "10Y"], ["UST30Y", "30Y"], ["BTC", "Bitcoin"], ["ETH", "Ether"]] },
+    { "id": "vol", "label": "Volatility", "regions": [], "headline": { "gauge": "VIX", "label": "VIX" }, "groups": [],
+      "gauges": [
+        { "key": "VIX", "name": "VIX", "market": "S&P 500", "group": "equity", "history": "^GSPC", "riskRange": "VIX" },
+        { "key": "VVIX", "name": "VVIX", "market": "VIX", "index": true },
+        { "key": "NazVol", "name": "VXN", "market": "Nasdaq 100", "group": "equity", "history": "^NDX" },
+        { "key": "RVX", "name": "RVX", "market": "Russell 2000", "group": "equity", "history": "^RUT" },
+        { "key": "VXEEM", "name": "VXEEM", "market": "Emerging markets", "group": "equity", "history": "EEM" },
+        { "key": "GVZ", "name": "GVZ", "market": "Gold", "group": "metals", "history": "GC=F" },
+        { "key": "OVX", "name": "OVX", "market": "WTI crude", "group": "energy", "history": "CL=F" },
+        { "key": "BITVX", "name": "BITVX", "market": "Bitcoin", "group": "crypto", "history": "BTC-USD" },
+        { "key": "MOVE", "name": "MOVE", "market": "Treasuries", "group": "rates", "history": "UST10Y" }
+      ] },
+    { "id": "rates", "label": "Rates & Fixed Income", "regions": ["rates", "pulse"], "headline": { "row": "UST10Y", "label": "10Y" },
+      "groups": [
+        { "label": "Treasuries", "rows": [
+          { "id": "UST2Y", "name": "2-year yield", "quote": "UST2Y", "futures": "ZT", "fund": "UTWO", "unit": "yield", "digits": 3 },
+          { "id": "UST10Y", "name": "10-year yield", "quote": "UST10Y", "futures": "ZN", "unit": "yield", "digits": 3 },
+          { "id": "UST30Y", "name": "30-year yield", "quote": "UST30Y", "futures": "ZB", "unit": "yield", "digits": 3 }
+        ] },
+        { "label": "Curve", "rows": [
+          { "id": "CURVE_2s10s", "name": "2s10s", "quote": "CURVE_2s10s", "unit": "curve", "digits": 1 },
+          { "id": "CURVE_10s30s", "name": "10s30s", "spread": ["UST10Y", "UST30Y"], "unit": "curve", "digits": 1 }
+        ] },
+        { "label": "Treasury funds", "rows": [
+          { "id": "TLT", "name": "20Y+ Treasuries", "sub": "TLT", "quote": "TLT", "security": true, "digits": 2 },
+          { "id": "IEF", "name": "7-10Y Treasuries", "sub": "IEF", "quote": "IEF", "security": true, "digits": 2 },
+          { "id": "SHY", "name": "1-3Y Treasuries", "sub": "SHY", "quote": "SHY", "security": true, "digits": 2 },
+          { "id": "TIP", "name": "Inflation-linked", "sub": "TIP", "quote": "TIP", "security": true, "digits": 2 }
+        ] },
+        { "label": "Credit", "rows": [
+          { "id": "IG_OAS", "name": "IG spread", "quote": "IG_OAS", "unit": "yield", "digits": 2 },
+          { "id": "HY_OAS", "name": "HY spread", "quote": "HY_OAS", "unit": "yield", "digits": 2 },
+          { "id": "LQD", "name": "Investment grade", "sub": "LQD", "own": true, "digits": 2, "published": { "riskRange": "LQD", "trade": "LQD" }, "fund": "LQD" },
+          { "id": "HYG", "name": "High yield", "sub": "HYG", "own": true, "digits": 2, "published": { "riskRange": "HYG", "trade": "HYG", "tick": "UJB" }, "fund": "HYG" },
+          { "id": "BKLN", "name": "Senior loans", "sub": "BKLN", "quote": "BKLN", "security": true, "digits": 2 },
+          { "id": "MBB", "name": "Mortgages", "sub": "MBB", "quote": "MBB", "security": true, "digits": 2 },
+          { "id": "EMB", "name": "EM dollar bonds", "sub": "EMB", "quote": "EMB", "security": true, "digits": 2 }
+        ] },
+        { "label": "Sovereigns, 10-year", "rows": [
+          { "id": "BUND10Y", "name": "Germany", "quote": "BUND10Y", "unit": "yield", "digits": 3 },
+          { "id": "GILT10Y", "name": "UK", "quote": "GILT10Y", "unit": "yield", "digits": 3 },
+          { "id": "OAT10Y", "name": "France", "quote": "OAT10Y", "unit": "yield", "digits": 3 },
+          { "id": "BTP10Y", "name": "Italy", "quote": "BTP10Y", "unit": "yield", "digits": 3 },
+          { "id": "CAN10Y", "name": "Canada", "quote": "CAN10Y", "unit": "yield", "digits": 3 },
+          { "id": "JGB10Y", "name": "Japan", "quote": "JGB10Y", "unit": "yield", "digits": 3 },
+          { "id": "ACGB10Y", "name": "Australia", "quote": "ACGB10Y", "unit": "yield", "digits": 3 },
+          { "id": "KTB10Y", "name": "Korea", "quote": "KTB10Y", "unit": "yield", "digits": 3 }
+        ] }
+      ] },
+    { "id": "eq", "label": "Equities", "regions": ["us", "sectors", "europe", "asia"], "headline": { "row": "SPX", "label": "SPX" },
+      "groups": [
+        { "label": "US indices", "rows": [
+          { "id": "SPX", "name": "S&P 500", "quote": "SPX", "futures": "ES", "fund": "SPY" },
+          { "id": "NDX", "name": "Nasdaq 100", "quote": "NDX", "futures": "NQ", "noRange": true, "fund": "QQQ" },
+          { "id": "IXIC", "name": "Nasdaq Composite", "quote": "IXIC", "published": { "riskRange": "COMPQ" } },
+          { "id": "RUT", "name": "Russell 2000", "quote": "RUT", "futures": "RTY", "fund": "IWM" },
+          { "id": "DJI", "name": "Dow 30", "quote": "DJI", "futures": "YM", "fund": "DIA" },
+          { "id": "MID", "name": "S&P MidCap 400", "quote": "MID", "fund": "MDY" },
+          { "id": "RSP", "name": "S&P 500 equal weight", "quote": "RSP", "security": true }
+        ] },
+        { "label": "Sectors", "rows": [
+          { "id": "XLK", "name": "Technology", "sub": "XLK", "quote": "XLK", "security": true },
+          { "id": "XLC", "name": "Communication", "sub": "XLC", "quote": "XLC", "security": true },
+          { "id": "XLY", "name": "Discretionary", "sub": "XLY", "quote": "XLY", "security": true },
+          { "id": "XLF", "name": "Financials", "sub": "XLF", "quote": "XLF", "security": true },
+          { "id": "XLV", "name": "Health care", "sub": "XLV", "quote": "XLV", "security": true },
+          { "id": "XLI", "name": "Industrials", "sub": "XLI", "quote": "XLI", "security": true },
+          { "id": "XLE", "name": "Energy", "sub": "XLE", "quote": "XLE", "security": true },
+          { "id": "XLB", "name": "Materials", "sub": "XLB", "quote": "XLB", "security": true },
+          { "id": "XLP", "name": "Staples", "sub": "XLP", "quote": "XLP", "security": true },
+          { "id": "XLU", "name": "Utilities", "sub": "XLU", "quote": "XLU", "security": true },
+          { "id": "XLRE", "name": "Real estate", "sub": "XLRE", "quote": "XLRE", "security": true },
+          { "id": "SMH", "name": "Semiconductors", "sub": "SMH", "quote": "SMH", "security": true }
+        ] },
+        { "label": "International", "rows": [
+          { "id": "DAX", "name": "Germany DAX", "quote": "DAX", "published": { "riskRange": "DAX", "trade": "DAX" }, "fund": "EWG" },
+          { "id": "STOXX600", "name": "Europe STOXX 600", "quote": "STOXX600" },
+          { "id": "FTSE", "name": "UK FTSE 100", "quote": "FTSE", "fund": "EWU" },
+          { "id": "CAC", "name": "France CAC 40", "quote": "CAC", "fund": "EWQ" },
+          { "id": "IBEX", "name": "Spain IBEX 35", "quote": "IBEX", "fund": "EWP" },
+          { "id": "N225", "name": "Japan Nikkei 225", "quote": "N225", "futures": "NKD", "fund": "EWJ" },
+          { "id": "SSEC", "name": "China Shanghai", "quote": "SSEC", "published": { "riskRange": "SSEC", "trade": "SSEC", "tick": "CNYA" } },
+          { "id": "HSI", "name": "Hang Seng", "quote": "HSI", "fund": "EWH" },
+          { "id": "KOSPI", "name": "Korea KOSPI", "quote": "KOSPI", "fund": "EWY" },
+          { "id": "TAIEX", "name": "Taiwan TAIEX", "quote": "TAIEX", "fund": "EWT" },
+          { "id": "NIFTY50", "name": "India Nifty 50", "quote": "NIFTY50", "fund": "INDA" }
+        ] },
+        { "label": "Stocks", "rows": [
+          { "id": "AAPL", "name": "Apple", "sub": "AAPL", "own": true, "security": true },
+          { "id": "AMZN", "name": "Amazon", "sub": "AMZN", "own": true, "security": true },
+          { "id": "GOOGL", "name": "Alphabet", "sub": "GOOGL", "own": true, "security": true },
+          { "id": "META", "name": "Meta", "sub": "META", "own": true, "security": true },
+          { "id": "MSFT", "name": "Microsoft", "sub": "MSFT", "own": true, "security": true },
+          { "id": "NFLX", "name": "Netflix", "sub": "NFLX", "own": true, "security": true },
+          { "id": "NVDA", "name": "Nvidia", "sub": "NVDA", "own": true, "security": true },
+          { "id": "TSLA", "name": "Tesla", "sub": "TSLA", "own": true, "security": true }
+        ] }
+      ] },
+    { "id": "msr", "label": "Market Situation Report", "regions": ["us"], "headline": { "signal": "spxGammaExposure", "label": "Gamma" }, "groups": [] },
+    { "id": "cmd", "label": "Commodities", "regions": ["commodities"], "headline": { "row": "CL", "label": "WTI" },
+      "groups": [
+        { "label": "Energy", "rows": [
+          { "id": "CRB", "name": "CRB index", "quote": "CRB" },
+          { "id": "CL", "name": "WTI crude", "quote": "CL", "futures": "CL", "fund": "USO", "digits": 2 },
+          { "id": "BZ", "name": "Brent crude", "quote": "BZ", "futures": "BZ", "fund": "BNO", "digits": 2 },
+          { "id": "NG", "name": "Natural gas", "quote": "NG", "futures": "NG", "fund": "UNG", "digits": 2 },
+          { "id": "RB", "name": "Gasoline", "quote": "RB", "futures": "RB", "digits": 2 }
+        ] },
+        { "label": "Metals", "rows": [
+          { "id": "GC", "name": "Gold", "quote": "GC", "futures": "GC", "fund": "GLD" },
+          { "id": "SI", "name": "Silver", "quote": "SI", "futures": "SI", "fund": "SLV", "digits": 2 },
+          { "id": "HG", "name": "Copper", "quote": "HG", "futures": "HG", "fund": "CPER", "digits": 2 },
+          { "id": "PL", "name": "Platinum", "quote": "PL", "futures": "PL", "fund": "PPLT" },
+          { "id": "PA", "name": "Palladium", "quote": "PA", "futures": "PA", "fund": "PALL" }
+        ] },
+        { "label": "Agriculture", "rows": [
+          { "id": "ZC", "name": "Corn", "quote": "ZC", "futures": "ZC", "fund": "CORN" },
+          { "id": "ZW", "name": "Wheat", "quote": "ZW", "futures": "ZW", "fund": "WEAT" },
+          { "id": "ZS", "name": "Soybeans", "quote": "ZS", "futures": "ZS", "fund": "SOYB" }
+        ] }
+      ] },
+    { "id": "cry", "label": "Crypto", "regions": ["crypto"], "headline": { "row": "BTC", "label": "BTC" },
+      "groups": [{ "label": "Coins", "rows": [
+        { "id": "BTC", "name": "Bitcoin", "quote": "BTC", "futures": "BTC", "fund": "IBIT" },
+        { "id": "ETH", "name": "Ether", "quote": "ETH", "futures": "ETH", "fund": "ETHA" },
+        { "id": "SOL", "name": "Solana", "quote": "SOL", "market": "solana", "digits": 2 },
+        { "id": "XRP", "name": "XRP", "quote": "XRP", "market": "xrp", "digits": 3 },
+        { "id": "BNB", "name": "BNB", "quote": "BNB" },
+        { "id": "DOGE", "name": "Dogecoin", "quote": "DOGE", "digits": 4 },
+        { "id": "ADA", "name": "Cardano", "quote": "ADA", "digits": 3 },
+        { "id": "LINK", "name": "Chainlink", "quote": "LINK", "digits": 2 }
+      ] }],
+      "correlations": [["BTC", "Bitcoin"], ["ETH", "Ether"], ["SOL", "Solana"], ["XRP", "XRP"]] }
+  ]
+}

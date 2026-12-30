@@ -950,10 +950,23 @@ test('Signal Strength, ETF Pro and Real-Time Alert adds on names not held are bl
     XLE: 'ETF Pro added XLE (Short), not held → short', TSLA: 'Real-Time Alert Buy signal on TSLA, not held → buy',
     NKE: 'Real-Time Alert Short signal on NKE, not held → short', CELH: 'Signal Strength added CELH (Long), not held → buy' });
   for (const item of findings) { assert.equal(item.kind, 'opportunity'); assert.equal(item.severity, undefined); assert.equal(item.presentation.rows[1].text, 'Not held'); }
-  // The next day an ETF Pro add still stands; a Real-Time Alert and a Signal Strength add were for their own day.
-  const later = new Date('2026-09-23T16:00:00Z');
-  Object.assign(ctx, { marketDate: '2026-09-23' }); ctx.holdings.asOf = later.toISOString();
-  assert.deepEqual(evaluateResearchAttention(ctx, later).findings.map(item => item.symbol).sort(), ['XLE']);
+  // An ETF Pro and a Signal Strength add stand a week; a Real-Time Alert was for its own day.
+  const on = date => { const at = new Date(`${date}T16:00:00Z`); Object.assign(ctx, { marketDate: date }); ctx.holdings.asOf = at.toISOString(); return evaluateResearchAttention(ctx, at).findings.map(item => item.symbol).sort(); };
+  assert.deepEqual(on('2026-09-23'), ['CELH', 'XLE']);
+  assert.deepEqual(on('2026-09-29'), ['CELH', 'XLE']);
+  assert.deepEqual(on('2026-09-30'), []);
+});
+test('a Signal Strength add published while holdings cannot be read gets its card when they return, unless bought or removed', () => {
+  const strength = (symbol, eventType, extra = {}) => changeEvent(symbol, undefined, undefined, { productKey: 'signal-strength', productLabel: 'Signal Strength', eventType, excerpt: symbol, ...extra });
+  const ctx = context(); ctx.holdings.positions = []; ctx.holdings.liveVerified = false;
+  ctx.events = ['EAT', 'SPCX', 'TXG'].map(symbol => strength(symbol, 'signal_strength_added'));
+  assert.deepEqual(evaluateResearchAttention(ctx, NOW).findings.filter(item => item.action === 'add'), []);
+  const later = new Date('2026-09-24T16:00:00Z');
+  Object.assign(ctx, { marketDate: '2026-09-24' }); Object.assign(ctx.holdings, { liveVerified: true, asOf: later.toISOString(), positions: [{ symbol: 'EAT', quantity: 25 }] });
+  const adds = () => evaluateResearchAttention(ctx, later).findings.filter(item => item.action === 'add').map(item => item.symbol).sort();
+  assert.deepEqual(adds(), ['SPCX', 'TXG']);
+  ctx.events.push(strength('TXG', 'signal_strength_removed', { marketDate: '2026-09-24', publishedAt: '2026-09-24T12:00:00Z' }));
+  assert.deepEqual(adds(), ['SPCX']);
 });
 test('two products adding the same name the same way make one card', () => {
   const ctx = context();

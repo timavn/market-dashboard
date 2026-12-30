@@ -178,9 +178,18 @@ function readAccountPositions(accountId, config = getConfig()) {
         ],
       }];
     }));
-    accountPositionsCache = { signature, dir, accounts };
+    // Stock trades that closed a position, for matching covers to the calls that asked for them.
+    const closingTrades = new Map([...accounts.keys()].map((id) => [id, (snapshot?.trades || [])
+      .filter((trade) => trade.accountId === id && trade.secType === 'STK' && /\bC\b/.test(String(trade.openCloseIndicator || '')))
+      .map(({ symbol, secType, side, openCloseIndicator, tradeDate, executionTime }) => ({ symbol, secType, side, openCloseIndicator, tradeDate, executionTime }))]));
+    accountPositionsCache = { signature, dir, accounts, closingTrades };
   }
   return accountPositionsCache.accounts.get(accountId) || null;
+}
+
+/** One account's closing stock trades from its newest statement; null when it has none. */
+function readAccountClosingTrades(accountId, config = getConfig()) {
+  return readAccountPositions(accountId, config) ? accountPositionsCache.closingTrades.get(accountId) || [] : null;
 }
 
 // History checks compare executions across every stored statement, and each
@@ -1462,6 +1471,7 @@ module.exports = {
   getConfig,
   getReconciliation,
   publicConfigStatus,
+  readAccountClosingTrades,
   readAccountPositions,
   previewPredictionPnlBackfill,
   previewStoredPredictionPnlBackfill,

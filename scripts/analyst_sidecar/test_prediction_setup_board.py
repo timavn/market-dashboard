@@ -296,6 +296,12 @@ class SetupBoardRenderTests(unittest.TestCase):
         # Reported data also lists one line per fact, so it reads as data rather than a sentence.
         self.assertIn('"facts":["Zero gamma: 7,736","PV band: 7,660–7,886","Strikes in play: 7,700, 7,750","Gamma throttle: 0.64",'
                       '"10D realized vol: 9.63%"]', report)
+        ranked = json.loads(json.dumps(data))
+        ranked["rows"][2]["research"]["findings"][1].update(
+            gammaThrottleRank={"percentile": 63.4, "since": "2026-09-14"}, realizedVolatilityRank={"percentile": 80.1, "window": "1Y"},
+            gexRank={"percentile": 40.5, "window": "1Y"})
+        self.assertIn('"Gamma throttle: 0.64 (63rd percentile since Sep 14; GEX 40th over 1Y)","10D realized vol: 9.63% (80th percentile over 1Y)"',
+                      render_setup_board(ranked))
         rates = json.loads(report.split("## Rates", 1)[1].split("```analyst-research\n", 1)[1].split("\n```", 1)[0])
         # Two findings from one sentence are one mention; the board's own Risk Range is not one.
         self.assertEqual(rates["markets"], [{"market": "UST 2Y", "entries": [

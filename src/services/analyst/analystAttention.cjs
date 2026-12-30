@@ -34,7 +34,7 @@ function unavailableFinding(channel, now) {
     presentation: { subject, date: now.toISOString().slice(0, 10), rows: [{ label: 'Issue', text }], sourceLinks: [] } };
 }
 
-function createAttentionWorkflow({ call: workspaceCall, request, now = () => new Date(), fetchJson, collectOperations, evaluateResearch, loadStanceHistory, loadSecurities, loadAlphaCodeLines, loadRiskRangeLines, loadAccountBooks, loadManualNotes }) {
+function createAttentionWorkflow({ call: workspaceCall, request, now = () => new Date(), fetchJson, collectOperations, evaluateResearch, loadStanceHistory, loadSecurities, loadAlphaCodeLines, loadRiskRangeLines, loadAccountBooks, loadManualNotes, loadShortCovers }) {
   const get = fetchJson || (async (path, { timeoutMs = 45_000 } = {}) => {
     if (!path.startsWith('/api/')) throw new Error('Unexpected attention source');
     const response = await fetch(`http://127.0.0.1:${process.env.PORT || 3001}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -58,6 +58,12 @@ function createAttentionWorkflow({ call: workspaceCall, request, now = () => new
     }));
     return books;
   });
+  // Shorts bought back, from IBKR's trade reports. A failed read keeps the last one, so covered shorts do not turn red again.
+  let latestShortCovers = null;
+  const shortCovers = async () => {
+    const covers = await (loadShortCovers ? loadShortCovers() : get('/api/analyst/short-covers', { timeoutMs: 20_000 }).then(result => result?.covers)).catch(() => null);
+    return (latestShortCovers = Array.isArray(covers) ? covers : latestShortCovers);
+  };
   const securities = loadSecurities || (async symbols => {
     const batches = [];
     for (let offset = 0; offset < symbols.length; offset += SECURITY_BATCH) batches.push(symbols.slice(offset, offset + SECURITY_BATCH));
@@ -157,8 +163,8 @@ function createAttentionWorkflow({ call: workspaceCall, request, now = () => new
       // lets the evaluation fold the journal it is given.
       Promise.all([stanceBook([...retained, ...events], startedAt).catch(() => undefined),
         request('/internal/workspace/attention-context', { method: 'POST', body: { events: [...retained, ...events] }, timeoutMs: 75_000 }),
-        alphaCodeWatch(startedAt).catch(() => null), accountBooks().catch(() => ({}))])
-        .then(async ([book, context, alphaCodes, books]) => {
+        alphaCodeWatch(startedAt).catch(() => null), accountBooks().catch(() => ({})), shortCovers()])
+        .then(async ([book, context, alphaCodes, books, covers]) => {
           // Holdings freshness is judged when the context arrived, not after the name read.
           const at = now();
           const { foldStanceEvents, symbolOf } = require('./stanceBook.cjs');
@@ -176,7 +182,7 @@ function createAttentionWorkflow({ call: workspaceCall, request, now = () => new
           // A book that could not be read is folded from today's journal alone; the
           // evaluation still uses it, but the record reports the book unavailable.
           scoredStanceBook = book ? { book: scored, scoredAt: at.toISOString() } : { book: null, scoredAt: at.toISOString(), reason: 'stance-book-unreadable' };
-          return (evaluateResearch || require('./attentionResearch.cjs').evaluateResearchAttention)({ ...context, accountBooks: books || {}, stanceBook: scored, securities: records,
+          return (evaluateResearch || require('./attentionResearch.cjs').evaluateResearchAttention)({ ...context, accountBooks: books || {}, shortCovers: covers, stanceBook: scored, securities: records,
             ...(alphaCodes ? { alphaCodeWatch: alphaCodes } : {}), ...(riskRanges ? { riskRangeWatch: riskRanges } : {}) }, at);
         }),
     ]);

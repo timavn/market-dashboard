@@ -7,6 +7,9 @@
 // and shorthand (81/75, 8183) is expanded only when exactly one scale puts it
 // near the market's live reference price.
 
+const { verifiedMarketStructureChartMetrics } = require('../utils/marketStructureReport.cjs');
+const { gexYearPercentile, realizedYearPercentile } = require('./marketStructureSeries.cjs');
+
 const PRODUCTS = [
   { key: 'top-3-things', label: 'Top 3 Things' },
   { key: 'early-look', label: 'Early Look' },
@@ -515,8 +518,24 @@ function positionFindings(snapshot, product) {
   return findings;
 }
 
+// Fewer earlier readings than this rank nothing.
+const MIN_RANKED_READINGS = 20;
+/**
+ * Where a Market Structure chart reading stands among the same chart's readings in earlier editions: the share of
+ * them below it, 0-100, and the oldest one's date.
+ */
+function structureRank(value, metric, snapshot, editions) {
+  if (!Number.isFinite(value) || !snapshot?.date) return null;
+  const earlier = (editions || []).filter((edition) => edition?.date < snapshot.date)
+    .map((edition) => ({ date: edition.date, value: verifiedMarketStructureChartMetrics(edition).spxGammaVolatilityThrottle?.[metric] }))
+    .filter((edition) => Number.isFinite(edition.value));
+  if (earlier.length < MIN_RANKED_READINGS) return null;
+  return { percentile: (earlier.filter((edition) => edition.value < value).length / earlier.length) * 100,
+    since: earlier.map((edition) => edition.date).sort()[0], readings: earlier.length };
+}
+
 /** Structured ranges and signals that products publish as data. */
-function structuredFindings(snapshot, product, { riskRangeTickers = {} } = {}) {
+function structuredFindings(snapshot, product, { riskRangeTickers = {}, structureHistory = [], structureSeries = {} } = {}) {
   const data = snapshot?.data || {};
   const body = snapshot?.article?.bodyText || '';
   const findings = [];
@@ -572,10 +591,18 @@ function structuredFindings(snapshot, product, { riskRangeTickers = {} } = {}) {
     const levels = { zeroGamma: number(band.zeroGamma), lowerPvBand: number(band.lowerPvBand), upperPvBand: number(band.upperPvBand),
       strikesInPlay: (Array.isArray(band.strikesInPlay) ? band.strikesInPlay : []).filter(Number.isFinite),
       gammaThrottle: number(throttle.gammaThrottle), realizedVolatility: number(throttle.tenDayRealizedVolatility) };
+    const ranks = Object.fromEntries([['gammaThrottleRank', levels.gammaThrottle, 'gammaThrottle'],
+      ['realizedVolatilityRank', levels.realizedVolatility, 'tenDayRealizedVolatility']]
+      .map(([key, value, metric]) => [key, structureRank(value, metric, snapshot, structureHistory)]).filter(([, rank]) => rank));
+    // A full year where one exists: realized volatility rebuilt from SPX closes, and SPX gamma exposure beside the throttle.
+    const realizedYear = realizedYearPercentile(levels.realizedVolatility, throttle.chartDate, structureSeries.spx);
+    if (realizedYear !== null) ranks.realizedVolatilityRank = { percentile: realizedYear, window: '1Y' };
+    const gexYear = levels.gammaThrottle === null ? null : gexYearPercentile(throttle.chartDate, structureSeries.gex);
+    if (gexYear !== null) ranks.gexRank = { percentile: gexYear, window: '1Y' };
     if (Object.values(levels).some((value) => (Array.isArray(value) ? value.length : value !== null))) {
       const charts = [band, throttle].filter((chart) => chart.label)
         .map((chart) => `${chart.label}${chart.source ? ` (${chart.source}` : ''}${chart.chartDate ? `${chart.source ? ', ' : ' ('}chart ${chart.chartDate}` : ''}${chart.source || chart.chartDate ? ')' : ''}`);
-      findings.push({ market: 'sp500', product, kind: 'structureLevels', ...levels, fit: 'exact', instrument: null, instrumentLabel: null,
+      findings.push({ market: 'sp500', product, kind: 'structureLevels', ...levels, ...ranks, fit: 'exact', instrument: null, instrumentLabel: null,
         sourceText: `Read from the ${charts.join(' and ')} chart${charts.length > 1 ? 's' : ''}` });
     }
   }
@@ -595,9 +622,11 @@ function compare(price, levelValue) {
  * references: { [instrument]: number } live prices (yields in percent) for checking printed levels.
  * prices: { [marketId]: number } the price each Alpha Code is compared with.
  * latestEditions: { [productKey]: snapshot } the newest edition received of a product with none for the market date.
+ * structureHistory: earlier Market Structure snapshots, which today's chart readings are ranked against.
+ * structureSeries: { spx: [{ date, close }], gex: [{ date, value }] }, the year behind those readings.
  */
 function buildMorningResearch({ snapshots = {}, marketDate = null, references = {}, prices = {}, riskRangeTickers = {},
-  publishedAt = () => null, latestEditions = {} } = {}) {
+  publishedAt = () => null, latestEditions = {}, structureHistory = [], structureSeries = {} } = {}) {
   const products = PRODUCTS.map(({ key, label }) => {
     const snapshot = snapshots[key];
     const current = snapshot && (!marketDate || snapshot.date === marketDate);
@@ -616,7 +645,7 @@ function buildMorningResearch({ snapshots = {}, marketDate = null, references = 
     const textFindings = product.key === 'risk-ranges' || product.key === 'market-structure' ? []
       : extractFromText(text, { product: product.key, references });
     findings.push(...textFindings, ...positionFindings(snapshot, product.key),
-      ...structuredFindings(snapshot, product.key, { riskRangeTickers }));
+      ...structuredFindings(snapshot, product.key, { riskRangeTickers, structureHistory, structureSeries }));
   }
   const markets = {};
   for (const finding of findings) {

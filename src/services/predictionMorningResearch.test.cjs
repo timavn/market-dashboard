@@ -184,6 +184,23 @@ test('Market Structure carries its chart levels, and its note as the signals sou
     + 'SPX Gamma Volatility Throttle (Tier1Alpha.com, chart 2026-10-15) charts');
 });
 
+test('Market Structure chart readings are ranked against earlier editions of the same chart', () => {
+  const chartId = 'a'.repeat(64);
+  const edition = (date, gammaThrottle, tenDayRealizedVolatility) => ({ date, snapshotType: 'market-structure',
+    schemaVersion: 'market-structure-v4', contentComplete: true, data: { charts: [{ id: chartId, sha256: chartId }], chartMetrics: {
+      spxGammaVolatilityThrottle: { chartId, chartDate: date, extractionBasis: 'labeled-chart-ocr',
+        parserVersion: 'market-structure-chart-metrics-v3', gammaThrottle, tenDayRealizedVolatility } } } });
+  const history = Array.from({ length: 20 }, (_, index) => edition(`2026-11-${String(index + 1).padStart(2, '0')}`, index - 10, index + 10));
+  const read = (structureHistory) => structuredFindings(edition('2026-12-01', -0.5, 15), 'market-structure', { structureHistory })
+    .find((item) => item.kind === 'structureLevels');
+  // The edition itself and later ones never count.
+  const levels = read([...history, edition('2026-12-01', -0.5, 15), edition('2026-12-02', -99, 1)]);
+  assert.deepEqual(levels.gammaThrottleRank, { percentile: 50, since: '2026-11-01', readings: 20 });
+  assert.deepEqual(levels.realizedVolatilityRank, { percentile: 25, since: '2026-11-01', readings: 20 });
+  // Too few earlier readings rank nothing.
+  assert.equal('gammaThrottleRank' in read(history.slice(1)), false);
+});
+
 test('the dollar is the currency: a bare "dollar" is not, and currency pairs are dollar instruments', () => {
   const findings = extractFromText([
     'CRYPTO QUANT | ₿TC (+0.7%), MSTR=BULLISH, ETH/CRCL=NEUTRAL, "The Always-On Dollar", Project Shutdowns ↑',

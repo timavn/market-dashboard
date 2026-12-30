@@ -151,18 +151,18 @@ test('acting on a partial call clears it; a new call raises it again', () => {
   assert.deepEqual(first.stanceBaseline, { date: '2026-10-26', quantity: 7.5 });
   const trimmed = verified([{ symbol: 'MPC', quantity: 4 }], book);
   trimmed.previousAttention = [{ ...first, state: 'open' }];
-  assert.deepEqual(evaluateResearchAttention(trimmed, NOW).findings, []);
+  assert.deepEqual(evaluateResearchAttention(trimmed, NOW).findings.filter(item => item.symbol === 'MPC'), []);
   const next = new Date('2026-10-28T15:00:00Z');
   const later = foldStanceEvents(book, [alert('MPC', 'SELL-SOME', 'Real-Time Alert: Sell-SOME Signal (again): MPC -KM', '2026-10-28')], next).book;
   const again = verified([{ symbol: 'MPC', quantity: 4 }], later);
   again.holdings.asOf = new Date(next.getTime() - 5000).toISOString();
   again.previousAttention = trimmed.previousAttention;
-  assert.equal(evaluateResearchAttention(again, next).findings[0].action, 'trim');
+  assert.equal(evaluateResearchAttention(again, next).findings.find(item => item.symbol === 'MPC').action, 'trim');
 });
 
 test('a partial call acted on stays cleared on later scans; the short left after a Cover-SOME is Untracked', () => {
   const { book } = foldStanceEvents(undefined, OCTOBER, NOW);
-  const scan = (symbol, quantity, previous) => evaluateResearchAttention({ ...verified([{ symbol, quantity }], book), previousAttention: previous }, NOW).findings;
+  const scan = (symbol, quantity, previous) => evaluateResearchAttention({ ...verified([{ symbol, quantity }], book), previousAttention: previous }, NOW).findings.filter(item => item.symbol === symbol);
   // The scan after the trim resolves the card; the one after that sees it resolved and must not raise it again.
   const [sell] = scan('MPC', 7.5);
   for (const state of ['open', 'resolved']) assert.deepEqual(scan('MPC', 4, [{ ...sell, state }]), []);
@@ -173,6 +173,14 @@ test('a partial call acted on stays cleared on later scans; the short left after
     assert.deepEqual([left.action, left.severity], ['untracked', undefined]);
     assert.equal(left.presentation.rows.find(row => row.label === 'Action').text, 'Real-Time Alert Cover some Oct 26 → no product view; watch closer.');
   }
+});
+
+test('a short partly covered before its card was first raised is Untracked, not red', () => {
+  const { book } = foldStanceEvents(undefined, OCTOBER, NOW);
+  const scan = shortCovers => evaluateResearchAttention({ ...verified([{ symbol: 'LCID', quantity: -400 }], book), shortCovers }, NOW).findings[0];
+  assert.equal(scan([{ symbol: 'LCID', date: '2026-10-27', at: '2026-10-27T14:00:00.000Z' }]).action, 'untracked');
+  assert.equal(scan([{ symbol: 'LCID', date: '2026-10-20', at: '2026-10-20T14:00:00.000Z' }]).severity, 'action-required');
+  assert.equal(scan(null).severity, 'action-required');
 });
 
 test('a partial call expires after a week, an alert after a month and a removal after a quarter', () => {
