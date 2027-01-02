@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useMarketDailySnapshot, { validateMarketDailySnapshot } from '../../hooks/useMarketDailySnapshot';
-import { MarketThemePanel, MarketFactorPanel } from './MarketRotationPanels';
+import { MarketRotationMerged } from './MarketRotationPanels';
+import MarketEventsQuickReference from './MarketEventsQuickReference';
 import useMarketRotationSnapshot, { validateMarketRotationSnapshot } from '../../hooks/useMarketRotationSnapshot';
 import { MarketRatesPanel, MarketCurrencyPanel } from './MarketMacroPanels';
 import useMarketMacroSnapshot from '../../hooks/useMarketMacroSnapshot';
@@ -210,6 +211,15 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot, macro
   const declining = number(breadth.declining);
   const unchanged = number(breadth.unchanged);
 
+  // A window opens a full card wide. Themes and Factors share a card, so each opens under that card; with both open
+  // (as in + All) Factors takes the Market Events card beside it, which has no window of its own.
+  const anchorFor = section => {
+    const grid = gridRef.current;
+    const own = grid?.querySelector(`[data-daily-section="${section}"]`);
+    if (section === 'factors' && expanded.includes('themes')) return grid?.querySelector('[data-daily-section="events"]') || own;
+    return own?.closest('.market-daily-strip__panel') || own;
+  };
+
   return (
     <div className="efr-market-pulse market-daily-strip" aria-label="Daily market readings" aria-busy={loading && !snapshot}>
       <div className="efr-market-pulse__metrics market-daily-strip__grid" ref={gridRef}>
@@ -235,8 +245,11 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot, macro
             <MetricRow label="SPY drag" detail={rowDetail(drag, 'Estimated SPY contribution = published ETF weight × daily security return, in percentage points.')}><NamedChange row={drag} contribution /></MetricRow>
           </MetricTable>
         </Panel>
-        <MarketThemePanel themes={rotation?.themes} loading={rotationLoading} onExpand={event => toggleDetail('themes', event)} expanded={expanded.includes('themes')} detailId={expansionId('themes')} />
-        <MarketFactorPanel factors={rotation?.factors} loading={rotationLoading} onExpand={event => toggleDetail('factors', event)} expanded={expanded.includes('factors')} detailId={expansionId('factors')} />
+        <MarketRotationMerged
+          themes={{ themes: rotation?.themes, loading: rotationLoading, onExpand: event => toggleDetail('themes', event), expanded: expanded.includes('themes'), detailId: expansionId('themes') }}
+          factors={{ factors: rotation?.factors, loading: rotationLoading, onExpand: event => toggleDetail('factors', event), expanded: expanded.includes('factors'), detailId: expansionId('factors') }} />
+        {/* The centre card of seven: the week's events, which used to sit behind a dock button. */}
+        <MarketEventsQuickReference strip />
         <Panel section="movers" title="WINNERS & LOSERS · S&P 500" label="Winners and losers" onExpand={event => toggleDetail('movers', event)} expanded={expanded.includes('movers')} detailId={expansionId('movers')} detail={detail} status={statusFor([...(snapshot?.winners || []), ...(snapshot?.losers || [])])} observation={observationFor([...(snapshot?.winners || []), ...(snapshot?.losers || [])])}>
           <table className="market-daily-strip__table market-daily-strip__movers" aria-label="Top three gainers and decliners">
             <colgroup><col /><col /><col /><col /></colgroup>
@@ -251,7 +264,7 @@ const MarketPulseRibbon = ({ snapshot: suppliedSnapshot, rotationSnapshot, macro
         <button type="button" className="market-daily-strip__all" aria-label="Open all daily market readings" aria-haspopup="dialog" aria-expanded={allExpanded} aria-controls={expanded.length ? SECTION_ORDER.filter(section => expanded.includes(section)).map(expansionId).join(' ') : undefined} title="All daily market readings" onClick={event => toggleDetail('all', event)}>+ All</button>
       </div>
       {allView && expanded.length > 0 && createPortal(<div className="market-daily-detail__backdrop" aria-hidden="true" />, document.body)}
-      {SECTION_ORDER.filter(section => expanded.includes(section)).map(section => <MarketDailyDetailModal key={section} id={expansionId(section)} section={section} snapshot={snapshot} rotationSnapshot={rotation} macroSnapshot={macro} anchor={gridRef.current?.querySelector(`[data-daily-section="${section}"]`)} />)}
+      {SECTION_ORDER.filter(section => expanded.includes(section)).map(section => <MarketDailyDetailModal key={section} id={expansionId(section)} section={section} snapshot={snapshot} rotationSnapshot={rotation} macroSnapshot={macro} anchor={anchorFor(section)} />)}
     </div>
   );
 };

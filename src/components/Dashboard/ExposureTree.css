@@ -85,3 +85,9 @@
 .exposure-tree__line.is-empty { color: var(--tree-muted); }
 .exposure-tree .exposure-tree__line.is-long { border-color: color-mix(in srgb, var(--tree-long) 60%, white); background: color-mix(in srgb, var(--tree-long) var(--tint), white); }
 .exposure-tree .exposure-tree__line.is-short { border-color: color-mix(in srgb, var(--tree-short) 60%, white); background: color-mix(in srgb, var(--tree-short) var(--tint), white); }
+
+/* Inside the Analyst's Brief: the strip alone takes its own height; the whole tree gets a fixed window to fit into. */
+.exposure-tree.is-embedded { height: 640px; border: 1px solid var(--tree-rule); }
+.exposure-tree.is-embedded.is-summary { height: auto; }
+.exposure-tree.is-summary .exposure-tree__key { display: none; }
+.exposure-tree.is-summary .exposure-tree__empty { min-height: 40px; }

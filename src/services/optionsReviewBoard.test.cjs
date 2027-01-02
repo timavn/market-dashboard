@@ -243,6 +243,7 @@ test('the loader reports each input and marks option chains failed when IBKR quo
     loadHedgai: async () => base.hedgai, loadSecurityIntelligence: async () => { throw new Error('down'); },
     loadPublishedStatements: async () => null, loadEtfPro: async () => base.etfPro, loadVolumeHistory: async () => base.volumeHistory,
     loadQuotes: async (symbols) => { assert.deepEqual(symbols.filter((symbol) => !['TLT', 'FXE'].includes(symbol)), ['HYG', 'LQD', 'IBIT', 'UST30Y', 'EURUSD=X']); return { UST30Y: { price: 5.24 } }; },
+    loadEarnings: async (symbols) => Object.fromEntries(symbols.map((symbol) => [symbol, { next: { status: 'unavailable', value: null, reason: 'not-a-stock' } }])),
     loadPortfolio: async () => ({ holdings: [], accountSummary: { netLiquidation: 200000 } }), marketDateFor: () => '2026-12-10' };
   const now = new Date('2026-12-10T18:55:00Z');
   const ready = await createOptionsBoardLoader({ ...loaders, loadOptionChains: async ({ symbols }) => {
@@ -250,12 +251,13 @@ test('the loader reports each input and marks option chains failed when IBKR quo
     return base.chains;
   } })({ now });
   assert.deepEqual(ready.sourceStatus, { riskRanges: 'ready', cryptoQuant: 'ready', etfPro: 'ready', hedgai: 'ready', securityIntelligence: 'failed',
-    optionPositions: 'ready', volume: 'ready', quotes: 'ready', optionChains: 'ready' });
+    optionPositions: 'ready', volume: 'ready', quotes: 'ready', optionChains: 'ready', earnings: 'ready' });
   assert.deepEqual([ready.book.netLiquidation, ready.book.lines], [200000, []]);
   assert.equal(ready.sources.optionChains, '2026-12-10T18:54:30Z');
   const down = await createOptionsBoardLoader({ ...loaders, loadEtfPro: async () => new Map(), loadPortfolio: async () => ({ empty: true }),
+    loadEarnings: async () => ({ HYG: { next: { status: 'unavailable', value: null, reason: 'piece-unavailable' } } }),
     loadOptionChains: async () => ({ ok: false, status: 'disconnected', message: 'IB Gateway is not connected', rows: [] }) })({ now });
-  assert.equal(down.sourceStatus.optionChains, 'failed');
+  assert.deepEqual([down.sourceStatus.optionChains, down.sourceStatus.earnings], ['failed', 'failed']);
   assert.equal(down.optionsReason, 'IB Gateway is not connected');
   assert.equal(down.example, null);
   assert.deepEqual([down.sourceStatus.etfPro, down.sourceStatus.optionPositions, down.book], ['failed', 'failed', null]);
@@ -340,4 +342,19 @@ test('each expiry carries its skew and put spread; a sidecar without the outer s
   const short = rowOf(buildOptionsBoard(plain), 'TLT').option.terms.find((term) => term.id === 'short');
   assert.equal(short.skew.points, 2);
   assert.equal(short.putSpread.cost, Number((short.put.ask - 0.2).toFixed(4)));
+});
+
+test('a stock carries its next earnings date; a fund has none, and a missing date keeps its reason', () => {
+  const given = inputs();
+  for (const symbol of ['NVDA', 'JPM', 'KO', 'PEP']) given.riskRanges.ranges[symbol] = { lrr: 75, hrr: 77, trend: 'BULLISH', date: '2026-12-10' };
+  const next = (value, reason = null) => ({ next: { status: value ? 'available' : 'unavailable', value, reason, source: 'Yahoo Finance', asOf: '2026-12-10T18:50:00Z' } });
+  const report = { date: '2027-02-24', endDate: null, session: 'after-close', estimated: true };
+  const board = buildOptionsBoard({ ...given, earnings: { NVDA: next(report), JPM: next({ ...report, date: '2026-12-09' }), KO: next(null, 'no-date-published'), HYG: next(null, 'not-a-stock') } });
+  assert.deepEqual(rowOf(board, 'NVDA').earnings, { ...report, source: 'Yahoo Finance', asOf: '2026-12-10T18:50:00Z' });
+  assert.equal(rowOf(board, 'HYG').earnings, null);
+  // A report already out is not the next one.
+  for (const symbol of ['JPM', 'KO']) assert.deepEqual(rowOf(board, symbol).earnings, { date: null, reason: 'Yahoo Finance lists no next earnings date' });
+  // Not read: a name in Stocks says so; a fund elsewhere is not accused of missing one.
+  assert.deepEqual(rowOf(board, 'PEP').earnings, { date: null, reason: 'Earnings date unavailable' });
+  assert.equal(rowOf(board, 'TLT').earnings, null);
 });

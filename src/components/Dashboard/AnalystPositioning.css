@@ -1,0 +1,85 @@
+/* Positioning (The Analyst): every holding against the products backing it. The Brief's sheet and header; light mode only. */
+.positioning .market-brief__scroll { padding-bottom: 40px; }
+.positioning__tabs { display: flex; gap: 14px; margin-left: 12px; }
+.positioning button.positioning__tab { padding: 2px 0; color: var(--brief-muted); border-bottom: 1px solid transparent; }
+.positioning button.positioning__tab[aria-selected="true"] { color: var(--brief-blue); border-bottom-color: var(--brief-blue); }
+.positioning__head { display: flex; align-items: center; gap: 8px; height: 32px; }
+.positioning__head p { flex: 1; margin: 0; }
+.positioning__head b { font-weight: 600; }
+/* The Tree window's strip, on this sheet's type. */
+.positioning__exposure { --tree-ink: #2e3640; --tree-muted: #586573; --tree-rule: var(--brief-line); --tree-long: var(--dashboard-positive, #059669); --tree-short: var(--dashboard-negative, #dc2626);
+  margin: 0 0 8px; border-top: 1px solid var(--brief-line); }
+.positioning__exposure .exposure-tree__strip { padding: 4px 0; }
+.positioning table { table-layout: auto; }
+.positioning :is(th, td) { padding: 3px 8px; text-align: center; vertical-align: middle; border: 1px solid var(--brief-line); }
+.positioning th { font-weight: 400; color: var(--brief-muted); background: var(--brief-head); }
+.positioning td:first-child, .positioning th:first-child { text-align: left; }
+.positioning td.positioning__calls { text-align: left; }
+.positioning button.positioning__sort { color: inherit; }
+.positioning button.positioning__sort[aria-pressed="true"] { color: var(--brief-blue); }
+.positioning .is-new, .positioning .is-add { color: var(--brief-blue); }
+.positioning .is-off, .positioning .is-act { color: var(--brief-down); }
+.positioning .is-long { color: var(--brief-up); }
+.positioning .is-short { color: var(--brief-down); }
+.positioning .is-muted { color: var(--brief-muted); }
+.positioning__call { white-space: nowrap; }
+.positioning__call + .positioning__call::before { content: ' / '; color: var(--brief-muted); }
+.positioning h3 { margin: 14px 0 4px; color: var(--brief-blue); font-size: 12px; font-weight: 400; }
+.positioning h3 small { margin-left: 8px; color: var(--brief-muted); font-size: 10px; }
+.positioning__notes { margin: 0 0 8px; padding: 0; list-style: none; color: var(--brief-muted); }
+.positioning__empty { padding: 24px 0; text-align: center; color: var(--brief-muted); }
+
+/* The Sheet (2027-01-01): contents rail, one table per asset class, and the selected holding opened on the right. */
+.positioning__body { display: flex; flex: 1; min-height: 0; }
+.positioning__body > .market-brief__scroll { padding-bottom: 50vh; overflow-x: auto; }
+.positioning .market-brief__module > header .market-brief__stamp { font-size: 10px; }
+.positioning__tiles { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); margin: 0 0 8px; border: 1px solid var(--brief-line); border-right: 0; }
+.positioning__tiles div { padding: 5px 8px; border-right: 1px solid var(--brief-line); }
+.positioning__tiles dt { overflow: hidden; color: var(--brief-muted); text-overflow: ellipsis; white-space: nowrap; }
+.positioning__tiles dd { margin: 0; font-size: 15px; font-weight: 600; }
+.positioning__tiles dd.is-red { color: var(--brief-down); }
+.positioning__tiles dd.is-blue { color: var(--brief-blue); }
+.positioning table.positioning__sheet { min-width: 880px; table-layout: fixed; }
+.positioning .positioning__sheet :is(th, td) { padding: 3px 5px; }
+.positioning table.positioning__queue { width: auto; min-width: 60%; }
+.positioning td.positioning__why { text-align: left; color: var(--brief-muted); }
+.positioning :is(.positioning__sheet, .positioning__queue) tbody tr { cursor: pointer; }
+.positioning :is(.positioning__sheet, .positioning__queue) tbody tr:hover td { background: #f6f8fb; }
+/* The row is the notification: blue acts on size, red sells or reduces. */
+.positioning tr.is-blue td { background: #edf4ff; }
+.positioning tr.is-blue td:first-child { box-shadow: inset 3px 0 0 var(--brief-blue); }
+.positioning tr.is-red td { background: #fdf0ef; }
+.positioning tr.is-red td:first-child { box-shadow: inset 3px 0 0 var(--brief-down); }
+.positioning tr.is-selected td { border-top-color: var(--brief-ink); border-bottom-color: var(--brief-ink); }
+.positioning td.positioning__action { font-weight: 600; white-space: nowrap; }
+.positioning td.positioning__action.is-blue { color: var(--brief-blue); }
+.positioning td.positioning__action.is-red { color: var(--brief-down); }
+.positioning button.positioning__open { padding: 0; font-weight: 600; }
+.positioning button.positioning__open:hover { color: var(--brief-blue); }
+.positioning__chip { display: inline-block; margin-right: 3px; padding: 0 4px; border: 1px solid var(--brief-line); background: #fff; font-size: 9.5px; line-height: 13px; }
+.positioning__chip.is-new { color: var(--brief-blue); border-color: var(--brief-blue); }
+.positioning__chip.is-against { color: var(--brief-down); border-color: var(--brief-down); }
+.positioning__chip.is-gone { color: var(--brief-down); border-color: var(--brief-down); text-decoration: line-through; }
+.positioning__band { position: relative; display: block; height: 10px; background: #f1f3f5; }
+.positioning__band span { position: absolute; top: 0; bottom: 0; background: #cfd8e3; }
+.positioning__band b { position: absolute; top: -1px; width: 3px; height: 12px; margin-left: -1.5px; background: var(--brief-ink); }
+.positioning__band b.is-outside { background: var(--brief-blue); }
+.positioning__quiet { margin: 4px 0; color: var(--brief-muted); }
+.positioning__detail { box-sizing: border-box; flex: none; width: 320px; padding: 0 12px 24px; overflow-y: auto; border-left: 1px solid var(--brief-line); background: #fff; }
+.positioning__detail > header { position: sticky; z-index: 2; top: 0; display: flex; height: 38px; align-items: center; gap: 8px; background: #fff; }
+.positioning__detail h2 { margin: 0; color: var(--brief-blue); font-size: 14px; font-weight: 400; }
+.positioning__detail > header button { margin-left: auto; padding: 3px; color: var(--brief-muted); border: 1px solid var(--brief-line); }
+.positioning__name { margin: 0 0 8px; color: var(--brief-muted); }
+.positioning__verdict { margin: 0 0 8px; padding: 5px 8px; border-left: 3px solid var(--brief-blue); background: #edf4ff; }
+.positioning__verdict.is-red { border-left-color: var(--brief-down); background: #fdf0ef; }
+.positioning__verdict b { display: block; color: var(--brief-blue); font-weight: 600; }
+.positioning__verdict.is-red b { color: var(--brief-down); }
+.positioning__figures { display: grid; grid-template-columns: 1fr 1fr; margin: 0 0 4px; border: 1px solid var(--brief-line); border-bottom: 0; }
+.positioning__figures div { display: flex; justify-content: space-between; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--brief-line); }
+.positioning__figures div:nth-child(odd) { border-right: 1px solid var(--brief-line); }
+.positioning__figures dt { color: var(--brief-muted); }
+.positioning__figures dd { margin: 0; }
+.positioning__detail td { white-space: normal; }
+.positioning__detail .security-range-chart { --analyst-ink: var(--brief-ink); --analyst-border: var(--brief-line); }
+.positioning__body.has-detail .positioning__extra { display: none; }
+.positioning__body.has-detail table.positioning__sheet { min-width: 700px; }

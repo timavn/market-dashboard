@@ -214,7 +214,9 @@ export const analystWorkspaceApi = {
   async request(path, body, method = body === undefined ? 'GET' : 'POST') {
     // Saved-review lookup and durable acceptance can queue behind research
     // indexing. Give starts their own budget; never resend a timed-out POST.
-    const timeoutMs = method === 'POST' && path.startsWith('/daily/') ? 45_000
+    // Positioning reads every holding from the Gateway first: about 20 seconds when nothing is kept.
+    const timeoutMs = method === 'GET' && path.startsWith('/positioning') && !path.startsWith('/positioning/') ? 60_000
+      : method === 'POST' && path.startsWith('/daily/') ? 45_000
       : method === 'GET' && (/^\/conversations\/[^/]+\/sources$/.test(path) || path.startsWith('/requests/')) ? 3_000 : 15_000;
     return readJson(await timedFetch(`${backendBase()}/api/analyst${path}`, {
       method, cache: 'no-store',

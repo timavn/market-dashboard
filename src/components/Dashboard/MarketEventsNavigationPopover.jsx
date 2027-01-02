@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom';
 import './MarketEventsNavigationPopover.css';
 
-export default function MarketEventsNavigationPopover({ detail, closure = false, briefingOpen, onOpen, children }) {
+// `placement`: the dock opened it upward; the strip under the clocks opens it downward. `triggerClassName` and `label`
+// let the strip's card heading be the button.
+export default function MarketEventsNavigationPopover({ detail, closure = false, briefingOpen, onOpen, children, placement = 'above', triggerClassName = 'dashboard-top-navigation__item', label = 'Market Events' }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({});
   const triggerRef = useRef(null);
@@ -15,13 +17,24 @@ export default function MarketEventsNavigationPopover({ detail, closure = false,
     const dock = triggerRef.current.closest('nav')?.getBoundingClientRect();
     const anchorTop = dock?.height > 0 ? Math.min(rect.top, dock.top) : rect.top;
     const width = Math.min(620, window.innerWidth - 16);
+    if (placement === 'below') {
+      // Centred under the card, kept on screen, down to just above the dock.
+      const floor = document.querySelector('.dashboard-bottom-navigation')?.getBoundingClientRect().top || window.innerHeight;
+      setPosition({
+        top: rect.bottom + 4,
+        left: Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 8),
+        width,
+        maxHeight: Math.max(0, floor - rect.bottom - 12),
+      });
+      return;
+    }
     setPosition({
       bottom: window.innerHeight - anchorTop + 7,
       left: Math.max(8, (window.innerWidth - width) / 2),
       width,
       maxHeight: Math.max(0, anchorTop - 15),
     });
-  }, []);
+  }, [placement]);
 
   const close = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -63,14 +76,14 @@ export default function MarketEventsNavigationPopover({ detail, closure = false,
 
   return <>
     <button ref={triggerRef} type="button"
-      className={`dashboard-top-navigation__item market-events-navigation-trigger${open ? ' is-active' : ''}${closure ? ' has-closure' : ''}`}
+      className={`${triggerClassName} market-events-navigation-trigger${open ? ' is-active' : ''}${closure ? ' has-closure' : ''}`}
       aria-label="Market Events" aria-haspopup="dialog"
       aria-expanded={open} aria-controls={open ? panelId : undefined} title={detail}
       onClick={() => {
         if (open) close(true);
         else { onOpen?.(); updatePosition(); setOpen(true); }
       }}>
-      <span>Market Events</span>
+      <span>{label}</span>
     </button>
     {open && createPortal(
       <div ref={panelRef} id={panelId} className="market-events-navigation-popover" style={position}

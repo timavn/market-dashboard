@@ -3484,11 +3484,11 @@ class PortfolioAuditSources:
     roth_book: Optional[Callable[[], Awaitable[Any]]] = None
 
 
-async def _read_security_records(symbols: list[str]) -> dict[str, Any]:
+async def _read_security_records(symbols: list[str], fields: str = "identity,classification,stance,risk,activity") -> dict[str, Any]:
     """Labels, measured risk and standing product calls from the central security record."""
     batches = [symbols[offset:offset + 50] for offset in range(0, len(symbols), 50)]
     payloads = await asyncio.gather(*(_read_api_json(
-        "/api/security-universe", {"symbols": ",".join(batch), "fields": "identity,classification,stance,risk,activity"},
+        "/api/security-universe", {"symbols": ",".join(batch), "fields": fields},
         timeout=45) for batch in batches))
     rows: dict[str, Any] = {}
     for payload in payloads:
@@ -3639,6 +3639,76 @@ async def _capture_portfolio_audit_v2(context, sources, tasks) -> dict[str, Any]
     outcome = "ready" if not sheet["notes"] else "partial"
     return {"outcome": outcome, "citations": [],
             "sections": [{"id": "portfolio-audit", "title": "Portfolio Audit", "status": outcome, "sheet": sheet}]}
+
+
+class _SheetStore:
+    """The little of the review store a capture needs when it saves nothing: the Positioning sheet is read, not run."""
+
+    def __init__(self, seconds: float) -> None:
+        self._run = {"state": "running",
+                     "deadlineAt": (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()}
+
+    def get_status(self, _run_id: str) -> dict[str, Any]:
+        return self._run
+
+    get_source_metadata = get_status
+
+    def portfolio_close_comparison(self, *args: Any, **kwargs: Any) -> Any:
+        return review_run_v2_store.portfolio_close_comparison(*args, **kwargs)
+
+
+class _SheetContext:
+    """A capture context with no run behind it: no checkpoints, no Sources rows, no saved chat."""
+
+    run_id = "positioning-sheet"
+    review_kind = "portfolio-audit"
+    conversation_id = None
+
+    def __init__(self, seconds: float = 120) -> None:
+        self.store = _SheetStore(seconds)
+
+    async def checkpoint(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {}
+
+
+def _direct_risk_range(record: Any) -> Optional[dict[str, Any]]:
+    """The security's own published Risk Range, as the dashboard reads it: a proxy's range is another instrument's."""
+    field = ((record or {}).get("research") or {}).get("riskRange") if isinstance(record, dict) else None
+    value = (field or {}).get("value") if isinstance(field, dict) else None
+    if not isinstance(value, dict) or field.get("status") != "available" or field.get("match") != "direct":
+        return None
+    low, high = value.get("lrr"), value.get("hrr")
+    if not all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in (low, high)) or not 0 < low < high:
+        return None
+    return {"low": low, "high": high, "asOf": field.get("asOf"), "cadence": field.get("cadence") or "daily"}
+
+
+async def read_positioning_sheet(sources: Optional[PortfolioAuditSources] = None) -> dict[str, Any]:
+    """The Portfolio Audit's sheet for the Positioning view, with each holding's own Risk Range.
+
+    The same capture as the audit, so one set of backing rules serves both. ``rangesRead`` says whether the
+    central security record answered: without it no holding's range coverage is known.
+    """
+    import dataclasses
+
+    base = sources or _default_portfolio_audit_sources()
+    seen: dict[str, Any] = {}
+
+    async def records(symbols: list[str]) -> dict[str, Any]:
+        payload = await _read_security_records(symbols, "identity,classification,stance,risk,activity,research")
+        seen.update(payload.get("rows") or {})
+        seen["\u0000read"] = True
+        return payload
+
+    if base.security_records is _read_security_records:
+        base = dataclasses.replace(base, security_records=records)
+    async with AcquisitionTasks() as tasks:
+        captured = await _capture_portfolio_audit_v2(_SheetContext(), base, tasks)
+    sheet = captured["sections"][0]["sheet"]
+    sheet["rangesRead"] = bool(seen.pop("\u0000read", False))
+    for row in sheet["rows"]:
+        row["riskRange"] = _direct_risk_range(seen.get(row["ticker"])) if sheet["rangesRead"] else None
+    return sheet
 
 
 def _balance_dependency_exceptions(
@@ -4939,6 +5009,45 @@ async def prediction_research_route(request: Request) -> JSONResponse:
     from prediction_setup_board import research_by_section
     return JSONResponse({"ok": True, "marketDate": date, "sections": research_by_section(board)},
                         headers={"Cache-Control": "no-store"})
+
+
+POSITIONING_KEEP_SECONDS = 60
+_positioning_kept: dict[str, Any] = {"at": 0.0, "sheet": None}
+_positioning_lock = asyncio.Lock()
+
+
+@mcp.custom_route("/internal/positioning", methods=["GET"])
+async def positioning_route(request: Request) -> JSONResponse:
+    """Every holding against the products backing it, for the Positioning view. Starts no review and saves no chat."""
+    async with _positioning_lock:
+        fresh = request.query_params.get("refresh") == "1"
+        if fresh or _positioning_kept["sheet"] is None or time.monotonic() - _positioning_kept["at"] > POSITIONING_KEEP_SECONDS:
+            try:
+                sheet = await read_positioning_sheet()
+            except ReviewRunError as exc:
+                # The capture words its refusals for the audit; this view is Positioning.
+                return JSONResponse({"ok": False, "code": exc.code, "error": str(exc).replace("Portfolio Audit", "Positioning")}, status_code=exc.status_code)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                return JSONResponse({"ok": False, "code": "POSITIONING_TIMEOUT", "error": "Positioning took too long to read."}, status_code=503)
+            except Exception as exc:
+                LOGGER.warning("Positioning sheet unavailable (%s)", type(exc).__name__)
+                return JSONResponse({"ok": False, "code": "POSITIONING_UNAVAILABLE", "error": "Positioning is unavailable."}, status_code=503)
+            _positioning_kept.update(at=time.monotonic(), sheet=sheet)
+        return JSONResponse({"ok": True, "sheet": _positioning_kept["sheet"]}, headers={"Cache-Control": "no-store"})
+
+
+@mcp.custom_route("/internal/earnings-dates", methods=["GET"])
+async def earnings_dates_route(request: Request) -> JSONResponse:
+    """Next earnings dates for the dashboard's security record."""
+    from earnings_dates import read_earnings_dates, requested_symbols
+    symbols = requested_symbols(request.query_params.get("symbols"))
+    if not symbols:
+        return JSONResponse({"ok": False, "code": "INVALID_SYMBOLS", "error": "symbols must be 1 to 50 tickers"}, status_code=400)
+    try:
+        return JSONResponse(await read_earnings_dates(symbols), headers={"Cache-Control": "no-store"})
+    except Exception as exc:
+        LOGGER.warning("Earnings dates unavailable (%s)", type(exc).__name__)
+        return JSONResponse({"ok": False, "code": "EARNINGS_DATES_UNAVAILABLE", "error": "Earnings dates are unavailable."}, status_code=503)
 
 
 @mcp.custom_route("/internal/reviews", methods=["GET"])

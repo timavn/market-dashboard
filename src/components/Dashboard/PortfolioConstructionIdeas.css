@@ -1869,6 +1869,17 @@
   -webkit-line-clamp: 2;
 }
 
+.pcv2-earnings {
+  line-height: 8px;
+}
+
+.pcv2-earnings small {
+  display: block;
+  color: var(--dashboard-muted-text, #667085);
+  font-size: 7px;
+  line-height: 7px;
+}
+
 .pcv2-ledger-size-reference button {
   width: 100%;
   height: 100%;

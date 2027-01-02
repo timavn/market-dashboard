@@ -4,7 +4,6 @@ import { analystWorkspaceApi } from '../../services/analyst/analystClient';
 import useDockNotification from '../../hooks/useDockNotification';
 import { synchronizeProcessDrafts } from '../../utils/processDocumentDrafts';
 import { isActionRequired } from '../../utils/analystInboxAlerts.cjs';
-import MarketEventsQuickReference from './MarketEventsQuickReference';
 import './DashboardTopNavigation.css';
 
 const PORTFOLIO_ITEM_IDS = new Set(['portfolio', 'exposureLab', 'balance']);
@@ -43,7 +42,8 @@ const DashboardTopNavigation = ({
   const navigationItems = Array.isArray(items) ? items.filter(Boolean) : [];
   const activeIds = new Set(Array.isArray(activeItemIds) ? activeItemIds : activeItemId ? [activeItemId] : []);
   const marketItems = navigationItems.filter((item) => item.group === 'markets');
-  const primaryItems = navigationItems.filter((item) => !['utility', 'markets'].includes(item.group) && !item.menu);
+  const workflowItems = navigationItems.filter((item) => item.group === 'workflow');
+  const primaryItems = navigationItems.filter((item) => !['utility', 'markets', 'workflow'].includes(item.group) && !item.menu);
   const utilityItems = navigationItems.filter((item) => item.group === 'utility')
     .sort((left, right) => Number(right.id === 'analyst') - Number(left.id === 'analyst'));
   const researchItems = primaryItems.filter((item) => !PORTFOLIO_ITEM_IDS.has(item.id));
@@ -309,10 +309,11 @@ const DashboardTopNavigation = ({
     <>
       <nav className="dashboard-top-navigation dashboard-bottom-navigation" aria-label="Workspace navigation" data-testid="dashboard-top-navigation">
         <div className="dashboard-top-navigation__links" data-navigation-group="primary">
+          {/* The morning path in order: Brief, Portfolio, Performance. */}
+          {workflowItems.map((item) => renderItem(item))}
           {renderMenuTrigger('portfolio')}
           {renderMenuTrigger('performance')}
           {renderMenuTrigger('records-research')}
-          <MarketEventsQuickReference compact />
           {marketItems.map((item) => renderItem(item))}
         </div>
         {/* Playbook closes the dock, after The Analyst and Systems. */}

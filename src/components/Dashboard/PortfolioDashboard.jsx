@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   FileText,
-  Monitor,
   MessageSquare,
   PieChart,
   Share2,
@@ -39,10 +38,8 @@ import { warmDashboardResource } from '../../utils/dashboardResourceWarmup';
 import DashboardBalancePanel from './workspace/DashboardBalancePanel';
 import DashboardBookReader from './workspace/DashboardBookReader';
 import DashboardPerformancePanel from './workspace/DashboardPerformancePanel';
-import DashboardPortfolioPanel from './workspace/DashboardPortfolioPanel';
+import DashboardSheetPanel from './workspace/DashboardSheetPanel';
 import DashboardRecordsPanel from './workspace/DashboardRecordsPanel';
-import DashboardFuturesPanel from './workspace/DashboardFuturesPanel';
-import DashboardTreePanel from './workspace/DashboardTreePanel';
 import DashboardExposurePanel from './workspace/DashboardExposurePanel';
 import DashboardAnalystPanel from './workspace/DashboardAnalystPanel';
 import DashboardSignalStrengthPanel from './workspace/DashboardSignalStrengthPanel';
@@ -63,9 +60,9 @@ const loadSystemReadinessModule = () => import('./SystemReadinessPanel');
 const loadWorkflowStatusModule = () => import('./WorkflowStatus');
 const loadPerformanceTrackingModule = () => import('./PerformanceTracking');
 const loadPerformanceRecordsModule = () => import('./PerformanceRecords');
-const loadFuturesSheetModule = () => import('./FuturesSheet');
-const loadExposureTreeModule = () => import('./ExposureTree');
-const loadPortfolioBreakdownModule = () => import('./PortfolioBreakdown');
+// The dock's Portfolio is the Positioning sheet (user-specified 2027-01-01); the older breakdown keeps its file, unmounted.
+const loadPortfolioSheetModule = () => import('./AnalystPositioning');
+const loadBriefModule = () => import('./AnalystMarketBrief');
 const loadExposureLabModule = () => import('./PcaRiskWorkspace');
 const loadSignalStrengthModule = () => import('./SignalStrengthPanel');
 const loadEtfProModule = () => import('./EtfProPanel');
@@ -80,9 +77,8 @@ const SystemReadinessPanel = lazy(loadSystemReadinessModule);
 const WorkflowStatus = lazy(loadWorkflowStatusModule);
 const PerformanceTracking = lazy(loadPerformanceTrackingModule);
 const PerformanceRecords = lazy(loadPerformanceRecordsModule);
-const FuturesSheet = lazy(loadFuturesSheetModule);
-const ExposureTree = lazy(loadExposureTreeModule);
-const PortfolioBreakdown = lazy(loadPortfolioBreakdownModule);
+const PortfolioSheet = lazy(loadPortfolioSheetModule);
+const MarketBrief = lazy(loadBriefModule);
 const PcaRiskWorkspace = lazy(loadExposureLabModule);
 const SignalStrengthPanel = lazy(loadSignalStrengthModule);
 const EtfProPanel = lazy(loadEtfProModule);
@@ -96,9 +92,8 @@ const DASHBOARD_LAZY_WARMUPS = Object.freeze([
   Object.freeze({ key: 'chunk:system-readiness', run: loadSystemReadinessModule }),
   Object.freeze({ key: 'chunk:workflow', run: loadWorkflowStatusModule }),
   Object.freeze({ key: 'chunk:performance', run: loadPerformanceTrackingModule }),
-  Object.freeze({ key: 'chunk:portfolio', run: loadPortfolioBreakdownModule }),
-  Object.freeze({ key: 'chunk:futures', run: loadFuturesSheetModule }),
-  Object.freeze({ key: 'chunk:tree', run: loadExposureTreeModule }),
+  Object.freeze({ key: 'chunk:portfolio', run: loadPortfolioSheetModule }),
+  Object.freeze({ key: 'chunk:brief', run: loadBriefModule }),
   Object.freeze({ key: 'chunk:exposure-lab', run: loadExposureLabModule }),
   Object.freeze({ key: 'chunk:signal-strength', run: loadSignalStrengthModule }),
   Object.freeze({ key: 'chunk:etf-pro', run: loadEtfProModule }),
@@ -118,6 +113,7 @@ const PANEL_WARMUP_TASK_KEYS = Object.freeze({
   analytics: Object.freeze(['chunk:workflow']),
   performance: Object.freeze(['chunk:performance']),
   portfolio: Object.freeze(['chunk:portfolio']),
+  brief: Object.freeze(['chunk:brief']),
   futures: Object.freeze(['chunk:futures']),
   tree: Object.freeze(['chunk:tree']),
   exposureLab: Object.freeze(['chunk:exposure-lab']),
@@ -262,6 +258,7 @@ const PortfolioDashboard = ({
   } = useDashboardPanelResize({
     analyst: { analystPanelWidth, analystPanelPosition, analystPanelResizeEdge, setAnalystPanelWidth },
   });
+  const [showBrief, setShowBrief] = useState(false);
   const [showBookMenu, setShowBookMenu] = useState(false);
   const [showBookModal, setShowBookModal] = useState(false);
   const [selectedBookContent, setSelectedBookContent] = useState(null);
@@ -440,6 +437,18 @@ const PortfolioDashboard = ({
     setRecordsView(view);
     bringSidebarPanelToFront('records');
   }, [bringSidebarPanelToFront, recordsView, removeSidebarPanelFromStack, setRecordsView, setShowPortfolioBalance]);
+  // A window saved open before its dock button was removed would have nothing to close it: shut it on load.
+  useEffect(() => {
+    if (showFutures) setShowFutures(false);
+    if (showTree) setShowTree(false);
+    if (recordsView?.section === 'research') setRecordsView(null);
+  }, [showFutures, showTree, recordsView, setShowFutures, setShowTree, setRecordsView]);
+  // The Analyst's Scorecard button: the Performance window on its Journal, opened (never toggled shut), in front.
+  const openScorecard = useCallback(() => {
+    setShowPortfolioBalance(false);
+    setRecordsView({ section: 'performance', account: recordsView?.section === 'performance' && recordsView.account === 'roth' ? 'roth' : 'individual', tab: 'journal' });
+    bringSidebarPanelToFront('records');
+  }, [bringSidebarPanelToFront, recordsView, setRecordsView, setShowPortfolioBalance]);
 
 
 
@@ -458,6 +467,7 @@ const PortfolioDashboard = ({
       showSystemReadiness && 'system',
       showMorningTldr && 'tldr',
       showAnalyst && 'analyst',
+      showBrief && 'brief',
       showPortfolioBreakdown && 'portfolio',
       showExposureLab && 'exposureLab',
       showPortfolioBalance && 'balance',
@@ -473,6 +483,7 @@ const PortfolioDashboard = ({
     showAnalyst,
     showMorningTldr,
     showPortfolioBalance,
+    showBrief,
     showPortfolioBreakdown,
     showExposureLab,
     showFutures,
@@ -503,15 +514,6 @@ const PortfolioDashboard = ({
   ]);
 
   const navigationItems = useMemo(() => [
-    {
-      id: 'system',
-      group: 'utility',
-      icon: Monitor,
-      label: 'Systems',
-      description: 'Core system status and health',
-      title: 'Systems',
-      onSelect: () => toggleSidebarPanel('system', setShowSystemReadiness),
-    },
     ANALYST_NAVIGATION.showLegacyTldr
       ? {
           id: 'tldr',
@@ -614,13 +616,23 @@ const PortfolioDashboard = ({
       analystPanelPosition: selectedAnalystPanelPosition,
       onAnalystPanelPositionChange: setAnalystPanelDock,
     },
+    // The morning path leads the dock: Brief, Portfolio, Performance (user-specified 2027-01-01).
+    {
+      id: 'brief',
+      group: 'workflow',
+      icon: FileText,
+      label: 'Brief',
+      description: 'The morning read across every product',
+      title: 'The Brief',
+      onSelect: () => toggleSidebarPanel('brief', setShowBrief),
+    },
     {
       id: 'portfolio',
       group: 'primary',
       icon: PieChart,
       label: 'Portfolio',
-      description: 'Track performance and exposure',
-      title: 'Portfolio Breakdown',
+      description: 'Every holding against its products, ranges and sizes',
+      title: 'Portfolio',
       onSelect: () => toggleSidebarPanel('portfolio', setShowPortfolioBreakdown),
     },
     ...[['individual', 'Individual'], ['roth', 'Roth IRA'], ['kalshi', 'Kalshi']].map(([account, label]) => ({
@@ -631,29 +643,9 @@ const PortfolioDashboard = ({
       title: `${label} performance`,
       onSelect: () => openRecords({ section: 'performance', account }),
     })),
-    {
-      id: 'research-kalshi',
-      group: 'records',
-      menu: 'records-research',
-      label: 'Kalshi',
-      title: 'Kalshi research',
-      onSelect: () => openRecords({ section: 'research', account: 'kalshi' }),
-    },
-    {
-      id: 'futures',
-      group: 'markets',
-      label: 'Futures',
-      title: 'Futures by asset class',
-      onSelect: () => toggleSidebarPanel('futures', setShowFutures),
-    },
-    {
-      id: 'tree',
-      group: 'markets',
-      label: 'Tree',
-      title: 'Exposure tree: where the book is long and short',
-      onSelect: () => toggleSidebarPanel('tree', setShowTree),
-    },
-  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowSystemReadiness, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown, setShowFutures, setShowTree]);
+    // The Research, Futures and Tree dock buttons were removed (user-specified 2027-01-01). The Tree now closes the
+    // Analyst's Brief; the Futures sheet and the Kalshi research study are kept in the code, with no button.
+  ].filter(Boolean), [openRecords, selectedAnalystPanelPosition, setAnalystPanelDock, toggleSidebarPanel, setShowMorningTldr, setShowAnalyst, isDashboardGuideOpen, isExposureGuideOpen, isProcessOpen, openProcess, onNavigateProcess, onCloseProcess, setShowPortfolioBreakdown]);
 
 
   const handleSystemReadinessStatus = useCallback((status) => {
@@ -961,6 +953,7 @@ const PortfolioDashboard = ({
   // the same front window the browser paints above the shared backdrop.
   const workspaceLayers = [
     ['performance', showPerformanceTracking, setShowPerformanceTracking],
+    ['brief', showBrief, setShowBrief],
     ['portfolio', showPortfolioBreakdown, setShowPortfolioBreakdown],
     ['records', Boolean(recordsView), () => setRecordsView(null)],
     ['futures', showFutures, setShowFutures],
@@ -1146,32 +1139,18 @@ const PortfolioDashboard = ({
         </Suspense>}
       </DashboardRecordsPanel>
 
-      <DashboardFuturesPanel showFutures={showFutures} getSidebarPanelZIndex={getSidebarPanelZIndex}>
-        <Suspense fallback={<LazyPanelFallback label="Loading futures..." />}>
-          <FuturesSheet />
-        </Suspense>
-      </DashboardFuturesPanel>
 
-      <DashboardTreePanel showTree={showTree} getSidebarPanelZIndex={getSidebarPanelZIndex}>
-        <Suspense fallback={<LazyPanelFallback label="Loading tree..." />}>
-          <ExposureTree portfolioData={portfolioData} isLoading={portfolioLoading} />
-        </Suspense>
-      </DashboardTreePanel>
-
-      {/* Portfolio Breakdown Panel */}
-      <DashboardPortfolioPanel
-        showPortfolioBreakdown={showPortfolioBreakdown}
-        getSidebarPanelZIndex={getSidebarPanelZIndex}
-      >
-        <Suspense fallback={<LazyPanelFallback label="Loading portfolio breakdown..." />}>
-                <PortfolioBreakdown
-                  portfolioData={portfolioData}
-                  isLoading={portfolioLoading}
-                  isRefreshing={portfolioRefreshing}
-                  onRefresh={handlePortfolioRefresh}
-                />
-              </Suspense>
-      </DashboardPortfolioPanel>
+      {/* The Brief and the Portfolio sheet, each in its own window; mounted on first open so a closed one fetches nothing. */}
+      <DashboardSheetPanel name="brief" label="The Brief" active={showBrief} getSidebarPanelZIndex={getSidebarPanelZIndex}>
+        {showBrief && <Suspense fallback={<LazyPanelFallback label="Loading the Brief..." />}>
+          <MarketBrief onClose={() => closeSidebarPanel('brief', setShowBrief)} portfolioData={portfolioData} />
+        </Suspense>}
+      </DashboardSheetPanel>
+      <DashboardSheetPanel name="portfolio" label="Portfolio" active={showPortfolioBreakdown} getSidebarPanelZIndex={getSidebarPanelZIndex}>
+        {showPortfolioBreakdown && <Suspense fallback={<LazyPanelFallback label="Loading portfolio..." />}>
+          <PortfolioSheet onClose={() => closeSidebarPanel('portfolio', setShowPortfolioBreakdown)} portfolioData={portfolioData} />
+        </Suspense>}
+      </DashboardSheetPanel>
 
       {/* Independent post-close portfolio risk, retaining the saved workspace identity. */}
       <DashboardExposurePanel
@@ -1217,7 +1196,7 @@ const PortfolioDashboard = ({
       >
         <Suspense fallback={<AnalystLoading />}>
               <AnalystPanel onClose={() => closeSidebarPanel('analyst', setShowAnalyst)} holdingsCount={portfolioData?.holdings?.length}
-                holdingsSides={holdingSides(portfolioData?.holdings)} />
+                holdingsSides={holdingSides(portfolioData?.holdings)} portfolioData={portfolioData} onOpenScorecard={openScorecard} />
             </Suspense>
       </DashboardAnalystPanel>
 

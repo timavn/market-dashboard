@@ -1,6 +1,7 @@
 import React from 'react';
 import AnalystOptionsBook from './AnalystOptionsBook';
 import AnalystPredictionRangeBar from './AnalystPredictionRangeBar';
+import { earningsWhen, reportsBeforeExpiry } from '../../utils/earningsDate';
 import './AnalystPredictionReport.css';
 import './AnalystOptionsReview.css';
 
@@ -220,9 +221,20 @@ function SideCells({ term, side }) {
     <td title={title}>{isNum(side?.breakEven) ? fixed(side.breakEven) : NA}</td></>;
 }
 
+/**
+ * The stock's next report, as a line in its own place among the expiries: every one below it is priced with the report
+ * inside. Funds have none, and reviews saved before 2027 never carried it.
+ */
+function EarningsLine({ earnings }) {
+  const title = earnings.date ? `${earnings.source || 'Yahoo Finance'}${earnings.asOf ? `, read ${when(earnings.asOf)} PT` : ''}. ${earnings.estimated ? 'Not confirmed by the company yet. ' : ''}Expiries below this line are priced with the report inside them` : earnings.reason;
+  return <tr className="is-subject"><td colSpan={7} title={title}>Earnings {earnings.date ? earningsWhen(earnings) : NA}</td></tr>;
+}
+
 function Contracts({ row }) {
   // After hours the quotes are the last session's closing ones; the headings say so.
   const closing = row.option.terms.some(term => [term.call, term.put].some(side => side?.dataType === 'closing'));
+  const { earnings } = row;
+  const reportsBefore = earnings ? row.option.terms.find(term => reportsBeforeExpiry(earnings, term.expiry)) : null;
   return <table className="analyst-options__table" aria-label={`${row.symbol} options`}>
     <colgroup>{[22.5, 12.5, 12, 11.5, 15, 11.5, 15].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
     <thead>
@@ -234,14 +246,14 @@ function Contracts({ row }) {
     <tbody>{row.option.terms.map((term) => {
       const horizon = `${term.label}${term.horizon ? ` (${term.horizon})` : ''}`;
       const iv = [term.call?.impliedVol, term.put?.impliedVol].find(isNum);
-      return <tr key={term.id}>
+      return <React.Fragment key={term.id}>{term === reportsBefore && <EarningsLine earnings={earnings} />}<tr>
         <td title={term.expiry ? `${horizon}${term.monthly ? ' · monthly expiry' : ''}` : `${horizon}: ${term.reason || 'no listed expiry'}`}>
           {term.expiry ? <>{day(term.expiry)} <span className="analyst-options__muted">{term.daysToExpiry}d</span></> : <span className="analyst-options__na">{term.label}</span>}</td>
         <td>{isNum(term.strike) ? Number(term.strike) : NA}</td>
         <td title={isNum(term.realizedVol) ? `Implied ${percent(iv)} against ${percent(term.realizedVol)} realized over the last ${term.realizedDays} trading days` : undefined}>{premium(term.premiumPct)}</td>
         <SideCells term={term} side={term.call} /><SideCells term={term} side={term.put} />
-      </tr>;
-    })}</tbody>
+      </tr></React.Fragment>;
+    })}{earnings && !reportsBefore && <EarningsLine earnings={earnings} />}</tbody>
   </table>;
 }
 

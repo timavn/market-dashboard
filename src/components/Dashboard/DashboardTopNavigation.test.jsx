@@ -6,9 +6,6 @@ import { analystWorkspaceApi } from '../../services/analyst/analystClient';
 
 jest.mock('../../services/analyst/analystClient', () => ({ analystWorkspaceApi: { request: jest.fn() } }));
 jest.mock('../../utils/processDocumentDrafts', () => ({ synchronizeProcessDrafts: jest.fn() }));
-jest.mock('./MarketEventsQuickReference', () => ({ __esModule: true, default: ({ compact }) => (
-  <button type="button" data-compact={compact}>Market Events</button>
-) }));
 
 const portfolioWindows = () => [
   { id: 'portfolio', label: 'Portfolio', group: 'primary', onSelect: jest.fn() },
@@ -51,13 +48,14 @@ test('preserves every destination in bottom dock groups', () => {
 
   const navigation = screen.getByRole('navigation', { name: 'Workspace navigation' });
   expect(within(navigation).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent))
-    .toEqual(['Portfolio', 'Market Events', 'The Analyst', 'Systems', 'Playbook']);
+    .toEqual(['Portfolio', 'The Analyst', 'Systems', 'Playbook']);
   expect(screen.queryByRole('button', { name: 'Market Dashboard' })).not.toBeInTheDocument();
   expect(within(navigation).queryByRole('button', { name: 'Dashboard', exact: true })).not.toBeInTheDocument();
   expect(within(navigation).queryByRole('button', { name: 'Prediction Markets' })).not.toBeInTheDocument();
   expect(within(navigation).queryByRole('button', { name: 'Perpetual Futures' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'X.com' })).not.toBeInTheDocument();
-  expect(within(navigation).getByRole('button', { name: 'Market Events' })).toHaveAttribute('data-compact', 'true');
+  // Market Events moved to the strip under the clocks (2027-01-01).
+  expect(within(navigation).queryByRole('button', { name: 'Market Events' })).not.toBeInTheDocument();
   for (const [id, label] of destinations) {
     const group = ['portfolio', 'exposureLab', 'balance'].includes(id) ? 'Portfolio' : 'Playbook';
     fireEvent.click(within(navigation).getByRole('button', { name: group, exact: true }));
@@ -105,12 +103,12 @@ test('keeps multiple panel states, focus refs, warm intent and system readiness 
   expect(onItemIntent).toHaveBeenCalledWith('exposureLab');
 });
 
-test('Futures opens directly from its own button, right after Market Events', () => {
+test('Futures opens directly from its own button', () => {
   const futures = { id: 'futures', label: 'Futures', group: 'markets', onSelect: jest.fn() };
   render(<DashboardTopNavigation activeItemIds={['futures']} items={[futures, { id: 'process', label: 'Process', group: 'primary', onSelect: jest.fn() },
     { id: 'dashboardGuide', label: 'Dashboard', group: 'primary', onSelect: jest.fn() }, { id: 'analyst', label: 'The Analyst', group: 'utility', onSelect: jest.fn() }]} />);
   expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent))
-    .toEqual(['Market Events', 'Futures', 'The Analyst', 'Playbook']);
+    .toEqual(['Futures', 'The Analyst', 'Playbook']);
   const button = screen.getByRole('button', { name: 'Futures' });
   expect(button).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(button);
@@ -122,7 +120,7 @@ test('Tree opens directly from its own button, after Futures', () => {
   const items = ['futures', 'tree'].map((id) => ({ id, label: id === 'tree' ? 'Tree' : 'Futures', group: 'markets', onSelect: jest.fn() }));
   render(<DashboardTopNavigation activeItemIds={['tree']} items={items} />);
   expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getAllByRole('button').map((button) => button.textContent))
-    .toEqual(['Market Events', 'Futures', 'Tree']);
+    .toEqual(['Futures', 'Tree']);
   fireEvent.click(screen.getByRole('button', { name: 'Tree' }));
   expect(items[1].onSelect).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
@@ -457,7 +455,7 @@ test('uses one labeled menu button per group without selecting or preloading def
   const { rerender } = render(<DashboardTopNavigation items={items} onItemIntent={onItemIntent} />);
   const navigation = screen.getByRole('navigation', { name: 'Workspace navigation' });
   const groups = ['Playbook', 'Portfolio'];
-  expect(within(navigation).getAllByRole('button')).toHaveLength(5);
+  expect(within(navigation).getAllByRole('button')).toHaveLength(4);
   expect(within(navigation).queryByRole('button', { name: / menu$/ })).not.toBeInTheDocument();
 
   for (const activeItemIds of [[], ['process', 'exposureLab']]) {
@@ -641,4 +639,19 @@ test('a hidden tab asks for nothing and catches up when shown; a failed draft up
     delete document.hidden;
     jest.useRealTimers();
   }
+});
+
+test('the dock reads Brief, Portfolio, Performance, then The Analyst and Playbook', () => {
+  const onSelect = jest.fn();
+  render(<DashboardTopNavigation items={[
+    { id: 'analyst', group: 'utility', label: 'The Analyst' },
+    { id: 'process', group: 'primary', label: 'Process' },
+    { id: 'portfolio', group: 'primary', label: 'Portfolio' },
+    { id: 'performance-individual', group: 'records', menu: 'performance', label: 'Individual' },
+    { id: 'brief', group: 'workflow', label: 'Brief', onSelect },
+  ]} activeItemIds={[]} />);
+  expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getAllByRole('button').map(button => button.textContent))
+    .toEqual(['Brief', 'Portfolio', 'Performance', 'The Analyst', 'Process']);
+  fireEvent.click(screen.getByRole('button', { name: 'Brief' }));
+  expect(onSelect).toHaveBeenCalledTimes(1);
 });

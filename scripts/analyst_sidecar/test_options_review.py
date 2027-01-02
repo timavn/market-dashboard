@@ -97,7 +97,7 @@ class OptionsReviewSourcesTests(unittest.TestCase):
 
     def test_running_review_shows_board_inputs_checking(self):
         items = self.project({}, {}, state="running")
-        self.assertEqual(len(items), 9)
+        self.assertEqual(len(items), 10)
         self.assertTrue(all(item["status"] == "checking" for item in items.values()))
 
 

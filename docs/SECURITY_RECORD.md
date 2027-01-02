@@ -3,7 +3,7 @@
 One per-ticker record in the Express server that every dashboard surface reads, so a ticker's name, research decisions, product calls, risk, sizing and recent activity are the same figure everywhere.
 
 ```
-GET /api/security-universe?symbols=DRAM,LULU(≤50)&fields=identity,research,stance,risk,activity
+GET /api/security-universe?symbols=DRAM,LULU(≤50)&fields=identity,research,stance,risk,activity,earnings
 ```
 
 Code: `src/services/securityUniverse/` (service, `pieceCache`, `fields`, `pieces/*`), route `src/routes/securityUniverse.cjs`, wiring in `server.js` next to the identity resolver.
@@ -18,6 +18,7 @@ Every leaf is a **Field**: `{ status, value, source, asOf, reason, …}`. A miss
 | `research` | `trade`, `trend`, `tail`, `riskRange`, `signalStrength`, `signalStrengthShorts`, `statedTrend`, `alphaCode`, `alphaCodeLines` | `loadCanonicalSecurityIntelligence` (security intelligence v2 decision descriptors, the shared research projection AGENTS.md requires). `trade` is the current publication, else the latest dated one (`retained: true`, `asOf` its date), the same Trade the Predictive Markets board shows; it is `partial` when the published-trade archive has not read every source within 15 min (`status().refreshedAt`). `statedTrend` and `alphaCode` are what the products' prose states for this exact instrument (see "Published statements"), beside the Risk Range `trend` that sizes positions. `alphaCodeLines` is where the price stands against this security's printed lines today, from the Analyst's Alpha Code watch (inferred, never a published signal). | 60s, failure 30s |
 | `stance` | `calls[]` | The stance book the Inbox attention scan last scored (`dailyWorkflow.scoredStanceBook()`), read with `stanceBook.securityCalls`. A book the scan could not read is `stance-book-unreadable`, never an empty list. | Every scan; unavailable when more than 5 min old |
 | `risk` | `instrumentType`, `referencePrice`, `atr14`, `atrPct`, `beta`, `sizing` | `buildSecurityRiskMetricsResponse({ sizingOnly })`, the same code as `/api/security-risk-metrics`, then `securitySizingReference`, the Positions table's own gate and Sizing v2.0 band. | Shared 1h bar cache |
+| `earnings` | `next` (`date`, `endDate` when Yahoo gives a window, `session`, `estimated`) | Yahoo's quote feed, read in one request per 50 tickers through the Analyst sidecar (`GET /internal/earnings-dates`, `scripts/analyst_sidecar/earnings_dates.py`), because Yahoo refuses the server's own plain requests. `estimated` is false only when Yahoo says the date is the company's. A past date is the last report and reads `no-date-published`; a fund reads `not-a-stock`. | 6h once answered; failed 5 min |
 | `activity` | `zScore20`, `realizedVol` (rv21/rv63/rv252, close-to-close), `horizons` (Inbox horizon table) | `horizonStats`, `calculatePriceZScore20` and `buildRealizedVolatilitySnapshot` on the same `sizing-2y` bars. | Shared 1h bar cache |
 
 ### One instrument per record
@@ -59,6 +60,7 @@ Every Hedgeye product's prose is read for the signals it states, not only the st
 |---|---|
 | Inbox stance cards | `analystAttention` loads `fields=identity` for held symbols (batches of 50, 8s timeout) and passes `context.securities` into `evaluateResearchAttention`. `presentation.stance.name` is `identity.displayName`. A Signal Strength roster name is used only while the record has no identity. Names are display-only and not part of `material`, so no alert re-opens. |
 | `/api/security-identities` | Projection of `identity`. Same rows, caps and 503 rules as before; adds `displayName`. Portfolio Brief and Daily Rollup names (via `usePortfolioSecurityNames`) now show `displayName`. |
+| Positions table (Earn. Date) and Options Review | `earnings.next`: the table through `useEarningsDates`, the board through `loadEarnings` in `server.js`. |
 | `/api/analyst/horizon-stats` | Projection of `activity.horizons`. Same shape and 25-symbol cap; symbols without verified history are omitted. |
 | Stance cards and the record | Both use `stanceBook.stanceCall` and the same roster-drop rule on the same scored book. The card shows the calls that bear on the side held; the record lists every product call. |
 

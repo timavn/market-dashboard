@@ -133,3 +133,12 @@ test('a new day starts clean, with nothing carried over or marked new', () => {
 test('level labels too close to share a row take the next one', () => {
   expect(stagger([{ at: 60 }, { at: 57 }, { at: 90 }], 9).map((item) => [item.at, item.row])).toEqual([[57, 0], [60, 1], [90, 0]]);
 });
+
+test('opened from the dock it closes its own window, with no way back to the Analyst', async () => {
+  const onClose = jest.fn();
+  render(<AnalystMarketBrief onClose={onClose} />);
+  await screen.findByText('Products today');
+  expect(screen.queryByRole('button', { name: 'Back to The Analyst' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close The Brief' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

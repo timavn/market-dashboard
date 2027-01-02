@@ -1427,6 +1427,13 @@ const loadOptionsReviewBoard = createOptionsBoardLoader({
   loadSecurityIntelligence: predictionBoardInputs.loadSecurityIntelligence,
   loadPublishedStatements: predictionBoardInputs.loadPublishedStatements,
   loadQuotes: predictionBoardInputs.loadQuotes,
+  // Next earnings dates from the security record, which is built later in this file.
+  loadEarnings: async (symbols) => {
+    const batches = Array.from({ length: Math.ceil(symbols.length / securityUniverse.MAX_SYMBOLS) },
+      (_, index) => symbols.slice(index * securityUniverse.MAX_SYMBOLS, (index + 1) * securityUniverse.MAX_SYMBOLS));
+    const records = await Promise.all(batches.map((batch) => securityUniverse.load(batch, { fields: ['earnings'] })));
+    return Object.fromEntries(records.flatMap(({ rows }) => Object.entries(rows).map(([symbol, row]) => [symbol, row.earnings])));
+  },
   loadEtfPro: () => loadEtfProReferenceRanges(),
   // The account's open options, for the review's side panels.
   loadPortfolio: () => portfolioDataProvider.getPortfolioSnapshot(process.env.IBKR_ACCOUNT_ID || undefined),
@@ -1767,6 +1774,23 @@ app.get('/api/account-performance/:account', async (req, res) => {
   } catch (error) {
     console.error('[account-performance]', error.message);
     res.status(503).json({ error: 'Performance unavailable' });
+  }
+});
+// The Performance window's Journal: Individual and Roth IRA trading exit by exit, from the Flex statements' executions.
+app.get('/api/account-performance/:account/journal', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const account = String(req.params.account || '');
+    if (!['individual', 'roth'].includes(account)) return res.status(404).json({ error: 'Unknown account' });
+    const day = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : null);
+    const primary = String(process.env.IBKR_FLEX_EXPECTED_ACCOUNT_ID || '').trim();
+    const others = getFlexConfig().expectedAccountIds.filter(accountId => accountId !== primary);
+    const accountId = account === 'individual' ? primary : others.length === 1 ? others[0] : null;
+    if (!accountId) return res.json({ account, available: false, reason: 'No IBKR statement for this account' });
+    res.json({ account, ...require('./src/services/tradeJournal.cjs').loadJournal(accountId, { dataDir: getFlexConfig().dataDir, from: day(req.query.from), to: day(req.query.to) }) });
+  } catch (error) {
+    console.error('[account-journal]', error.message);
+    res.status(503).json({ error: 'Journal unavailable' });
   }
 });
 // One of the Performance window's benchmarks (S&P 500, Nasdaq-100, gold, Bitcoin, …) from a date on.
@@ -2874,6 +2898,9 @@ const securityUniverse = createSecurityUniverseService({
     loadRiskMetrics: async symbols => (await buildSecurityRiskMetricsResponse({ symbols, sizingOnly: true })).payload,
     loadSizingHistory: symbol => fetchYahooSizingHistory(symbol),
     sizingReference: securitySizingReference,
+  }),
+  earnings: require('./src/services/securityUniverse/pieces/earnings.cjs').createEarningsPiece({
+    loadEarningsDates: require('./src/services/providers/earningsDates.cjs').createEarningsDatesLoader({ httpClient: axios }),
   }),
 });
 

@@ -901,7 +901,7 @@ test('uses broker NAV for the matrix and keeps the ledger directly below it', ()
   expect(screen.queryByLabelText('Hedgeye quad reference')).not.toBeInTheDocument();
   expect(panel.nextElementSibling).toBe(ledger);
   expect(ledger.querySelector('.pcv2-ledger-split').children).toHaveLength(2);
-  expect(within(getLedgerRowBySymbol('OIH')).getAllByRole('cell')).toHaveLength(11);
+  expect(within(getLedgerRowBySymbol('OIH')).getAllByRole('cell')).toHaveLength(12);
 });
 
 test('shows a dated closing-price valuation without enabling trade sizing from closing prices', () => {
@@ -1231,6 +1231,7 @@ test('fits every compact ledger column in both Longs and Shorts panes', async ()
     'Resize / Sh',
     'Price',
     'Range',
+    'Earn. / Date',
     'Day G/L / %',
     'Action',
   ];
@@ -1244,6 +1245,7 @@ test('fits every compact ledger column in both Longs and Shorts panes', async ()
     'Resize (Shares)',
     'Price',
     'Risk Range',
+    'Next earnings',
     'Day G/L (%)',
     'Action',
   ];
@@ -1267,9 +1269,9 @@ test('fits every compact ledger column in both Longs and Shorts panes', async ()
       expect(within(table).getByRole('columnheader', { name })).toBeInTheDocument();
     });
     expect(positionRow).toBeInTheDocument();
-    expect(within(positionRow).getAllByRole('cell')).toHaveLength(11);
+    expect(within(positionRow).getAllByRole('cell')).toHaveLength(12);
     expect(viewport).toHaveAttribute('data-layout', 'fit-columns');
-    expect(table).toHaveAttribute('data-column-count', '11');
+    expect(table).toHaveAttribute('data-column-count', '12');
   });
 });
 
@@ -1303,15 +1305,16 @@ test('batch-loads unique symbols and independently expands stable duplicate posi
   expect([...ledgerColumns].map((column) => column.style.width)).toEqual([
     '13%',
     '6%',
+    '7.5%',
+    '9.5%',
+    '7.5%',
     '8%',
-    '10%',
+    '6%',
     '9%',
-    '9%',
-    '7%',
-    '9%',
-    '14%',
-    '8%',
-    '7%',
+    '13.5%',
+    '6%',
+    '7.5%',
+    '6.5%',
   ]);
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh portfolio and research' }));

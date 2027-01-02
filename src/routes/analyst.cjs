@@ -917,6 +917,29 @@ function createAnalystRoutes({
     }
   });
 
+  // Positioning: every holding against the products backing it, what is new, what came off, and the rule's action.
+  // A view like the Brief: it starts no review and saves no chat.
+  router.get('/positioning', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const { loadPositioning } = require('../services/analyst/backingLedger.cjs');
+      return res.json(await loadPositioning({ request: sidecarRequest, refresh: req.query?.refresh === '1' }));
+    } catch (error) {
+      return res.status(error.statusCode || 503).json(error.payload || {
+        ok: false, code: error.code || 'POSITIONING_UNAVAILABLE', error: 'Positioning is unavailable.',
+      });
+    }
+  });
+  // Positioning's Opportunities tab: each security's implied volatility against its own past year.
+  router.get('/positioning/opportunities', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      return res.json(require('../services/analyst/optionOpportunities.cjs').loadOpportunities());
+    } catch {
+      return res.status(503).json({ ok: false, code: 'OPPORTUNITIES_UNAVAILABLE', error: 'Implied volatility history is unavailable.' });
+    }
+  });
+
   // An earlier market day's Predictive Markets research, per section, for the report's date picker.
   router.get('/prediction-research', async (req, res) => {
     const date = String(req.query?.date || '').trim();

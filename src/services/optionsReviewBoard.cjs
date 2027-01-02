@@ -1,6 +1,7 @@
 const UNIVERSE = require('../constants/optionsReviewUniverse.json');
 const { riskRangeReading, tickReading, tradeReading, volumeReading, emailPublishedAt } = require('./predictionSetupBoard.cjs');
 const { buildOptionsBook } = require('./optionsBook.cjs');
+const { earningsAnswered } = require('./securityUniverse/pieces/earnings.cjs');
 
 // Options Review board: one row per security Hedgeye publishes a range on that has listed options. The range and Trend
 // are the ones printed on that security itself (Risk Ranges, Crypto Quant or ETF Pro); Trade and Tick are read under its
@@ -258,6 +259,21 @@ function equalDollarExample(row, spec = UNIVERSE.example) {
     }) };
 }
 
+/**
+ * When the stock next reports, from the security record. Null for a fund, which reports nothing; a stock without a usable
+ * date keeps a null date and the reason, so it never reads as having no report ahead.
+ */
+function earningsReading(record, section, marketDate) {
+  const next = record?.next;
+  if (next?.reason === 'not-a-stock') return null;
+  if (next?.status === 'available' && (next.value.endDate || next.value.date) >= (marketDate || '')) {
+    return { ...next.value, source: next.source || null, asOf: next.asOf || null };
+  }
+  // An unread name is known to be a stock only by its section.
+  if (!earningsAnswered(record) || next.reason === 'provider-returned-no-quote') return section === 'stocks' ? { date: null, reason: 'Earnings date unavailable' } : null;
+  return { date: null, reason: 'Yahoo Finance lists no next earnings date' };
+}
+
 const ETF_PRO_SECTIONS = [[/currenc/i, 'currencies'], [/fixed income/i, 'fixed-income'], [/commodit/i, 'commodities'],
   [/crypto/i, 'crypto'], [/domestic equit/i, 'us-equities'], [/./, 'global-equities']];
 const etfProSection = (assetClass) => ETF_PRO_SECTIONS.find(([pattern]) => pattern.test(assetClass || 'Global Equities'))[1];
@@ -289,7 +305,7 @@ function rangedSecurities({ riskRanges, cryptoQuant, etfPro } = {}) {
 // The cheapest options against how much the name has been moving come first; a name with no reading comes last.
 const byPremium = (a, b) => (a.volatility?.premiumPct ?? Infinity) - (b.volatility?.premiumPct ?? Infinity) || a.symbol.localeCompare(b.symbol);
 
-function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, publishedStatements, chains, portfolio, volumeHistory, quotes, marketDate, asOf = new Date().toISOString() } = {}) {
+function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, publishedStatements, chains, portfolio, volumeHistory, quotes, earnings, marketDate, asOf = new Date().toISOString() } = {}) {
   const chainBySymbol = new Map((chains?.rows || []).map((row) => [row.symbol, row]));
   const noOptions = [];
   const rows = rangedSecurities({ riskRanges, cryptoQuant, etfPro }).map((item) => {
@@ -322,7 +338,8 @@ function buildOptionsBoard({ riskRanges, cryptoQuant, etfPro, hedgai, securityIn
         source: trade.source || null, ticker: trade.ticker || null, ...(trade.proxy ? { proxy: true } : {}) } : null,
       // What the published Trade means for the security itself.
       proxy: { trade: proxyDirection(trade?.direction, inverse) },
-      volatility: volatilityReading(chain?.volatility), volume: shareVolume(item.symbol, volumeHistory?.[item.symbol]), option: optionReading(chain) };
+      volatility: volatilityReading(chain?.volatility), volume: shareVolume(item.symbol, volumeHistory?.[item.symbol]),
+      earnings: earningsReading(earnings?.[item.symbol], item.section, marketDate), option: optionReading(chain) };
   }).filter(Boolean).sort(byPremium);
   const exampleRow = rows.find((row) => row.symbol === UNIVERSE.example?.symbol);
   return { version: 3, asOf, marketDate: marketDate || null, sections: UNIVERSE.sections, selection: UNIVERSE.option,
@@ -370,7 +387,7 @@ async function loadChains(loadOptionChains, symbols) {
 }
 
 function createOptionsBoardLoader({ loadRiskRanges, loadCryptoQuant, loadEtfPro, loadHedgai, loadSecurityIntelligence,
-  loadPublishedStatements, loadOptionChains, loadPortfolio, loadVolumeHistory, loadQuotes, marketDateFor }) {
+  loadPublishedStatements, loadOptionChains, loadPortfolio, loadVolumeHistory, loadQuotes, loadEarnings, marketDateFor }) {
   return async function loadOptionsBoard({ now = new Date() } = {}) {
     const marketDate = marketDateFor(now);
     const settle = (load) => Promise.resolve().then(load).then((value) => ({ value }), (error) => ({ error }));
@@ -389,7 +406,7 @@ function createOptionsBoardLoader({ loadRiskRanges, loadCryptoQuant, loadEtfPro,
     const published = { riskRanges: riskRanges.value, cryptoQuant: cryptoQuant.value, etfPro: etfPro.value };
     const securities = rangedSecurities(published).filter((item) => hasRangeToday(item, { ...published, marketDate }));
     const chainsRead = settle(() => loadChains(loadOptionChains, securities.map((item) => item.symbol)));
-    const [hedgai, securityIntelligence, publishedStatements, chains, optionPositions, volume, quotes] = await Promise.all([
+    const [hedgai, securityIntelligence, publishedStatements, chains, optionPositions, volume, quotes, earnings] = await Promise.all([
       settle(() => loadHedgai({ now })),
       settle(() => loadSecurityIntelligence({
         symbols: [...new Set([...tradeTickers(securities), ...securities.map((item) => item.symbol)])], now })),
@@ -402,14 +419,16 @@ function createOptionsBoardLoader({ loadRiskRanges, loadCryptoQuant, loadEtfPro,
         const priced = new Set(((await chainsRead).value?.rows || []).filter((row) => positive(row.underlying?.value) !== null).map((row) => row.symbol));
         return loadQuotes([...new Set(securities.flatMap((item) => [item.hedgeye.range?.priceSymbol, priced.has(item.symbol) ? null : item.symbol]).filter(Boolean))]);
       }, (value) => Object.keys(value || {}).length > 0),
+      settle(() => loadEarnings(securities.map((item) => item.symbol))),
     ]);
     const board = buildOptionsBoard({ riskRanges: riskRanges.value, cryptoQuant: cryptoQuant.value, etfPro: etfPro.value,
       hedgai: hedgai.value, securityIntelligence: securityIntelligence.value, publishedStatements: publishedStatements.value,
-      chains: chains.value, portfolio: optionPositions.value, volumeHistory: volume.value, quotes: quotes.value, marketDate, asOf: now.toISOString() });
+      chains: chains.value, portfolio: optionPositions.value, volumeHistory: volume.value, quotes: quotes.value, earnings: earnings.value, marketDate, asOf: now.toISOString() });
     const chainsReady = !chains.error && chains.value?.ok === true
       && board.rows.some((row) => row.option.terms.some((term) => term.status === 'ready'));
     board.sourceStatus = { ...Object.fromEntries(Object.entries({ riskRanges, cryptoQuant, etfPro, hedgai, securityIntelligence, optionPositions, volume, quotes })
-      .map(([key, result]) => [key, result.error ? 'failed' : 'ready'])), optionChains: chainsReady ? 'ready' : 'failed' };
+      .map(([key, result]) => [key, result.error ? 'failed' : 'ready'])), optionChains: chainsReady ? 'ready' : 'failed',
+      earnings: !earnings.error && securities.every((item) => earningsAnswered(earnings.value?.[item.symbol])) ? 'ready' : 'failed' };
     if (!chainsReady) board.optionsReason = chains.value?.message || chains.value?.status || 'IBKR option chains unavailable';
     return board;
   };

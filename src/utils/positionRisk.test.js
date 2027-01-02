@@ -54,4 +54,13 @@ describe('position risk', () => {
   test('no benchmark history means no reading', () => {
     expect(buildPositionRisk({ positions: [{ symbol: 'UP2', weightPct: 10 }], histories: { UP2: histories.UP2 } }).status).toBe('unavailable');
   });
+
+  test('each holding is correlated with the book and ranked against the others', () => {
+    const result = buildPositionRisk({ positions: [{ symbol: 'UP2', weightPct: 10 }, { symbol: 'HEDGE', weightPct: 5 }, { symbol: 'OWN', weightPct: 5 }, { symbol: 'NEW', weightPct: 1 }], histories });
+    expect(row(result, 'UP2').bookCorrelation).toBeGreaterThan(0.9);
+    expect(row(result, 'HEDGE').bookCorrelation).toBeLessThan(-0.9);
+    expect(row(result, 'UP2').peers.least[0]).toEqual({ symbol: 'HEDGE', correlation: -1 });
+    expect(row(result, 'UP2').peers.most.map(peer => peer.symbol)).toEqual(['OWN']);
+    expect(row(result, 'NEW')).toMatchObject({ bookCorrelation: null, peers: null });
+  });
 });

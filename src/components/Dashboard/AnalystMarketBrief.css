@@ -6,6 +6,13 @@
 .market-brief > .analyst-chat-header { position: relative; }
 .market-brief > .analyst-chat-header .analyst-chat-back { padding: 3px 6px 3px 2px; }
 .market-brief > .analyst-chat-header time { position: absolute; right: 16px; color: var(--brief-muted); }
+/* Opened from the dock, outside the Analyst, the sheet carries its own header and Close button. */
+.market-brief > .market-brief__bar { display: flex; flex: none; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px 8px 16px; background: #fff; border-bottom: 1px solid var(--brief-line); }
+.market-brief__title { font-size: 12px; font-weight: 600; }
+.market-brief > .market-brief__bar time { margin-left: auto; color: var(--brief-muted); }
+.market-brief > .market-brief__bar button.market-brief__close { display: inline-flex; padding: 3px; color: var(--brief-muted); }
+.market-brief > .market-brief__bar :not(time) + button.market-brief__close { margin-left: auto; }
+.market-brief > .market-brief__bar button.market-brief__close:hover { color: var(--brief-ink); }
 .market-brief__main { display: flex; flex: 1; min-height: 0; }
 .market-brief .is-up { color: var(--brief-up); }
 .market-brief .is-down { color: var(--brief-down); }

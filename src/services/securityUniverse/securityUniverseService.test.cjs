@@ -38,7 +38,8 @@ test('composes every piece per ticker; a failed piece is unavailable and never b
   assert.deepEqual(dram.instrument, { yahooSymbol: 'DRAM', listingSymbol: 'DRAM' });
   assert.equal(record.status, 'partial');
   assert.deepEqual([record.historicalOnly, record.executable, record.schemaVersion], [true, false, 1]);
-  assert.deepEqual(record.fields, ['identity', 'classification', 'research', 'stance', 'risk', 'activity']);
+  assert.deepEqual(record.fields, ['identity', 'classification', 'research', 'stance', 'risk', 'activity', 'earnings']);
+  assert.equal(dram.earnings.next.reason, 'piece-unavailable');
 });
 
 test('fields load only the pieces asked for, at most 50 tickers', async () => {
@@ -103,4 +104,23 @@ test('a partial identity is retried on the failure cadence, not kept for a day',
   clock += 2 * 60_000;
   assert.equal((await universe.identities(['XLE'])).get('XLE').name.value, 'The Energy Select Sector SPDR Fund');
   assert.equal(calls.length, 2);
+});
+
+test('an answered earnings read is kept six hours, "no earnings" included; a failed one is retried after five minutes', async () => {
+  let clock = Date.parse('2027-01-01T20:00:00Z');
+  let failing = true;
+  let reads = 0;
+  const universe = createSecurityUniverseService({ ...fakePieces(), now: () => clock, earnings: { loadMany: async symbols => {
+    reads += 1;
+    if (failing) throw new Error('sidecar restarting');
+    return new Map(symbols.map(symbol => [symbol, withStatus({ next: unavailable('not-a-stock') })]));
+  } } });
+  const reason = async () => (await universe.load(['SPY'], { fields: ['earnings'] })).rows.SPY.earnings.next.reason;
+  assert.equal(await reason(), 'piece-unavailable');
+  failing = false;
+  clock += 6 * 60_000;
+  assert.equal(await reason(), 'not-a-stock');
+  clock += 5 * 60 * 60_000;
+  assert.equal(await reason(), 'not-a-stock');
+  assert.equal(reads, 2);
 });

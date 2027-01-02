@@ -400,3 +400,11 @@
 .dark .market-events-day li.is-closure,
 .dark .market-events-day li.is-closure span,
 .dark .market-events-day li.is-closure time { color: #60a5fa; }
+
+/* The card in the daily strip under the clocks: the next four events, plain rows; a closure or early close is blue. */
+.market-events-strip__when { width: 33%; }
+.market-events-strip__country { width: 13%; }
+.market-daily-strip .market-events-strip__table tr.is-closure td { color: #1d4ed8; }
+.market-daily-strip .market-events-strip__table .market-events-strip__empty { color: #778290; text-align: center; }
+.market-events-strip__actual { color: #778290; }
+.market-daily-strip .market-daily-strip__expand.market-events-navigation-trigger.has-closure { color: #1d4ed8; }

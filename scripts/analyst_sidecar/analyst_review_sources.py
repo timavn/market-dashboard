@@ -243,6 +243,7 @@ OPTIONS_BOARD_SOURCES = (
     ("tradeResearch", "Trade research", "securityIntelligence", None),
     ("marketPrices", "Benchmark prices", "quotes", None),
     ("optionChains", "IBKR option chains", "optionChains", "optionChains"),
+    ("earningsDates", "Earnings dates", "earnings", None),
     ("optionPositions", "IBKR option positions", "optionPositions", None),
     ("shareVolume", "Share volume", "volume", None),
 )

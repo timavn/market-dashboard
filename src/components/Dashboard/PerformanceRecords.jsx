@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import LoadingIndicator from '../common/LoadingIndicator';
 import { useSurfaceActivity } from '../common/PersistentSurface';
 import { MIN_RATIO_DAYS, chartPoints, windowPerformance } from './performanceMetrics';
+import PerformanceJournal from './PerformanceJournal';
 import './PerformanceRecords.css';
 
 // The dock's Performance and Research windows. Performance: Individual and Roth IRA from IBKR's daily account values,
@@ -513,6 +514,8 @@ export default function PerformanceRecords({ view, onChangeView }) {
   const active = useSurfaceActivity();
   const research = view?.section === 'research';
   const account = view?.account || 'individual';
+  // Individual and Roth IRA have a second view of the same account: the Journal, trade by trade.
+  const journal = !research && account !== 'kalshi' && view?.tab === 'journal';
   const path = research ? '/api/prediction-markets/research' : `/api/account-performance/${account}`;
   const { data, error, loading } = useRecord(path, active !== false);
   const options = research ? RESEARCH_SOURCES : PERFORMANCE_ACCOUNTS;
@@ -524,15 +527,20 @@ export default function PerformanceRecords({ view, onChangeView }) {
         <h2>{research ? 'Research' : 'Performance'}</h2>
         {options.length > 1 && <div className="performance-records__tabs" role="tablist" aria-label={research ? 'Research source' : 'Account'}>
           {options.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={key === account}
-            className={key === account ? 'is-active' : ''} onClick={() => onChangeView?.({ section: view.section, account: key })}>{label}</button>)}
+            className={key === account ? 'is-active' : ''} onClick={() => onChangeView?.({ section: view.section, account: key, ...(view.tab && key !== 'kalshi' ? { tab: view.tab } : {}) })}>{label}</button>)}
+        </div>}
+        {!research && account !== 'kalshi' && <div className="performance-records__tabs" role="tablist" aria-label="View">
+          {[['statistics', 'Statistics'], ['journal', 'Journal']].map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={(key === 'journal') === journal}
+            className={(key === 'journal') === journal ? 'is-active' : ''} onClick={() => onChangeView?.({ section: view.section, account, ...(key === 'journal' ? { tab: key } : {}) })}>{label}</button>)}
         </div>}
         {options.length === 1 && <span className="performance-records__source">{options[0][1]}</span>}
         <span className="performance-records__as-of">{data && asOf ? `As of ${research ? shortTime(asOf) : shortDate(asOf)}` : ''}</span>
       </header>
       <div className="performance-records__body">
-        {!data && loading && <LoadingIndicator label="Loading" centered />}
-        {!data && !loading && error && <p className="performance-records__note">Unavailable · {error}</p>}
-        {data && (research ? <KalshiResearch data={data} /> : account === 'kalshi' ? <KalshiPerformance data={data} /> : <AccountPerformance data={data} />)}
+        {journal && <PerformanceJournal account={account} active={active !== false} />}
+        {!journal && !data && loading && <LoadingIndicator label="Loading" centered />}
+        {!journal && !data && !loading && error && <p className="performance-records__note">Unavailable · {error}</p>}
+        {!journal && data && (research ? <KalshiResearch data={data} /> : account === 'kalshi' ? <KalshiPerformance data={data} /> : <AccountPerformance data={data} />)}
       </div>
     </div>
   );

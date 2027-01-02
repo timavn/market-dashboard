@@ -152,13 +152,13 @@
 .market-daily-strip__expand[aria-expanded="true"] { background: #fff; }
 .market-daily-strip__expand:focus-visible { outline: 1px solid #586776; outline-offset: 1px; }
 
-.market-daily-strip__grid .market-rotation-panel--themes .market-daily-strip__expand { padding-right: calc(var(--market-daily-all-width) / 2 + 14px); }
-.market-daily-strip__grid .market-rotation-panel--factors .market-daily-strip__expand { padding-left: calc(var(--market-daily-all-width) / 2 + 5px); }
+.market-daily-strip__grid .market-rotation-panel--factors .market-daily-strip__expand { padding-right: calc(var(--market-daily-all-width) / 2 + 14px); }
+.market-daily-strip__grid .market-events-strip .market-daily-strip__expand { padding-left: calc(var(--market-daily-all-width) / 2 + 5px); }
 .market-daily-strip__all {
   position: absolute;
   z-index: 1;
   top: 0;
-  /* On the Themes/Factors seam: the third of seven dividers. */
+  /* On the third of seven dividers, where it has always been: now the seam between Themes/Factors and Market Events. */
   left: calc(100% * 3 / 7 - var(--market-daily-all-width) / 2);
   display: grid;
   place-items: center;
@@ -189,6 +189,6 @@
 .market-daily-strip__status .dashboard-delayed-data-marker-trigger {
   padding: 2px;
 }
-.market-daily-strip__grid .market-rotation-panel--themes .market-daily-strip__status {
+.market-daily-strip__grid .market-rotation-panel--factors .market-daily-strip__status {
   right: calc(var(--market-daily-all-width) / 2 + 5px);
 }

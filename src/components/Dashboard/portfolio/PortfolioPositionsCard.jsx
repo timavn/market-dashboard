@@ -8,6 +8,8 @@ import SecurityRangeChart from '../SecurityRangeChart';
 import DelayedDataMarker from '../DelayedDataMarker';
 import useExtendedQuotes from '../../../hooks/useExtendedQuotes';
 import useSecurityRiskRanges from '../../../hooks/useSecurityRiskRanges';
+import useEarningsDates from '../../../hooks/useEarningsDates';
+import { earningsWhen } from '../../../utils/earningsDate';
 
 export const HoldingMarkWarning = ({ holding }) => {
   const historicalReference = isHistoricalReferenceMark(holding);
@@ -52,6 +54,16 @@ export const HoldingMarkWarning = ({ holding }) => {
   );
 };
 
+// "1/28", with "est." under it until the company confirms. A fund, or a stock with no date yet, shows a dash and says why on hover.
+const EarningsCell = ({ symbol, earnings }) => {
+  const title = earnings?.date ? `Next earnings ${earningsWhen(earnings)} (Yahoo Finance)` : earnings?.reason || 'Earnings date not read yet';
+  return (
+    <td className="pcv2-num pcv2-earnings" title={title} aria-label={`${symbol}: ${title}`}>
+      {earnings?.date ? <>{earnings.date.slice(5).split('-').map(Number).join('/')}{earnings.estimated && <small>est.</small>}</> : '—'}
+    </td>
+  );
+};
+
 const PortfolioTargetControl = ({ holding, isLongs, pctOfAccount, getInputProps }) => {
   const inputProps = getInputProps(holding, isLongs, pctOfAccount);
   if (!inputProps) return (
@@ -89,11 +101,16 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
     .filter(holding => ['STK', 'ETF'].includes(String(holding.secType || holding.assetType || '').toUpperCase()))
     .map(holding => holding.symbol));
 
+  // An option is listed under its stock, whose report moves it just the same.
+  const earningsDates = useEarningsDates([...ledgerLongs, ...ledgerShorts]
+    .filter(holding => ['STK', 'ETF', 'OPT'].includes(String(holding.secType || holding.assetType || '').toUpperCase()))
+    .map(holding => holding.symbol));
+
   const renderLedgerRows = (rows, isLongs) => {
     if (rows.length === 0) {
       return (
         <tr>
-          <td colSpan={11} className="pcv2-empty">
+          <td colSpan={12} className="pcv2-empty">
             No {isLongs ? 'long' : 'short'} positions
           </td>
         </tr>
@@ -200,6 +217,7 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
                 ? <SecurityRangeMeter range={{ ...riskRanges[holding.symbol], price: mark.value }} />
                 : '—'}
             </td>
+            <EarningsCell symbol={holding.symbol} earnings={earningsDates[String(holding.symbol || '').toUpperCase()]} />
             <td
               className={`pcv2-num ${dayGainLossPercent > 0 ? 'pcv2-positive' : dayGainLossPercent < 0 ? 'pcv2-negative' : ''}`}
               aria-label={dayGainLossPercent === null
@@ -223,7 +241,7 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
           </tr>
           {isExpanded && (
             <tr className="pcv2-research-row">
-              <td colSpan={11}>
+              <td colSpan={12}>
                 <SecurityRangeChart symbol={holding.symbol} />
                 {research.renderExpanded(holding, rowId)}
               </td>
@@ -246,6 +264,7 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
         <th className="pcv2-num" aria-label="Resize (Shares)" title="Resize in shares">Resize<br />Sh</th>
         <th className="pcv2-num" aria-label="Price" title="Verified live price or latest completed-session close">Price</th>
         <th aria-label="Risk Range" title="Where the price sits in its published Risk Range: red bottom third, green top third">Range</th>
+        <th className="pcv2-num" aria-label="Next earnings" title="Next earnings date, from Yahoo Finance; est. until the company confirms it">Earn.<br />Date</th>
         <th className="pcv2-num" aria-label="Day G/L (%)" title="Day gain/loss percentage">Day G/L<br />%</th>
         <th aria-label="Action" title="Action">Action</th>
       </tr>
@@ -262,19 +281,20 @@ export default function PortfolioPositionsCard({ positions, research, refresh })
           className="pcv2-ledger-pane-scroll"
           data-layout="fit-columns"
         >
-          <table className="pcv2-ledger-table" data-column-count="11">
+          <table className="pcv2-ledger-table" data-column-count="12">
             <colgroup>
               <col style={{ width: '13%' }} />
               <col style={{ width: '6%' }} />
+              <col style={{ width: '7.5%' }} />
+              <col style={{ width: '9.5%' }} />
+              <col style={{ width: '7.5%' }} />
               <col style={{ width: '8%' }} />
-              <col style={{ width: '10%' }} />
+              <col style={{ width: '6%' }} />
               <col style={{ width: '9%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '7%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '7%' }} />
+              <col style={{ width: '13.5%' }} />
+              <col style={{ width: '6%' }} />
+              <col style={{ width: '7.5%' }} />
+              <col style={{ width: '6.5%' }} />
             </colgroup>
             {renderLedgerTableHead()}
             <tbody>

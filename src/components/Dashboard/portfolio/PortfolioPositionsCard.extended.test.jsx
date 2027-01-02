@@ -5,7 +5,7 @@ import PortfolioPositionsCard from './PortfolioPositionsCard';
 import { MarketDataService } from '../../../services/api/marketDataService';
 
 jest.mock('../../../hooks/useSecurityRiskRanges', () => ({ __esModule: true, default: () => ({}) }));
-jest.mock('../../../services/api/marketDataService', () => ({ MarketDataService: { getExtendedQuotes: jest.fn() } }));
+jest.mock('../../../services/api/marketDataService', () => ({ MarketDataService: { getExtendedQuotes: jest.fn(), getSecurityRecords: jest.fn() } }));
 
 const mark = (state) => ({ value: 100, state, statusLabel: state === 'historical_close' ? 'LAST CLOSE · Dec 22' : '', ariaLabel: 'IBKR price 100', title: 'IBKR' });
 const holdings = [
@@ -45,4 +45,23 @@ describe('prices outside regular hours in Positions', () => {
     expect(MarketDataService.getExtendedQuotes.mock.calls[0][0]).toEqual(['AAPL', 'TLT']);
     expect(screen.getAllByLabelText('Day gain/loss +1.50%')).toHaveLength(3);
   });
+});
+
+test('each stock shows its next earnings date, an estimate says so, and a fund shows a dash', async () => {
+  MarketDataService.getExtendedQuotes.mockResolvedValue({ session: null, quotes: {} });
+  const next = (value, reason = null) => ({ earnings: { next: { status: value ? 'available' : 'unavailable', value, reason } } });
+  MarketDataService.getSecurityRecords.mockResolvedValue({ rows: {
+    TLT: next(null, 'not-a-stock'),
+    AAPL: next({ date: '2099-01-28', endDate: null, session: 'after-close', estimated: true }),
+    QQQ: next({ date: '2099-02-04', endDate: null, session: 'before-open', estimated: false }),
+  } });
+  const { container } = show();
+  const cell = symbol => container.querySelector(`[data-row-id="${symbol}"] .pcv2-earnings`);
+  await waitFor(() => expect(cell('AAPL')).toHaveTextContent(/^1\/28est\.$/));
+  expect(cell('AAPL')).toHaveAttribute('title', 'Next earnings Jan 28 after the close, estimated (Yahoo Finance)');
+  expect(cell('QQQ')).toHaveTextContent(/^2\/4$/);
+  expect(cell('QQQ')).toHaveAttribute('title', 'Next earnings Feb 04 before the open (Yahoo Finance)');
+  expect(cell('TLT')).toHaveTextContent(/^—$/);
+  expect(cell('TLT')).toHaveAttribute('title', 'A fund reports no earnings');
+  expect(MarketDataService.getSecurityRecords).toHaveBeenCalledWith(['AAPL', 'QQQ', 'TLT'], expect.objectContaining({ fields: 'earnings' }));
 });

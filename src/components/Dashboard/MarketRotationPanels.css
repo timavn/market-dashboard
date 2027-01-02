@@ -1,2 +1,11 @@
 .market-rotation-panel__themes .market-daily-strip__label-col { width: 45%; }
 .market-rotation-panel__factors .market-daily-strip__label-col { width: 69%; }
+
+/* Themes and Factors share one card (user-specified 2027-01-01): two halves, each a heading over its four readings. */
+.market-daily-strip__panel.market-rotation-merged { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.market-rotation-half { display: grid; grid-template-rows: var(--dashboard-table-row-height, 16px) minmax(0, 1fr); min-width: 0; min-height: 0; background: #fff; }
+.market-rotation-half + .market-rotation-half { border-left: 1px solid #dce1e7; }
+.market-rotation-half .market-daily-strip__table :is(td, th) { padding: 0 3px; }
+.market-rotation-half .market-rotation-panel__themes .market-daily-strip__label-col { width: 35%; }
+.market-rotation-half .market-rotation-panel__factors .market-daily-strip__label-col { width: 66%; }
+.market-rotation-half .market-daily-strip__named-value { gap: 3px; }

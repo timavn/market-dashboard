@@ -301,7 +301,22 @@ function writeSeenClosures(ids) {
   }
 }
 
-const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
+// The strip's card shows this many events: the ones still to come this week, and a release from the last hour so its
+// actual can be read.
+const STRIP_ROWS = 4;
+const STRIP_RECENT_MS = 60 * 60 * 1000;
+const stripDay = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short' });
+const stripTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export function stripEvents(events, currentTime, todayKey) {
+  return events.filter(event => (isMarketClosure(event) && event.allDay
+    ? marketEventEtDateKey(event.startAt) >= todayKey : Date.parse(event.startAt) >= currentTime - STRIP_RECENT_MS))
+    .sort((left, right) => Date.parse(left.startAt) - Date.parse(right.startAt)).slice(0, STRIP_ROWS);
+}
+
+// `compact`: the agenda in a popover behind a button. `strip`: the same, as a card of the daily strip under the
+// clocks, which also lists the next few events (user-specified 2027-01-01; it replaced the dock button).
+const MarketEventsQuickReference = ({ now = systemNow, compact: compactProp = false, strip = false }) => {
+  const compact = compactProp || strip;
   const [todayKey, setTodayKey] = useState(() => (
     marketEventEtDateKey(now()) || marketEventEtDateKey(new Date())
   ));
@@ -425,6 +440,31 @@ const MarketEventsQuickReference = ({ now = systemNow, compact = false }) => {
   const detail = todayCovered
     ? `${todayClosures.length ? `${todayClosures.map(event => `${event.countryCode} ${event.name}`).join('; ')} · ` : ''}${count} high-impact event${count === 1 ? '' : 's'} today · PT (ET) · Forex Factory · Source updated ${marketEventDateTime(currentState.data.sourceUpdatedAt)}`
     : currentState.status === 'loading' ? 'Loading verified calendar' : 'Calendar unavailable';
+  if (strip) {
+    const upcoming = currentState.status === 'verified' ? stripEvents(currentState.data.events, currentTime, todayKey) : [];
+    const empty = currentState.status === 'loading' ? 'Loading' : currentState.status !== 'verified' ? 'Unavailable' : 'None left this week';
+    return <section className="market-daily-strip__panel market-events-strip" data-daily-section="events" aria-label="Market events">
+      <h2 className="market-daily-strip__heading" title={detail}>
+        <MarketEventsNavigationPopover detail={detail} closure={unseenClosure} briefingOpen={Boolean(selectedDay)} onOpen={openCalendar}
+          placement="below" triggerClassName="market-daily-strip__expand" label="MARKET EVENTS · PT">{calendar}</MarketEventsNavigationPopover>
+      </h2>
+      <table className="market-daily-strip__table market-events-strip__table" aria-label="Upcoming market events">
+        <colgroup><col className="market-events-strip__when" /><col className="market-events-strip__country" /><col /></colgroup>
+        <tbody>{Array.from({ length: STRIP_ROWS }, (_, index) => {
+          const event = upcoming[index];
+          if (!event) return <tr key={`empty-${index}`}><td colSpan={3} className="market-events-strip__empty">{index === 0 && !upcoming.length ? empty : ''}</td></tr>;
+          const closure = isMarketClosure(event);
+          const today = marketEventEtDateKey(event.startAt) === todayKey;
+          const actual = displayValue(event.actual);
+          return <tr key={event.id} title={marketEventDetails(event)} className={closure ? 'is-closure' : undefined}>
+            <td>{today ? '' : `${stripDay.format(new Date(event.startAt))} `}{closure && event.allDay ? 'Closed' : stripTime.format(new Date(event.startAt))}</td>
+            <td>{event.countryCode}</td>
+            <td>{event.name}{actual ? <span className="market-events-strip__actual"> {actual}</span> : null}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </section>;
+  }
   return <MarketEventsNavigationPopover detail={detail} closure={unseenClosure} briefingOpen={Boolean(selectedDay)} onOpen={openCalendar}>
     {calendar}
   </MarketEventsNavigationPopover>;

@@ -6,6 +6,7 @@ const POSITION_RISK_WINDOW = 126;
 const MINIMUM_OBSERVATIONS = 60;
 const ANNUAL_SESSIONS = 252;
 const BENCHMARK = 'SPY';
+const PEERS = 3;
 
 const round = (value, places) => (Number.isFinite(value) ? Number(value.toFixed(places)) : null);
 
@@ -54,14 +55,27 @@ function buildPositionRisk({ positions = [], histories = {}, benchmark = BENCHMA
 
   const measured = rows.filter(row => row.returns);
   const contributions = new Map(measured.map(row => [row.symbol, 0]));
+  const variances = new Map();
+  const pairs = new Map(measured.map(row => [row.symbol, []]));
   let complete = true;
   for (const row of measured) {
     for (const other of measured) {
       const value = covariance(row.returns, other.returns);
       if (value == null) { complete = false; continue; }
       contributions.set(row.symbol, contributions.get(row.symbol) + row.weightPct * other.weightPct * value);
+      if (other === row) variances.set(row.symbol, value);
+      else pairs.get(row.symbol).push([other.symbol, value]);
     }
   }
+  // Correlation of each security's own returns with the other holdings, ranked; weights play no part in a pair.
+  const peers = (symbol) => {
+    const own = variances.get(symbol);
+    const ranked = (pairs.get(symbol) || []).filter(([other]) => own > 0 && variances.get(other) > 0)
+      .map(([other, value]) => ({ symbol: other, correlation: round(value / Math.sqrt(own * variances.get(other)), 2) }))
+      .sort((left, right) => right.correlation - left.correlation || left.symbol.localeCompare(right.symbol));
+    const top = Math.min(PEERS, Math.ceil(ranked.length / 2));
+    return { most: ranked.slice(0, top), least: ranked.slice(top).slice(-PEERS).reverse() };
+  };
   const bookVariance = [...contributions.values()].reduce((sum, value) => sum + value, 0);
   const gross = rows.reduce((sum, row) => sum + Math.abs(row.weightPct), 0);
   const measuredGross = measured.reduce((sum, row) => sum + Math.abs(row.weightPct), 0);
@@ -82,6 +96,10 @@ function buildPositionRisk({ positions = [], histories = {}, benchmark = BENCHMA
       beta: round(row.beta, 3),
       volPct: round(row.volPct, 1),
       riskSharePct: row.returns && bookVariance > 0 ? round(contributions.get(row.symbol) / bookVariance * 100, 2) : null,
+      // Its returns against the whole measured book's (this holding included), as the book is weighted now.
+      bookCorrelation: row.returns && bookVariance > 0 && variances.get(row.symbol) > 0
+        ? round(contributions.get(row.symbol) / row.weightPct / Math.sqrt(variances.get(row.symbol) * bookVariance), 2) : null,
+      peers: row.returns ? peers(row.symbol) : null,
       observations: row.observations,
       reason: row.reason,
     })),
@@ -89,6 +107,7 @@ function buildPositionRisk({ positions = [], histories = {}, benchmark = BENCHMA
       returnBasis: 'completed-session adjusted-close simple returns',
       beta: `covariance with ${benchmark} ÷ ${benchmark} variance`,
       riskShare: 'weight × covariance with the whole measured book ÷ book variance; shares sum to 100% and a negative share offsets the rest',
+      bookCorrelation: 'correlation of its daily returns with the weighted measured book, itself included',
       observationGate: `${MINIMUM_OBSERVATIONS} shared sessions`,
     },
   };

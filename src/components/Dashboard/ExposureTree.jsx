@@ -43,7 +43,7 @@ function Bar({ label, totals, scale, title }) {
   </div>;
 }
 
-function ExposureStrip({ tree, risk }) {
+export function ExposureStrip({ tree, risk }) {
   const { gross, beta, sizes } = exposureSummary(tree, risk);
   const scale = { short: Math.max(tree.short, beta?.short || 0), long: Math.max(tree.long, beta?.long || 0) };
   return <div className="exposure-tree__strip">
@@ -111,7 +111,11 @@ function Asset({ asset }) {
   </li>;
 }
 
-export default function ExposureTree({ portfolioData, isLoading = false }) {
+/**
+ * `embedded`: inside another sheet (the Analyst's Brief), which supplies the title. `summary`: the strip alone,
+ * without the tree under it.
+ */
+export default function ExposureTree({ portfolioData, isLoading = false, embedded = false, summary = false }) {
   const active = useSurfaceActivity();
   const holdings = portfolioData?.holdings;
   const symbols = useMemo(() => optionUnderlyings(holdings), [holdings]);
@@ -128,9 +132,9 @@ export default function ExposureTree({ portfolioData, isLoading = false }) {
   }, [tree]);
   const waiting = isLoading || (portfolioData && !ready);
 
-  return <section className="exposure-tree" aria-label="Exposure tree">
+  return <section className={`exposure-tree${embedded ? ' is-embedded' : ''}${summary ? ' is-summary' : ''}`} aria-label="Exposure tree">
     <header className="exposure-tree__header">
-      <h2>Tree</h2>
+      {!embedded && <h2>Tree</h2>}
       {tree && <>
         <span>% of NLV</span>
         {portfolioData.fetchedAt && <time dateTime={portfolioData.fetchedAt}>{pacificTime(portfolioData.fetchedAt)}</time>}
@@ -139,7 +143,7 @@ export default function ExposureTree({ portfolioData, isLoading = false }) {
       </>}
     </header>
     {tree && <ExposureStrip tree={tree} risk={risk} />}
-    {!tree ? <div className="exposure-tree__empty">{waiting ? <LoadingIndicator label="Loading exposure tree" centered /> : 'Unavailable'}</div>
+    {summary && tree ? null : !tree ? <div className="exposure-tree__empty">{waiting ? <LoadingIndicator label="Loading exposure tree" centered /> : 'Unavailable'}</div>
       : <div className="exposure-tree__body"><div className="exposure-tree__canvas" style={fit}>
         <Box root node={{ ...tree, label: 'Portfolio' }} />
         <ul className="exposure-tree__level">

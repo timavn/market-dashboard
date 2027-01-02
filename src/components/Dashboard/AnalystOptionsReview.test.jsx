@@ -333,3 +333,23 @@ test('each expiry shows its skew and the put against a put spread; a saved revie
   expect(lines[4]).toHaveTextContent(/^Mar 19Calls 1\.2N\/A/);
   expect(within(lines[4]).getAllByRole('cell')[3]).toHaveAttribute('title', 'IBKR sent no two-sided quote');
 });
+
+test('a stock\'s earnings sit among its expiries, above every one priced with the report inside', () => {
+  const lines = (earnings) => {
+    const { unmount } = render(<AnalystOptionsReview board={board({ rows: [row('UUP', 'currencies', { earnings })] })} messageId="m1" />);
+    const text = within(screen.getByRole('table', { name: 'UUP options' })).getAllByRole('row').slice(2).map(line => line.cells[0].textContent);
+    unmount();
+    return text;
+  };
+  const report = { date: '2027-01-28', endDate: null, session: 'after-close', estimated: true, source: 'Yahoo Finance', asOf: '2026-12-10T18:50:00Z' };
+  expect(lines(report)).toEqual(['Dec 31 21d', 'In between', 'Earnings Jan 28 after the close, estimated', 'Mar 19 99d']);
+  // On expiry day a report before the open still moves the option; one after the close comes too late.
+  expect(lines({ ...report, date: '2026-12-31', session: 'before-open', estimated: false })[0]).toBe('Earnings Dec 31 before the open');
+  expect(lines({ ...report, date: '2026-12-31' })).toEqual(['Dec 31 21d', 'In between', 'Earnings Dec 31 after the close, estimated', 'Mar 19 99d']);
+  // Past every expiry it closes the list, as does a date nobody has.
+  expect(lines({ ...report, date: '2027-04-22', endDate: '2027-04-26', session: null })[3]).toBe('Earnings Apr 22 to Apr 26, estimated');
+  expect(lines({ date: null, reason: 'Earnings date unavailable' })[3]).toBe('Earnings N/A');
+  // A fund has none, and an earlier review never carried one.
+  expect(lines(null)).toHaveLength(3);
+  expect(lines(undefined)).toHaveLength(3);
+});

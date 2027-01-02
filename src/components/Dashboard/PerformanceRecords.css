@@ -242,3 +242,10 @@
   cursor: pointer;
 }
 .performance-records__legend small { color: #98a2b3; }
+
+/* The Journal (Individual, Roth IRA): six-column tables sit side by side only when the window has room for both. */
+.performance-records__journal { display: flex; flex-direction: column; gap: 12px; }
+.performance-records__journal > .performance-records__tabs { align-self: flex-start; }
+.performance-records__journal .performance-records__split { grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); }
+.performance-records__journal .performance-records__split > * { min-width: 0; }
+.performance-records__habits td, .performance-records__habits th { text-align: left; white-space: normal; }

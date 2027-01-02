@@ -13,6 +13,8 @@ import { buildMarketMacro, mergeMarketMacro } from '../../utils/marketMacro';
 import MarketPulseRibbon, { usableDailySnapshot } from './MarketPulseRibbon';
 
 jest.mock('../../hooks/useMarketDailySnapshot', () => ({ ...jest.requireActual('../../hooks/useMarketDailySnapshot'), __esModule: true, default: jest.fn() }));
+// The centre card has its own suite; here it is an empty card so the strip's own seven headings and tables are counted.
+jest.mock('./MarketEventsQuickReference', () => ({ __esModule: true, default: ({ strip }) => <section className="market-daily-strip__panel" data-daily-section="events" data-strip={String(strip)} /> }));
 jest.mock('../../hooks/useMarketDailyResearch', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('../../services/analyst/analystClient', () => ({ analystApi: { cardNote: jest.fn(() => new Promise(() => {})) } }));
 jest.mock('../../hooks/useMarketMacroSnapshot', () => ({ __esModule: true, default: () => ({ snapshot: null, loading: false }) }));
@@ -318,7 +320,8 @@ test('uses each card header to expand without a separate visible expand icon', (
 test('opens all seven individual nonmodal expansions beneath their original ribbon cards', () => {
   render(<MarketPulseRibbon snapshot={fixture()} rotationSnapshot={rotationFixture()} />);
   const triggers = screen.getAllByRole('button', { name: /^Expand/ });
-  const cards = triggers.map(trigger => trigger.closest('.market-daily-strip__panel'));
+  // Themes and Factors share the third card; with both open Factors takes the Market Events card beside it.
+  const cards = triggers.map((trigger, index) => index === 3 ? document.querySelector('[data-daily-section="events"]') : trigger.closest('.market-daily-strip__panel'));
   const compactContent = cards.map(card => card.textContent);
   const measurements = cards.map((card, index) => jest.spyOn(card, 'getBoundingClientRect').mockReturnValue({
     top: 40, bottom: 120, left: 40 + index * 130, right: 170 + index * 130, width: 130, height: 80,
@@ -754,7 +757,8 @@ test('shows retained themes and factor pairs with their original session in comp
   const rotation = retainMarketRotationSnapshot(mergeMarketRotationSnapshots(null, rotationFixture(), NOW));
   render(<MarketPulseRibbon snapshot={null} rotationSnapshot={rotation} />);
   expect(screen.getByRole('table', { name: 'Daily theme returns' })).toHaveTextContent('IGV+1.25%');
-  expect(screen.getByRole('table', { name: 'Daily factor spreads' })).toHaveTextContent('+0.80 pp');
+  // Half a card: the spread without its unit, which the heading's hover text gives.
+  expect(screen.getByRole('table', { name: 'Daily factor spreads' })).toHaveTextContent('+0.80');
   expect(screen.getAllByText('D')).toHaveLength(2);
   fireEvent.click(screen.getByRole('button', { name: 'Expand market factors' }));
   expect(within(screen.getByRole('dialog')).getByText('D')).toBeInTheDocument();

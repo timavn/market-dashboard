@@ -14,6 +14,7 @@ import { analystReviewMessages } from './analystReviewMessages';
 import AnalystReviewSources from './AnalystReviewSources';
 import AnalystLandingStatus from './AnalystLandingStatus';
 import AnalystMarketBrief from './AnalystMarketBrief';
+import AnalystPositioning from './AnalystPositioning';
 import useAnalystReviewSources from '../../hooks/useAnalystReviewSources';
 import AnalystSourceExcerpt from './AnalystSourceExcerpt';
 import AnalystSourceEmail from './AnalystSourceEmail';
@@ -111,9 +112,13 @@ const balancePrimaryReady = conversation => {
 };
 // Landing actions keep the review titles as accessible names; the visible
 // labels are shorter and the shortcut keys work while focus is in the panel.
-// The Brief is a view of the day, not a review: it starts no run and saves no chat.
+// The Brief is a view of the day, not a review: it starts no run and saves no chat. Neither does Positioning.
+// The morning runs left to right: the Brief, Positioning, then the Scorecard (the Performance window's Journal).
+const sheets = ['market-brief', 'positioning'];
 const landingActions = [
   { kind: 'market-brief', label: 'The Brief', key: 'B' },
+  { kind: 'positioning', label: 'Positioning', key: 'N' },
+  { kind: 'scorecard', label: 'Scorecard', key: 'S' },
   { kind: 'portfolio-review', label: 'Portfolio Review', key: 'P' },
   { kind: 'daily-review', label: 'Daily Review', key: 'D' },
   { kind: 'options-review', label: 'Options Review', key: 'O' },
@@ -224,13 +229,13 @@ function citationPublications(source, context) {
 // "gmail://message/<id>" or ".../hedgeye-email/messages/<date>/<product>/<id>-message-body…": the email's Gmail id.
 const sourceEmailId = uri => String(uri || '').match(/(?:^gmail:\/\/message\/|hedgeye-email\/messages\/[^/]+\/[^/]+\/)([0-9a-f]{12,32})(?:$|[^0-9a-f])/i)?.[1] || null;
 
-export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides }) {
+export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides, portfolioData, onOpenScorecard }) {
   const active = useSurfaceActivity();
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => { activeRef.current = active; return () => { activeRef.current = false; }; }, [active]);
   const [selected, setSelected] = useState(restoredSelection);
-  const [briefOpen, setBriefOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const [entities, setEntities] = useState({});
@@ -851,7 +856,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
     return () => document.removeEventListener('click', dismiss, true);
   }, [active, citation]);
   useEffect(() => { if (!active) return undefined; const escape = e => { if (e.key === 'Escape') onClose?.(); }; window.addEventListener('keydown', escape); return () => window.removeEventListener('keydown', escape); }, [active, onClose]);
-  const choose = useCallback(id => { navigation.current += 1; pendingReviewScroll.current = null; followReply.current = false; selectedRef.current = id; setSelected(id); setBriefOpen(false); save('selected', id); setError(''); }, []);
+  const choose = useCallback(id => { navigation.current += 1; pendingReviewScroll.current = null; followReply.current = false; selectedRef.current = id; setSelected(id); setSheetOpen(null); save('selected', id); setError(''); }, []);
   const acceptReviewLaunch = useCallback((opening, opened) => {
     if (!opened?.id || opening.accepted || removed.current.has(opening.id)) return false;
     opening.accepted = opened.id;
@@ -1420,11 +1425,11 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
   // Editing the returned draft ends the note; a separate unsent message keeps it.
   const visibleSendNote = sendNote?.conversationId === selected && (sendNote.separate || draft.trim() === sendNote.text) ? sendNote : null;
   const home = !selected && !selectedSend && !launchingReview;
-  const showBrief = home && briefOpen;
-  const landing = home && !briefOpen;
+  const sheet = home ? sheetOpen : null;
+  const landing = home && !sheetOpen;
   // A starting review has no saved row yet; its pending opening carries the title.
   const selectedTitle = conversation?.title || launchingReview?.title || [...rows, ...pendingDisplayRows].find(row => row.id === selected)?.title || '';
-  const start = kind => (kind === 'market-brief' ? setBriefOpen(true) : launch(kind));
+  const start = kind => (sheets.includes(kind) ? setSheetOpen(kind) : kind === 'scorecard' ? onOpenScorecard?.() : launch(kind));
   const landingShortcut = e => {
     if (!landing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
     if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
@@ -1436,7 +1441,7 @@ export default function AnalystWorkspace({ onClose, holdingsCount, holdingsSides
   return <section ref={panel} className={`analyst-panel analyst-panel-v2${portfolioPresentation ? ' has-portfolio-brief' : ''}`} data-testid="analyst-panel" role="dialog" aria-label="The Analyst" onKeyDown={landingShortcut}>
     <div className="analyst-workspace">
       <main className={`analyst-chat analyst-chat-v2${landing ? ' is-landing' : ''}`}>
-        {showBrief ? <AnalystMarketBrief onBack={() => choose(null)} /> : <>
+        {sheet === 'market-brief' ? <AnalystMarketBrief onBack={() => choose(null)} portfolioData={portfolioData} /> : sheet === 'positioning' ? <AnalystPositioning onBack={() => choose(null)} portfolioData={portfolioData} /> : <>
         {!landing && <header className="analyst-chat-header">
           <button type="button" className="analyst-chat-back" aria-label="Back to The Analyst" onClick={() => choose(null)}><ArrowLeft size={14} /><span>The Analyst</span></button>
           {selectedTitle && <span className="analyst-chat-title">{selectedTitle}</span>}
